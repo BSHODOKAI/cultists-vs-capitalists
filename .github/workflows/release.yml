@@ -25,7 +25,7 @@ jobs:
   release-and-deploy:
     name: Build Web CVC, Release & Deploy
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -86,76 +86,49 @@ jobs:
           find . -name '*.blend.import' -delete
           find . -name '*.blend1.import' -delete
 
-          # A fresh Linux checkout has no .godot/imported cache, and the editor's one-shot import
-          # helpers are NOT reliable there: `--headless --import` (and `--editor --quit`) can abort the
-          # filesystem scan and quit before any import has run, and since #90431 `--export-release`
-          # implies `--import`, the export does the same. The pack then holds RAW source files with
-          # every .godot/imported entry at 0 bytes -- ~4 MB instead of ~180 MB -- which at runtime is
-          # "Unrecognized binary resource file: <asset>" / "Compressed texture file is corrupt
-          # (Bad header)". Audio, the Sanctum scene, menu art and tower seals fail to load while the
-          # fully-procedural world still renders, so it looks like only *some* things are broken.
-          # Windows is fast enough that the same commands work, which is why local repros look fine
-          # (the scanning "seems to be much quicker on Windows").
+          # On this runner two things are true that are not true on a desktop:
+          #   * the .blend purge above is REQUIRED, or the whole pass aborts before importing anything;
+          #   * `--import` EXITS BEFORE its reimport queue finishes -- on this project it stops around
+          #     89% -- and that queue is far slower on Linux than on Windows. One pass therefore leaves
+          #     the cache half-empty, and the export then packs RAW sources for whatever is missing,
+          #     which at runtime is "Unrecognized binary resource file: <asset>" / "Compressed texture
+          #     file is corrupt (Bad header)": audio and the Sanctum die while the fully-procedural
+          #     world still renders, so it looks like only *some* things are broken.
           # See godotengine/godot#73782, #77508, #90431, #116084.
           #
-          # So don't trust --import's exit: start the editor, WATCH the import cache fill, and stop it
-          # once the count is large and has stopped growing. Measuring the cache is the only reliable
-          # signal here.
-          run_editor_until_imported() {
-            godot --headless --path . --editor > "$1" 2>&1 &
-            local pid=$!
-            local prev=-1 stable=0 n
-            for i in $(seq 1 48); do
-              sleep 5
-              n="$(count_ctex)"
-              if [ "${n}" -ge 50 ] && [ "${n}" = "${prev}" ]; then stable=$((stable + 1)); else stable=0; fi
-              prev="${n}"
-              echo "[$((i * 5))s] imported textures: ${n}"
-              if [ "${stable}" -ge 3 ]; then break; fi
-              if ! kill -0 "${pid}" 2>/dev/null; then echo "editor exited on its own"; break; fi
-            done
-            kill "${pid}" 2>/dev/null || true
-            wait "${pid}" 2>/dev/null || true
-            rm -f .godot/editor/*.lock 2>/dev/null || true
-          }
-
-          # Attempt A: the one-shot flag, captured so its log can be compared with the editor's.
-          godot --headless --path . --import > "${RUNNER_TEMP}/imp.log" 2>&1 || true
-          N_A="$(count_ctex)"
-
-          # Attempt B: run the editor and WATCH the cache fill, then stop it. The scan reports
-          # "[ DONE ] first_scan_filesystem" without importing anything, so measure the cache itself.
-          run_editor_until_imported "${RUNNER_TEMP}/editor1.log"
-          N_B="$(count_ctex)"
-
-          # Attempt C: drop the editor's scan cache and force a FULL rescan. A half-written filesystem
-          # cache can leave later scans believing the project is already imported
-          # (godotengine/godot#77508).
-          N_C="${N_B}"
-          if [ "${N_B}" -lt 50 ]; then
+          # So repeat passes until the cache stops growing. Each pass drops the editor's scan cache (a
+          # half-written one can make a later pass believe the project is already imported - #77508) and
+          # imports whatever is still missing. Measuring the cache is the only reliable signal here;
+          # --import's exit code is not.
+          prev=-1
+          prev_total=-1
+          round=0
+          while [ "${round}" -lt 10 ]; do
+            round=$((round + 1))
             rm -rf .godot/editor
-            run_editor_until_imported "${RUNNER_TEMP}/editor2.log"
-            N_C="$(count_ctex)"
-          fi
+            godot --headless --path . --import > "${RUNNER_TEMP}/imp${round}.log" 2>&1 || true
+            n="$(count_ctex)"
+            total="$(find .godot/imported -type f 2>/dev/null | wc -l)"
+            echo "import pass ${round}: ${n} textures, ${total} files"
+            if [ "${n}" = "${prev}" ] && [ "${total}" = "${prev_total}" ]; then break; fi
+            prev="${n}"
+            prev_total="${total}"
+          done
 
           IMPORTED_CTEX="$(count_ctex)"
           IMPORTED_TOTAL="$(find .godot/imported -type f 2>/dev/null | wc -l)"
-          echo "import cache: --import=${N_A} editor=${N_B} rescan=${N_C} -> ${IMPORTED_CTEX} textures, ${IMPORTED_TOTAL} files"
-          for f in imp editor1 editor2; do
-            [ -f "${RUNNER_TEMP}/${f}.log" ] || continue
-            echo "----- ${f}.log (tail 30) -----"
-            tail -30 "${RUNNER_TEMP}/${f}.log" 2>/dev/null || true
-            # A step log needs admin rights to read, but check-run ANNOTATIONS do not, so push what
-            # Godot actually said through them. Read the TAIL: the outcome (a reimport starting, or an
-            # error) comes AFTER the scan chatter, which otherwise eats the annotation budget.
-            tail -60 "${RUNNER_TEMP}/${f}.log" 2>/dev/null \
-              | grep -aiE "error|fail|cannot|unable|abort|reimport|import|already" \
-              | head -5 | while IFS= read -r l; do
-                echo "::warning::${f}.log: $(printf '%s' "$l" | head -c 380)"
+          # Report the counts FIRST: annotations are capped per step and are the only channel a
+          # non-admin can read, so this is how the runner reports what it actually got.
+          echo "::warning::import cache: ${IMPORTED_CTEX} textures, ${IMPORTED_TOTAL} files"
+          if [ -f "${RUNNER_TEMP}/imp${round}.log" ]; then
+            tail -40 "${RUNNER_TEMP}/imp${round}.log" 2>/dev/null \
+              | grep -aiE "error|fail|cannot|unable|abort|reimport" \
+              | head -3 | while IFS= read -r l; do
+                echo "::warning::last import log: $(printf '%s' "$l" | head -c 380)"
               done
-          done
+          fi
           if [ "${IMPORTED_CTEX}" -lt 50 ]; then
-            echo "::error::Import cache is still empty (${IMPORTED_CTEX} textures, ${IMPORTED_TOTAL} files; --import=${N_A} editor=${N_B} rescan=${N_C}) - the export would ship raw source files. Refusing to build."
+            echo "::error::Import cache is still empty (${IMPORTED_CTEX} textures, ${IMPORTED_TOTAL} files) - the export would ship raw source files. Refusing to build."
             exit 1
           fi
 
