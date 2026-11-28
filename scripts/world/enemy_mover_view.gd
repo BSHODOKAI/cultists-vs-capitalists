@@ -20,6 +20,12 @@ const _PlaceholderModels = preload("res://scripts/world/placeholder_models.gd")
 var unit: CombatUnit
 var theme_data: VisualThemeData
 
+# Generated from unit_rogue_entity_a.png via the creature-only model reference.
+const _ROGUE_MODEL = preload("res://assets/generated/models/rogue_entity.glb")
+## The generated front is +Z; EnemyMoverView's yaw expects a -Z front, so turn it around.
+const _ROGUE_BASE_YAW: float = PI
+
+var _rogue_model: Node3D
 var _body_mesh: MeshInstance3D
 var _body_mat: StandardMaterial3D
 var _occlusion_mat: StandardMaterial3D
@@ -134,8 +140,27 @@ func bind_unit(p_unit: CombatUnit, p_theme: VisualThemeData) -> void:
 	_body_mat.albedo_color = Color.WHITE
 	_body_mat.roughness = 0.38 if unit.unit_type_id == "sponsor_mech" else 0.45
 	_body_mat.metallic = 0.28 if unit.unit_type_id == "sponsor_mech" else 0.0
-	_occlusion_mat.albedo_color = Color(fac_col.r, fac_col.g, fac_col.b, 0.26)
-	_body_mesh.mesh = _PlaceholderModels.get_unit_mesh_for_combat_unit(unit, fac_col)
+	_occlusion_mat.albedo_color = Color(fac_col.r, fac_col.g, fac_col.b, 0.07 if unit.is_rogue_entity else 0.26)
+	if unit.is_rogue_entity and _rogue_model == null:
+		_rogue_model = _ROGUE_MODEL.instantiate() as Node3D
+		_rogue_model.name = "RogueEntityModel"
+		# Imported bounds: 0.89 wide × 0.85 high × 0.95 deep, base at Y=0. The generated
+		# front is local +Z, but EnemyMoverView drives a -Z-facing body, so spin it around.
+		_rogue_model.scale = Vector3.ONE * 0.95
+		_rogue_model.rotation.y = _ROGUE_BASE_YAW
+		_body_mesh.add_child(_rogue_model)
+		for part: MeshInstance3D in _rogue_model.find_children("*", "MeshInstance3D"):
+			for surface: int in range(part.mesh.get_surface_count()):
+				var original: BaseMaterial3D = part.get_active_material(surface) as BaseMaterial3D
+				if original != null:
+					# No occlusion next_pass: the scale of an authored model means the
+					# flat magenta silhouette pass films over the whole creature and
+					# buries its texture. The placeholder capsule needs it; this does not.
+					part.set_surface_override_material(surface, original.duplicate() as BaseMaterial3D)
+	if _rogue_model != null:
+		_rogue_model.visible = unit.is_rogue_entity
+	# Clear the placeholder mesh, not its visibility: it parents the authored model.
+	_body_mesh.mesh = null if unit.is_rogue_entity else _PlaceholderModels.get_unit_mesh_for_combat_unit(unit, fac_col)
 	if unit.unit_type_id == "sponsor_mech" and not _body_mesh.has_node("SponsorMark"):
 		var mark: Sprite3D = Sprite3D.new()
 		mark.name = "SponsorMark"
@@ -268,6 +293,7 @@ func apply_visual_packet(pkt: Dictionary) -> void:
 		_shadow_blob.position = Vector3(0.0, 0.02, 0.0)
 	if bool(pkt["has_yaw"]):
 		_body_mesh.rotation.y = float(pkt["yaw"])
+	_animate_rogue(Time.get_ticks_msec())
 
 	var cloaked_trans: int = 1 if (unit.is_cloaked() and not unit.is_cloak_revealed()) else 0
 	if cloaked_trans != _last_cloaked_translucent:
@@ -337,6 +363,7 @@ func update_visual(path_hexes: Array[Vector2i], prev_path_pos: float, alpha: flo
 		_shadow_blob.position = Vector3(0.0, 0.02, 0.0)
 	if has_yaw:
 		_body_mesh.rotation.y = atan2(-dir.x, -dir.z)
+	_animate_rogue(now_ms)
 
 	var cloaked_trans: int = 1 if (u.is_cloaked() and not u.is_cloak_revealed()) else 0
 	if cloaked_trans != _last_cloaked_translucent:
@@ -453,3 +480,16 @@ func update_visual(path_hexes: Array[Vector2i], prev_path_pos: float, alpha: flo
 					_status_label.text = next_status
 				_status_label.position.y = _info_label.position.y + 0.25
 				_status_label.modulate = Color(1.0, 0.85, 0.35, 1.0)
+
+
+## The authored Rogue Entity has no skeleton, so its life is procedural: a heavy floating
+## bob plus a slow tentacle-drag sway, all layered on top of the base facing. Without this
+## the creature slides along the road like a static prop.
+func _animate_rogue(now_ms: int) -> void:
+	if _rogue_model == null or not _rogue_model.visible:
+		return
+	var t: float = float(now_ms) * 0.001
+	_rogue_model.position.y = sin(t * 2.4) * 0.05 + 0.02
+	_rogue_model.rotation.y = _ROGUE_BASE_YAW + sin(t * 1.1) * 0.07
+	_rogue_model.rotation.x = sin(t * 2.9 + 1.0) * 0.04
+	_rogue_model.rotation.z = sin(t * 1.6) * 0.06
