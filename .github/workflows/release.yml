@@ -87,53 +87,61 @@ jobs:
           # So don't trust --import's exit: start the editor, WATCH the import cache fill, and stop it
           # once the count is large and has stopped growing. Measuring the cache is the only reliable
           # signal here.
-          # Attempt 1: the one-shot flag. Capture its output for diagnosis.
-          godot --headless --path . --import > "${RUNNER_TEMP}/imp.log" 2>&1 || true
-          N_ONE_SHOT="$(count_ctex)"
-          echo "after --import: ${N_ONE_SHOT} textures"
-
-          # Attempt 2: run the editor and WAIT for the cache to fill. Measuring the cache is the only
-          # reliable signal here; frame counts and --import's exit code are not.
-          if [ "${N_ONE_SHOT}" -lt 50 ]; then
-            godot --headless --path . --editor > "${RUNNER_TEMP}/editor.log" 2>&1 &
-            EDITOR_PID=$!
-            prev=-1
-            stable=0
-            for i in $(seq 1 60); do
+          run_editor_until_imported() {
+            godot --headless --path . --editor > "$1" 2>&1 &
+            local pid=$!
+            local prev=-1 stable=0 n
+            for i in $(seq 1 48); do
               sleep 5
               n="$(count_ctex)"
               if [ "${n}" -ge 50 ] && [ "${n}" = "${prev}" ]; then stable=$((stable + 1)); else stable=0; fi
               prev="${n}"
               echo "[$((i * 5))s] imported textures: ${n}"
               if [ "${stable}" -ge 3 ]; then break; fi
-              if ! kill -0 "${EDITOR_PID}" 2>/dev/null; then echo "editor exited on its own"; break; fi
+              if ! kill -0 "${pid}" 2>/dev/null; then echo "editor exited on its own"; break; fi
             done
-            kill "${EDITOR_PID}" 2>/dev/null || true
-            wait "${EDITOR_PID}" 2>/dev/null || true
+            kill "${pid}" 2>/dev/null || true
+            wait "${pid}" 2>/dev/null || true
             rm -f .godot/editor/*.lock 2>/dev/null || true
+          }
+
+          # Attempt A: the one-shot flag, captured so its log can be compared with the editor's.
+          godot --headless --path . --import > "${RUNNER_TEMP}/imp.log" 2>&1 || true
+          N_A="$(count_ctex)"
+
+          # Attempt B: run the editor and WATCH the cache fill, then stop it. The scan reports
+          # "[ DONE ] first_scan_filesystem" without importing anything, so measure the cache itself.
+          run_editor_until_imported "${RUNNER_TEMP}/editor1.log"
+          N_B="$(count_ctex)"
+
+          # Attempt C: drop the editor's scan cache and force a FULL rescan. A half-written filesystem
+          # cache can leave later scans believing the project is already imported
+          # (godotengine/godot#77508).
+          N_C="${N_B}"
+          if [ "${N_B}" -lt 50 ]; then
+            rm -rf .godot/editor
+            run_editor_until_imported "${RUNNER_TEMP}/editor2.log"
+            N_C="$(count_ctex)"
           fi
 
           IMPORTED_CTEX="$(count_ctex)"
           IMPORTED_TOTAL="$(find .godot/imported -type f 2>/dev/null | wc -l)"
-          echo "import cache: ${IMPORTED_CTEX} textures, ${IMPORTED_TOTAL} files total"
-          echo "----- editor.log (tail) -----"
-          tail -25 "${RUNNER_TEMP}/editor.log" 2>/dev/null || true
-          # A step log needs admin rights to read, but check-run ANNOTATIONS do not, so push what
-          # Godot actually said through them: this is how the runner reports its own failure mode.
-          if [ -f "${RUNNER_TEMP}/editor.log" ]; then
-            grep -aiE "error|fail|cannot|unable|abort|reimport|scan|import" "${RUNNER_TEMP}/editor.log" \
-              | head -8 | while IFS= read -r l; do
-                echo "::warning::editor.log: $(printf '%s' "$l" | head -c 380)"
+          echo "import cache: --import=${N_A} editor=${N_B} rescan=${N_C} -> ${IMPORTED_CTEX} textures, ${IMPORTED_TOTAL} files"
+          for f in imp editor1 editor2; do
+            [ -f "${RUNNER_TEMP}/${f}.log" ] || continue
+            echo "----- ${f}.log (tail 30) -----"
+            tail -30 "${RUNNER_TEMP}/${f}.log" 2>/dev/null || true
+            # A step log needs admin rights to read, but check-run ANNOTATIONS do not, so push what
+            # Godot actually said through them. Read the TAIL: the outcome (a reimport starting, or an
+            # error) comes AFTER the scan chatter, which otherwise eats the annotation budget.
+            tail -60 "${RUNNER_TEMP}/${f}.log" 2>/dev/null \
+              | grep -aiE "error|fail|cannot|unable|abort|reimport|import|already" \
+              | head -5 | while IFS= read -r l; do
+                echo "::warning::${f}.log: $(printf '%s' "$l" | head -c 380)"
               done
-          fi
-          if [ -f "${RUNNER_TEMP}/imp.log" ]; then
-            grep -aiE "error|fail|cannot|unable|abort|reimport|scan|import" "${RUNNER_TEMP}/imp.log" \
-              | head -8 | while IFS= read -r l; do
-                echo "::warning::import.log: $(printf '%s' "$l" | head -c 380)"
-              done
-          fi
+          done
           if [ "${IMPORTED_CTEX}" -lt 50 ]; then
-            echo "::error::Import cache is still empty (import=${IMPORTED_CTEX} textures) - the export would ship raw source files. Refusing to build."
+            echo "::error::Import cache is still empty (${IMPORTED_CTEX} textures, ${IMPORTED_TOTAL} files; --import=${N_A} editor=${N_B} rescan=${N_C}) - the export would ship raw source files. Refusing to build."
             exit 1
           fi
 
