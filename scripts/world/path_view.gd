@@ -108,13 +108,15 @@ func _build_markers() -> void:
 	# covers them exactly, and a lot there would floor the stairwell at sea level -- so if this fails to
 	# load, the base becomes a HOLE IN THE WORLD with a bare pedestal floating in it. A missing import
 	# is not a runtime condition (the GLB ships with the project), so it has to be loud, not silent.
-	if not ResourceLoader.exists(sanctum_path, "PackedScene"):
-		push_error("Sanctum compound is missing: %s -- the base hexes have no ground tile, so the base "
-			% sanctum_path + "will render as a hole. Re-import the GLB.")
-	if ResourceLoader.exists(sanctum_path, "PackedScene"):
+	# Existence is checked WITHOUT a type hint, deliberately. `ResourceLoader.exists(path,
+	# "PackedScene")` resolves the type through the editor-only *.import sidecar and can return FALSE
+	# for an imported .glb in an exported build -- which silently skipped this model and left the base
+	# as a bare lot. Existence plus a real load with a null guard is what proves the scene is usable.
+	if ResourceLoader.exists(sanctum_path):
 		var sanctum_scene: PackedScene = load(sanctum_path) as PackedScene
 		if sanctum_scene == null:
-			push_error("Sanctum compound failed to load: %s" % sanctum_path)
+			push_error("Sanctum compound is missing or failed to load: %s -- the base hexes have no "
+				% sanctum_path + "ground tile, so the base will render as a hole. Re-import the GLB.")
 		if sanctum_scene != null:
 			var sanctum: Node3D = sanctum_scene.instantiate() as Node3D
 			_base_marker.add_child(sanctum)
@@ -246,7 +248,10 @@ func _is_base_hex(h: Vector2i) -> bool:
 	# Only where the compound actually covers the hexes. TerrainView falls back to the base's street lot
 	# when the GLB is not importable, and in that state the road has to be drawn over the base as normal
 	# -- skipping it would leave the base looking like a gap in the road instead of like a failure.
-	if not ResourceLoader.exists(SANCTUM_GLB_PATH, "PackedScene"):
+	# Type-hint-free for the same reason as the model load in _build_markers: a hinted exists()
+	# can be false for an imported .glb in an exported build even when the compound IS present,
+	# which would draw road chevrons straight through the compound's platform.
+	if not ResourceLoader.exists(SANCTUM_GLB_PATH):
 		return false
 	var gs: Node = get_node_or_null("/root/GameState")
 	if gs == null:

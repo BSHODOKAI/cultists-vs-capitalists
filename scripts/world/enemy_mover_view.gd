@@ -41,7 +41,7 @@ static var _rogue_material_checked: bool = false
 static func _get_rogue_model_scene() -> PackedScene:
 	if not _rogue_model_checked:
 		_rogue_model_checked = true
-		if ResourceLoader.exists(_ROGUE_MODEL_PATH, "PackedScene"):
+		if ResourceLoader.exists(_ROGUE_MODEL_PATH):
 			_rogue_model_scene = load(_ROGUE_MODEL_PATH) as PackedScene
 	return _rogue_model_scene
 
@@ -50,7 +50,7 @@ static func _get_rogue_model_scene() -> PackedScene:
 static func _get_rogue_material() -> Material:
 	if not _rogue_material_checked:
 		_rogue_material_checked = true
-		if ResourceLoader.exists(_ROGUE_MATERIAL_PATH, "Material"):
+		if ResourceLoader.exists(_ROGUE_MATERIAL_PATH):
 			_rogue_material_res = load(_ROGUE_MATERIAL_PATH) as Material
 	return _rogue_material_res
 ## The generated front is +Z; EnemyMoverView's yaw expects a -Z front, so turn it around.

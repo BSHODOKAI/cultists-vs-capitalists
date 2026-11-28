@@ -120,7 +120,10 @@ func get_hex_tile_archetype(hex: Vector2i, grid: HexGrid, _pgen: PathGenerator =
 		# though: with the GLB missing, omitting the tile leaves a HOLE IN THE WORLD. So the base falls
 		# back to its street lot instead. Checked directly rather than through a flag set by PathView,
 		# so there is no ordering dependency on which of the two loads first.
-		if ResourceLoader.exists(PathView.SANCTUM_GLB_PATH, "PackedScene"):
+		# Type-hint-free on purpose: `exists(path, "PackedScene")` can be false for an imported .glb
+		# in an exported build even when the scene is present, which would draw a ground tile the
+		# model is meant to replace.
+		if ResourceLoader.exists(PathView.SANCTUM_GLB_PATH):
 			return ""
 		return b.pick_street_lot_variant(grid.run_seed, hex)
 	if grid.is_path_hex(hex):

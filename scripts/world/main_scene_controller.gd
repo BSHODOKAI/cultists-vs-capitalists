@@ -43,6 +43,11 @@ var _projectiles_this_frame: int = 0
 ## tower_id -> Array[Dictionary] of {"id": int, "pos": Vector3} hit by that tower's chain arcs this frame.
 ## The hit-time position is remembered so a target that dies mid-arc leaves the bolt lingering where it died.
 var _chain_hits_by_tower: Dictionary = {}
+## Coalesced mouse-motion hover: a mouse can emit several motion events per frame, and each one
+## costs a ground raycast plus a possible range-ring rebuild. Only the newest pointer position is
+## kept and resolved once per frame in _process.
+var _pending_hover_pos: Vector2 = Vector2.ZERO
+var _has_pending_hover: bool = false
 
 
 func _ready() -> void:
@@ -119,6 +124,11 @@ func _process(_delta: float) -> void:
 	if gs == null:
 		return
 
+	# Resolve the coalesced hover once per frame (mouse motion only records the newest position).
+	if _has_pending_hover:
+		_has_pending_hover = false
+		_resolve_hover_at(_pending_hover_pos)
+
 	var tsys: TowerSystem = gs.get("tower_system") as TowerSystem
 	var pgen: PathGenerator = gs.get("path_generator") as PathGenerator
 	if tsys == null or pgen == null:
@@ -182,20 +192,14 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 		return
 
-	# Mouse motion -> update hovered hex via camera ray to Y = 0 (ignore touch-emulated motion during touch)
+	# Mouse motion -> record the newest pointer position only; the ground raycast and hover
+	# refresh happen once per frame in _process (see _resolve_hover_at). Doing it per event made
+	# every extra motion event in a frame cost another raycast + range-ring rebuild.
 	if event is InputEventMouseMotion and camera_rig != null:
 		if event.device == InputEvent.DEVICE_ID_EMULATION or camera_rig.has_active_touch():
 			return
-		var mm: InputEventMouseMotion = event as InputEventMouseMotion
-		var picked: Variant = camera_rig.pick_hex_at_screen(mm.position)
-		var new_has_hover: bool = (picked != null)
-		var new_hover_hex: Vector2i = (picked as Vector2i) if new_has_hover else Vector2i.ZERO
-		var old_has_hover: bool = bool(gs.get("has_hovered_hex"))
-		var old_hover_hex: Vector2i = gs.get("hovered_hex") as Vector2i
-		if new_has_hover != old_has_hover or (new_has_hover and new_hover_hex != old_hover_hex):
-			gs.set("hovered_hex", new_hover_hex)
-			gs.set("has_hovered_hex", new_has_hover)
-			_refresh_hover_only()
+		_pending_hover_pos = (event as InputEventMouseMotion).position
+		_has_pending_hover = true
 
 	# Mouse button clicks on the hex grid (ignore touch-emulated left clicks; touch taps fire on release above)
 	if event is InputEventMouseButton and event.pressed and camera_rig != null:
@@ -377,6 +381,25 @@ func _rebuild_world_views() -> void:
 	if overlay_view != null:
 		overlay_view.refresh_path_overlays(pgen)
 	_refresh_hover_and_overlays()
+
+
+## Resolves the hovered hex from the newest pointer position. Called once per frame from _process,
+## not per mouse-motion event, so a frame's worth of motion costs a single raycast.
+func _resolve_hover_at(screen_pos: Vector2) -> void:
+	if camera_rig == null:
+		return
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs == null:
+		return
+	var picked: Variant = camera_rig.pick_hex_at_screen(screen_pos)
+	var new_has_hover: bool = (picked != null)
+	var new_hover_hex: Vector2i = (picked as Vector2i) if new_has_hover else Vector2i.ZERO
+	var old_has_hover: bool = bool(gs.get("has_hovered_hex"))
+	var old_hover_hex: Vector2i = gs.get("hovered_hex") as Vector2i
+	if new_has_hover != old_has_hover or (new_has_hover and new_hover_hex != old_hover_hex):
+		gs.set("hovered_hex", new_hover_hex)
+		gs.set("has_hovered_hex", new_has_hover)
+		_refresh_hover_only()
 
 
 func _refresh_hover_only() -> void:
