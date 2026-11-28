@@ -43,7 +43,9 @@ func _ready() -> void:
 	_road_material = StandardMaterial3D.new()
 	_road_material.vertex_color_use_as_albedo = true
 	_road_material.roughness = 0.88
-	_road_material.albedo_texture = preload("res://assets/generated/urban_repaired_asphalt.png")
+	# load() rather than preload(): a missing/un-imported texture must degrade to an untextured
+	# road, not turn into a parse error that takes the entire terrain view out of the scene.
+	_road_material.albedo_texture = load("res://assets/generated/urban_repaired_asphalt.png") as Texture2D
 	_road_material.uv1_triplanar = true
 	_road_material.uv1_world_triplanar = true
 	_road_material.uv1_scale = Vector3.ONE * 0.8

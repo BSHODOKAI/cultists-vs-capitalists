@@ -40,8 +40,10 @@ func _ready() -> void:
 	_connector_multimesh_instance = MultiMeshInstance3D.new()
 	_connector_multimesh_instance.name = "PathConnectorsMultiMesh"
 	var avenue: ShaderMaterial = ShaderMaterial.new()
-	avenue.shader = preload("res://graphics_generation/sanctum/assets/avenue.gdshader")
-	avenue.set_shader_parameter("pavement", preload("res://assets/generated/urban_repaired_asphalt.png"))
+	var avenue_shader: Shader = load("res://graphics_generation/sanctum/assets/avenue.gdshader") as Shader
+	if avenue_shader != null:
+		avenue.shader = avenue_shader
+		avenue.set_shader_parameter("pavement", load("res://assets/generated/urban_repaired_asphalt.png") as Texture2D)
 	_connector_multimesh_instance.material_override = avenue
 	add_child(_connector_multimesh_instance)
 

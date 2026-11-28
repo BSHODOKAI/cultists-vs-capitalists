@@ -121,7 +121,9 @@ func refresh_from_instance() -> void:
 	if tid == "hexed_nail_gun" and not _base_mesh.has_node("CultSeal"):
 		var seal: Sprite3D = Sprite3D.new()
 		seal.name = "CultSeal"
-		seal.texture = preload("res://graphics_generation/sanctum/assets/spike_cult_seal.res")
+		var seal_tex_path := "res://graphics_generation/sanctum/assets/spike_cult_seal.res"
+		if ResourceLoader.exists(seal_tex_path):
+			seal.texture = load(seal_tex_path) as Texture2D
 		seal.axis = Vector3.AXIS_Y
 		# The hopper covers the housing center; put the seal on the exposed rear deck.
 		seal.pixel_size = 0.00105

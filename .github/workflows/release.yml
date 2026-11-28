@@ -63,6 +63,15 @@ jobs:
 
           rm -f "/tmp/${GODOT_ZIP}" "/tmp/${TEMPLATES_TPZ}"
 
+      - name: Import assets
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          # Import BEFORE exporting. A build made from a fresh checkout without a completed import
+          # pass ships raw source files in place of imported resources; at runtime that shows up
+          # as "Unrecognized binary resource file: <asset>" and as assets missing from the game.
+          godot --headless --path . --import
+
       - name: Export Web build (${{ env.EXPORT_PRESET }})
         run: |
           set -euo pipefail
@@ -71,6 +80,50 @@ jobs:
           mkdir -p "${BUILD_DIR}"
           godot --headless --verbose --export-release "${EXPORT_PRESET}" "${BUILD_DIR}/index.html"
           test -f "${BUILD_DIR}/index.html"
+
+      - name: Verify web build
+        run: |
+          set -euo pipefail
+          PCK="${BUILD_DIR}/index.pck"
+          test -f "${PCK}"
+          SIZE="$(stat -c%s "${PCK}")"
+          echo "index.pck = ${SIZE} bytes"
+          # An export that ran without a completed import pass packs raw source files instead of
+          # imported resources. The tell is a pack with no imported resources in it; such a build
+          # fails at runtime with "Unrecognized binary resource file" / "Compressed texture file is
+          # corrupt (Bad header)" and renders almost nothing. Never ship one.
+          if ! grep -aq ".godot/imported" "${PCK}"; then
+            echo "::error::index.pck contains no imported resources - the import pass did not run (or did not finish) before the export. Refusing to ship."
+            exit 1
+          fi
+          if ! grep -aq "urban_repaired_asphalt" "${PCK}"; then
+            echo "::error::index.pck is missing expected game assets. Refusing to ship."
+            exit 1
+          fi
+
+      # Godot's web export always names its payloads index.js / index.wasm / index.pck and the
+      # loader derives those URLs from GODOT_CONFIG.executable. Constant filenames + CDN/browser
+      # caching is how a returning player ends up running a NEW index.html against a STALE
+      # index.pck (or an older engine), which corrupts every resource load. So rename the payloads
+      # to include the release tag and point the shell at the new names: every build is a new URL,
+      # so nothing stale can ever be reused.
+      - name: Cache-bust web build
+        run: |
+          set -euo pipefail
+          STAMP="$(echo "${GITHUB_REF_NAME:-latest}" | tr -c 'A-Za-z0-9._-' '-')"
+          cd "${BUILD_DIR}"
+          mv index.js "index.${STAMP}.js"
+          mv index.wasm "index.${STAMP}.wasm"
+          mv index.pck "index.${STAMP}.pck"
+          if [ -f index.audio.worklet.js ]; then mv index.audio.worklet.js "index.${STAMP}.audio.worklet.js"; fi
+          if [ -f index.audio.position.worklet.js ]; then mv index.audio.position.worklet.js "index.${STAMP}.audio.position.worklet.js"; fi
+          sed -i \
+            -e "s|src=\"index\.js\"|src=\"index.${STAMP}.js\"|" \
+            -e "s|\"executable\":\"index\"|\"executable\":\"index.${STAMP}\"|" \
+            -e "s|\"index\.pck\"|\"index.${STAMP}.pck\"|" \
+            -e "s|\"index\.wasm\"|\"index.${STAMP}.wasm\"|" \
+            index.html
+          echo "Cache-busted payload name: index.${STAMP}.*"
 
       - name: Package Web artifact
         id: package

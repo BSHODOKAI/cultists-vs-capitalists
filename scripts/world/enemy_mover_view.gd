@@ -22,9 +22,37 @@ var theme_data: VisualThemeData
 
 # Generated from unit_rogue_entity_a.png via the creature-only model reference, then rigged
 # (idle/walk/run) by Ziva's rigger. See graphics_generation/rogue_entity/README.md.
-const _ROGUE_MODEL = preload("res://assets/generated/models/rogue_entity_rigged.glb")
-## Albedo + derived normal + roughness, so the surface has relief instead of reading flat.
-const _ROGUE_MATERIAL = preload("res://graphics_generation/rogue_entity/rogue_entity_material.tres")
+#
+# Loaded lazily and existence-checked rather than preload()ed on purpose: in a shipped build a
+# missing/un-imported asset turns a preload() into a *parse* error, which takes this script down
+# with it -- and every script that types against EnemyMoverView after it. A bad asset must cost
+# only the rogue model, never the whole enemy view stack.
+const _ROGUE_MODEL_PATH := "res://assets/generated/models/rogue_entity_rigged.glb"
+const _ROGUE_MATERIAL_PATH := "res://graphics_generation/rogue_entity/rogue_entity_material.tres"
+const _SPIKE_IRON_BOARD_PATH := "res://graphics_generation/sanctum/assets/spike_iron_board.res"
+
+static var _rogue_model_scene: PackedScene = null
+static var _rogue_model_checked: bool = false
+static var _rogue_material_res: Material = null
+static var _rogue_material_checked: bool = false
+
+
+## The shared rogue model, or null if it is absent from this build (never an error).
+static func _get_rogue_model_scene() -> PackedScene:
+	if not _rogue_model_checked:
+		_rogue_model_checked = true
+		if ResourceLoader.exists(_ROGUE_MODEL_PATH, "PackedScene"):
+			_rogue_model_scene = load(_ROGUE_MODEL_PATH) as PackedScene
+	return _rogue_model_scene
+
+
+## The shared rogue material (albedo + derived normal + roughness), or null if it is absent.
+static func _get_rogue_material() -> Material:
+	if not _rogue_material_checked:
+		_rogue_material_checked = true
+		if ResourceLoader.exists(_ROGUE_MATERIAL_PATH, "Material"):
+			_rogue_material_res = load(_ROGUE_MATERIAL_PATH) as Material
+	return _rogue_material_res
 ## The generated front is +Z; EnemyMoverView's yaw expects a -Z front, so turn it around.
 const _ROGUE_BASE_YAW: float = PI
 ## The only rig clip that keeps this creature's mesh intact: its limbs/tentacles are guessed
@@ -151,8 +179,9 @@ func bind_unit(p_unit: CombatUnit, p_theme: VisualThemeData) -> void:
 	_body_mat.roughness = 0.38 if unit.unit_type_id == "sponsor_mech" else 0.45
 	_body_mat.metallic = 0.28 if unit.unit_type_id == "sponsor_mech" else 0.0
 	_occlusion_mat.albedo_color = Color(fac_col.r, fac_col.g, fac_col.b, 0.07 if unit.is_rogue_entity else 0.26)
-	if unit.is_rogue_entity and _rogue_model == null:
-		_rogue_model = _ROGUE_MODEL.instantiate() as Node3D
+	var rogue_scene: PackedScene = _get_rogue_model_scene() if unit.is_rogue_entity else null
+	if unit.is_rogue_entity and _rogue_model == null and rogue_scene != null:
+		_rogue_model = rogue_scene.instantiate() as Node3D
 		_rogue_model.name = "RogueEntityModel"
 		# Rigged bounds: ~0.9 wide × 0.9 high, base at Y=0. The generated front is local +Z,
 		# but EnemyMoverView drives a -Z-facing body, so spin it around.
@@ -165,9 +194,11 @@ func bind_unit(p_unit: CombatUnit, p_theme: VisualThemeData) -> void:
 		# NO occlusion next_pass: on a full-size authored model the flat magenta silhouette pass
 		# films over the whole creature and buries its texture. The placeholder capsule needs it;
 		# this does not.
-		for part: MeshInstance3D in _rogue_model.find_children("*", "MeshInstance3D"):
-			for surface: int in range(part.mesh.get_surface_count()):
-				part.set_surface_override_material(surface, _ROGUE_MATERIAL)
+		var rogue_mat: Material = _get_rogue_material()
+		if rogue_mat != null:
+			for part: MeshInstance3D in _rogue_model.find_children("*", "MeshInstance3D"):
+				for surface: int in range(part.mesh.get_surface_count()):
+					part.set_surface_override_material(surface, rogue_mat)
 	if _rogue_model != null:
 		_rogue_model.visible = unit.is_rogue_entity
 		if not unit.is_rogue_entity:
@@ -185,7 +216,8 @@ func bind_unit(p_unit: CombatUnit, p_theme: VisualThemeData) -> void:
 	if unit.unit_type_id == "sponsor_mech" and not _body_mesh.has_node("SponsorMark"):
 		var mark: Sprite3D = Sprite3D.new()
 		mark.name = "SponsorMark"
-		mark.texture = preload("res://graphics_generation/sanctum/assets/spike_iron_board.res")
+		if ResourceLoader.exists(_SPIKE_IRON_BOARD_PATH):
+			mark.texture = load(_SPIKE_IRON_BOARD_PATH) as Texture2D
 		mark.pixel_size = 0.00055
 		mark.shaded = true
 		mark.position = Vector3(0.0, 0.82, 0.092)

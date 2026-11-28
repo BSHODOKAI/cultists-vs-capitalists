@@ -18,7 +18,9 @@ const _SettingsMenu = preload("res://scripts/ui/settings_menu.gd")
 ## One shared theme so the in-game menu dresses its buttons like the main menu.
 const _MenuTheme = preload("res://themes/menu_theme.tres")
 ## The game's logotype, used as this menu's title (same art as the main menu).
-const _TitleLogo = preload("res://assets/menu/title_logotype.png")
+## load() rather than preload(): a missing/un-imported texture must degrade to a menu without a
+## logo, not become a parse error that takes the whole in-game menu down with it.
+var _TitleLogo: Texture2D = load("res://assets/menu/title_logotype.png") as Texture2D
 
 ## True if quitting to the main menu should call get_tree().change_scene_to_file().
 ## Tests can set this to false to inspect the signal/state without unloading the test scene.
