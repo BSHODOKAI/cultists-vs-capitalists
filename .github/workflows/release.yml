@@ -87,30 +87,53 @@ jobs:
           # So don't trust --import's exit: start the editor, WATCH the import cache fill, and stop it
           # once the count is large and has stopped growing. Measuring the cache is the only reliable
           # signal here.
-          godot --headless --path . --editor > "${RUNNER_TEMP}/editor.log" 2>&1 &
-          EDITOR_PID=$!
-          prev=-1
-          stable=0
-          for i in $(seq 1 72); do
-            sleep 5
-            n="$(count_ctex)"
-            if [ "${n}" -ge 50 ] && [ "${n}" = "${prev}" ]; then stable=$((stable + 1)); else stable=0; fi
-            prev="${n}"
-            echo "[$((i * 5))s] imported textures: ${n}"
-            if [ "${stable}" -ge 3 ]; then break; fi
-            if ! kill -0 "${EDITOR_PID}" 2>/dev/null; then echo "editor exited on its own"; break; fi
-          done
-          kill "${EDITOR_PID}" 2>/dev/null || true
-          wait "${EDITOR_PID}" 2>/dev/null || true
-          rm -f .godot/editor/*.lock 2>/dev/null || true
+          # Attempt 1: the one-shot flag. Capture its output for diagnosis.
+          godot --headless --path . --import > "${RUNNER_TEMP}/imp.log" 2>&1 || true
+          N_ONE_SHOT="$(count_ctex)"
+          echo "after --import: ${N_ONE_SHOT} textures"
+
+          # Attempt 2: run the editor and WAIT for the cache to fill. Measuring the cache is the only
+          # reliable signal here; frame counts and --import's exit code are not.
+          if [ "${N_ONE_SHOT}" -lt 50 ]; then
+            godot --headless --path . --editor > "${RUNNER_TEMP}/editor.log" 2>&1 &
+            EDITOR_PID=$!
+            prev=-1
+            stable=0
+            for i in $(seq 1 60); do
+              sleep 5
+              n="$(count_ctex)"
+              if [ "${n}" -ge 50 ] && [ "${n}" = "${prev}" ]; then stable=$((stable + 1)); else stable=0; fi
+              prev="${n}"
+              echo "[$((i * 5))s] imported textures: ${n}"
+              if [ "${stable}" -ge 3 ]; then break; fi
+              if ! kill -0 "${EDITOR_PID}" 2>/dev/null; then echo "editor exited on its own"; break; fi
+            done
+            kill "${EDITOR_PID}" 2>/dev/null || true
+            wait "${EDITOR_PID}" 2>/dev/null || true
+            rm -f .godot/editor/*.lock 2>/dev/null || true
+          fi
 
           IMPORTED_CTEX="$(count_ctex)"
           IMPORTED_TOTAL="$(find .godot/imported -type f 2>/dev/null | wc -l)"
           echo "import cache: ${IMPORTED_CTEX} textures, ${IMPORTED_TOTAL} files total"
           echo "----- editor.log (tail) -----"
-          tail -25 "${RUNNER_TEMP}/editor.log" || true
+          tail -25 "${RUNNER_TEMP}/editor.log" 2>/dev/null || true
+          # A step log needs admin rights to read, but check-run ANNOTATIONS do not, so push what
+          # Godot actually said through them: this is how the runner reports its own failure mode.
+          if [ -f "${RUNNER_TEMP}/editor.log" ]; then
+            grep -aiE "error|fail|cannot|unable|abort|reimport|scan|import" "${RUNNER_TEMP}/editor.log" \
+              | head -8 | while IFS= read -r l; do
+                echo "::warning::editor.log: $(printf '%s' "$l" | head -c 380)"
+              done
+          fi
+          if [ -f "${RUNNER_TEMP}/imp.log" ]; then
+            grep -aiE "error|fail|cannot|unable|abort|reimport|scan|import" "${RUNNER_TEMP}/imp.log" \
+              | head -8 | while IFS= read -r l; do
+                echo "::warning::import.log: $(printf '%s' "$l" | head -c 380)"
+              done
+          fi
           if [ "${IMPORTED_CTEX}" -lt 50 ]; then
-            echo "::error::Import cache is still empty (${IMPORTED_CTEX} textures) - the export would ship raw source files. Refusing to build."
+            echo "::error::Import cache is still empty (import=${IMPORTED_CTEX} textures) - the export would ship raw source files. Refusing to build."
             exit 1
           fi
 
