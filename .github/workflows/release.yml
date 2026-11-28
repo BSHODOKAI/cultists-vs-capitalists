@@ -25,7 +25,7 @@ jobs:
   release-and-deploy:
     name: Build Web CVC, Release & Deploy
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -37,7 +37,7 @@ jobs:
           path: |
             ~/.local/bin/godot
             ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable
-          key: godot-${{ runner.os }}-${{ env.GODOT_RELEASE_TAG }}
+          key: godot-${{ runner.os }}-${{ env.GODOT_RELEASE_TAG }}-r2
 
       - name: Install Godot and export templates
         if: steps.godot-cache.outputs.cache-hit != 'true'
@@ -63,14 +63,32 @@ jobs:
 
           rm -f "/tmp/${GODOT_ZIP}" "/tmp/${TEMPLATES_TPZ}"
 
-      - name: Import assets
+      - name: Import assets (prime the import cache, then verify it)
         run: |
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
-          # Import BEFORE exporting. A build made from a fresh checkout without a completed import
-          # pass ships raw source files in place of imported resources; at runtime that shows up
-          # as "Unrecognized binary resource file: <asset>" and as assets missing from the game.
-          godot --headless --path . --import
+          # A fresh checkout has no .godot/imported cache, and on a fresh checkout the headless import
+          # pass is UNRELIABLE (godotengine/godot#73782): `--headless --import` and
+          # `--headless --editor --quit` can both be silent no-ops, after which the export packs RAW
+          # source files in place of imported resources and writes every .godot/imported entry at
+          # 0 bytes. That is a ~4 MB pack instead of ~174 MB, and at runtime it is
+          # "Unrecognized binary resource file: <asset>" / "Compressed texture file is corrupt
+          # (Bad header)" -- audio and the Sanctum scene fail to load while the fully-procedural world
+          # still renders, so it looks like only *some* things are broken. That is exactly what
+          # shipped. The reliable cure is to PRIME the import by running an export first, assert the
+          # cache is really populated, and only then export the artifact that ships.
+          rm -rf .godot
+          mkdir -p "${BUILD_DIR}"
+          godot --headless --path . --import || true
+          # Priming export: forces the real import. Its output is thrown away (overwritten below).
+          godot --headless --path . --export-release "${EXPORT_PRESET}" "${BUILD_DIR}/index.html" || true
+          IMPORTED_CTEX="$(find .godot/imported -name '*.ctex' 2>/dev/null | wc -l)"
+          IMPORTED_TOTAL="$(find .godot/imported -type f 2>/dev/null | wc -l)"
+          echo "import cache after priming: ${IMPORTED_CTEX} textures, ${IMPORTED_TOTAL} files"
+          if [ "${IMPORTED_CTEX}" -lt 50 ]; then
+            echo "::error::Import cache is still empty after priming (${IMPORTED_CTEX} textures) - the export would ship raw source files. Refusing to build."
+            exit 1
+          fi
 
       - name: Export Web build (${{ env.EXPORT_PRESET }})
         run: |
@@ -105,6 +123,21 @@ jobs:
           # glb in the remap, which is what this checks for.
           if ! grep -aq "sanctum_compound.glb-" "${PCK}"; then
             echo "::error::index.pck is missing the imported Sanctum compound scene. Refusing to ship."
+            exit 1
+          fi
+          # Grepping for NAMES is not enough: a pack built without a completed import still contains
+          # every path (it ships the raw source under it), so names alone pass while the game is
+          # broken. Check the CONTENT: real imported resources are "GST2" binary blobs, and a good
+          # pack has almost no raw PNG payloads left in it.
+          GST2_COUNT="$(grep -a -o 'GST2' "${PCK}" | wc -l)"
+          RAW_PNG_COUNT="$(grep -a -o $'\x89PNG' "${PCK}" | wc -l)"
+          echo "packed Godot binary resources (GST2): ${GST2_COUNT}; raw PNG payloads: ${RAW_PNG_COUNT}"
+          if [ "${GST2_COUNT}" -lt 20 ]; then
+            echo "::error::index.pck holds almost no Godot binary resources (${GST2_COUNT}) - the export packed RAW source files instead of imported ones. Refusing to ship."
+            exit 1
+          fi
+          if [ "${RAW_PNG_COUNT}" -gt 10 ]; then
+            echo "::error::index.pck contains ${RAW_PNG_COUNT} raw PNG payloads - imported textures were not used. Refusing to ship."
             exit 1
           fi
 
