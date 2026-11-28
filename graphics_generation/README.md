@@ -18,7 +18,8 @@ graphics_generation/
 │   ├── RESULTS.md       # the revision record: what was wrong, what fixed it
 │   ├── PLAN.md          # the original plan
 │   ├── assets/          # sanctum_compound.glb (SHIPPED) + texture tiles
-│   ├── sources/         # build_sanctum_compound.py, sanctum_compound.blend, derive_maps.gd
+│   ├── sources/         # build_sanctum_compound.py (the source of truth), derive_maps.gd
+│   │                    # (+ sanctum_compound.blend, which the script saves: untracked build output)
 │   └── capture_*.gd/.tscn, lighting_ab.*   # verification harnesses
 └── (this file)
 ```

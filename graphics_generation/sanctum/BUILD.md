@@ -21,7 +21,7 @@ ground on those hexes. Also runtime-load-bearing, though they look like spike le
 | `assets/decal_*.png` | Grime, moss and sigil decals. |
 | `assets/avenue.gdshader` | Road surface shader. **Runtime** — preloaded by `path_view.gd`. |
 | `sources/build_sanctum_compound.py` | The Blender build script. The single source of truth for the model. |
-| `sources/sanctum_compound.blend` | The saved Blender scene the script produces. |
+| `sources/sanctum_compound.blend` | The saved Blender scene the script produces. **Untracked build output** (`*.blend` is gitignored) — regenerate it by re-running the script through Ziva's `blender` tool. Never commit it: Godot imports every asset in the project, and a `.blend` makes its Blend importer run, which on a machine without Blender errors out and **aborts the entire import pass** (empty `.godot/imported`, so the web export ships raw source files — silent audio, missing 3D scenes). |
 | `sources/derive_maps.gd` | Godot tool that derives normal / metallic-roughness maps from albedos. |
 | `capture_sanctum.gd/.tscn` | Renders the asset in isolation at true gameplay camera scale. |
 | `lighting_ab.gd/.tscn`, `capture_nail_gun.gd/.tscn` | Working examples of the same harness: a lighting A/B rig and a second asset capture. |

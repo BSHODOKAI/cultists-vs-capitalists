@@ -3,7 +3,9 @@
 /android/
 
 # Godot-specific ignores
-.import/
+# (Godot 4 keeps its import cache in .godot/ above, so the old Godot 3 ".import/" DIRECTORY rule was
+# dead weight and misleading: it never matched the "<asset>.import" SIDECAR FILES, which are tracked
+# on purpose -- each one carries that asset's import settings and UID and must stay beside its asset.)
 export.cfg
 export_credentials.cfg
 build/
@@ -32,7 +34,16 @@ addons/ziva_agent/
 Thumbs.db
 *.swp
 
-# Blender autosave backups
+# Blender build output -- NOT source. Never commit these.
+# graphics_generation/<asset>/sources/build_*.py is the source of truth: run it through Ziva's
+# `blender` tool and it saves the .blend beside itself and exports the .glb. The .glb IS tracked
+# (it is what ships); the .blend is regenerable scratch, and `*.blend1` is Blender's autosave backup.
+# Keeping a .blend out of the repo is also what keeps the WEB BUILD WORKING: Godot imports every
+# asset in the project, and a .blend makes its Blend importer run. On a machine without Blender that
+# errors out and ABORTS THE ENTIRE IMPORT PASS, so .godot/imported stays empty and the export packs
+# raw source files instead of imported resources -- silent audio and missing 3D scenes in the web
+# build. (It looks fine locally, where Blender is configured/auto-detected.)
+*.blend
 *.blend1
 
 # Godot's glTF importer EXTRACTS a .glb's embedded textures to sidecar PNGs beside it
