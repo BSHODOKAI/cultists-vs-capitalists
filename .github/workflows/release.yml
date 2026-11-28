@@ -72,6 +72,20 @@ jobs:
           mkdir -p "${BUILD_DIR}"
           count_ctex() { find .godot/imported -name '*.ctex' 2>/dev/null | wc -l; }
 
+          # --- Blend sources are what actually broke the import pass ---------------------------
+          # Godot imports every asset in the project, and its .blend importer cannot run headlessly:
+          #   ERROR: Blender path is invalid or not set, check your Editor Settings. Cannot configure
+          #   blender path in headless mode.   (modules/gltf/editor/editor_scene_importer_blend.cpp)
+          # That error ABORTS the whole import pass, leaving .godot/imported completely empty (0 files)
+          # - which is exactly how the raw-source ~4 MB pack shipped, with audio and the Sanctum dead.
+          # It works on a desktop because Blender is configured there, which is why every local repro
+          # looked fine. The .blend files are authoring sources only (already excluded from the export
+          # via exclude_filter), so drop them and their .import sidecars before importing.
+          find . -name '*.blend' -delete
+          find . -name '*.blend1' -delete
+          find . -name '*.blend.import' -delete
+          find . -name '*.blend1.import' -delete
+
           # A fresh Linux checkout has no .godot/imported cache, and the editor's one-shot import
           # helpers are NOT reliable there: `--headless --import` (and `--editor --quit`) can abort the
           # filesystem scan and quit before any import has run, and since #90431 `--export-release`
