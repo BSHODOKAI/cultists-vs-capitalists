@@ -63,30 +63,51 @@ jobs:
 
           rm -f "/tmp/${GODOT_ZIP}" "/tmp/${TEMPLATES_TPZ}"
 
-      - name: Import assets (prime the import cache, then verify it)
+      - name: Import assets (needs a real display; headless import is broken on Linux)
         run: |
           set -euo pipefail
           export PATH="$HOME/.local/bin:$PATH"
-          # A fresh checkout has no .godot/imported cache, and on a fresh checkout the headless import
-          # pass is UNRELIABLE (godotengine/godot#73782): `--headless --import` and
-          # `--headless --editor --quit` can both be silent no-ops, after which the export packs RAW
-          # source files in place of imported resources and writes every .godot/imported entry at
-          # 0 bytes. That is a ~4 MB pack instead of ~174 MB, and at runtime it is
-          # "Unrecognized binary resource file: <asset>" / "Compressed texture file is corrupt
-          # (Bad header)" -- audio and the Sanctum scene fail to load while the fully-procedural world
-          # still renders, so it looks like only *some* things are broken. That is exactly what
-          # shipped. The reliable cure is to PRIME the import by running an export first, assert the
-          # cache is really populated, and only then export the artifact that ships.
+          godot --version || true
           rm -rf .godot
           mkdir -p "${BUILD_DIR}"
-          godot --headless --path . --import || true
-          # Priming export: forces the real import. Its output is thrown away (overwritten below).
-          godot --headless --path . --export-release "${EXPORT_PRESET}" "${BUILD_DIR}/index.html" || true
-          IMPORTED_CTEX="$(find .godot/imported -name '*.ctex' 2>/dev/null | wc -l)"
+          count_ctex() { find .godot/imported -name '*.ctex' 2>/dev/null | wc -l; }
+
+          # `godot --headless --import` is NOT reliable on a fresh Linux checkout: the editor aborts its
+          # filesystem scan (and/or crashes while generating extension docs), importing NOTHING, after
+          # which the export silently packs RAW source files and writes every .godot/imported entry at
+          # 0 bytes -- a ~4 MB pack instead of ~180 MB, which at runtime is "Unrecognized binary
+          # resource file: <asset>" / "Compressed texture file is corrupt (Bad header)". Audio, the
+          # Sanctum scene, menu art and tower seals all fail to load, while the fully-procedural world
+          # still renders, so it looks like only *some* things are broken. IT WORKS ON WINDOWS, which
+          # is why local repros look fine and this shipped for three releases.
+          # See godotengine/godot#73782, #77508, #111645, #116084.
+          godot --headless --path . --import > "${RUNNER_TEMP}/imp_headless.log" 2>&1 || true
+          N_HEADLESS="$(count_ctex)"
+
+          # Documented workaround (godotengine/godot#111645): give the editor a real display server
+          # instead of --headless, and it scans and imports normally.
+          N_XVFB=0
+          if [ "${N_HEADLESS}" -lt 50 ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq xvfb
+            xvfb-run -a -s "-screen 0 1280x1024x24" \
+              godot --rendering-driver opengl3 --path . --import \
+              > "${RUNNER_TEMP}/imp_xvfb.log" 2>&1 || true
+            N_XVFB="$(count_ctex)"
+          fi
+
+          N_BEST="${N_HEADLESS}"
+          if [ "${N_XVFB}" -gt "${N_BEST}" ]; then N_BEST="${N_XVFB}"; fi
           IMPORTED_TOTAL="$(find .godot/imported -type f 2>/dev/null | wc -l)"
-          echo "import cache after priming: ${IMPORTED_CTEX} textures, ${IMPORTED_TOTAL} files"
-          if [ "${IMPORTED_CTEX}" -lt 50 ]; then
-            echo "::error::Import cache is still empty after priming (${IMPORTED_CTEX} textures) - the export would ship raw source files. Refusing to build."
+          echo "import cache: headless=${N_HEADLESS} xvfb=${N_XVFB} textures, ${IMPORTED_TOTAL} files total"
+          for f in imp_headless imp_xvfb; do
+            if [ -f "${RUNNER_TEMP}/${f}.log" ]; then
+              echo "----- ${f}.log (tail) -----"
+              tail -20 "${RUNNER_TEMP}/${f}.log" || true
+            fi
+          done
+          if [ "${N_BEST}" -lt 50 ]; then
+            echo "::error::Import cache is still empty (headless=${N_HEADLESS}, xvfb=${N_XVFB} textures) - the export would ship raw source files. Refusing to build."
             exit 1
           fi
 
@@ -96,7 +117,14 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           godot --version
           mkdir -p "${BUILD_DIR}"
-          godot --headless --verbose --export-release "${EXPORT_PRESET}" "${BUILD_DIR}/index.html"
+          # Use the same real-display setup as the import step: --export-release implies --import, and a
+          # headless scan on Linux can abort, which is what left the cache empty in the first place.
+          if command -v xvfb-run >/dev/null 2>&1; then
+            xvfb-run -a -s "-screen 0 1280x1024x24" \
+              godot --rendering-driver opengl3 --verbose --export-release "${EXPORT_PRESET}" "${BUILD_DIR}/index.html"
+          else
+            godot --headless --verbose --export-release "${EXPORT_PRESET}" "${BUILD_DIR}/index.html"
+          fi
           test -f "${BUILD_DIR}/index.html"
 
       - name: Verify web build
