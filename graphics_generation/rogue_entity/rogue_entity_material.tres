@@ -1,0 +1,15 @@
+[gd_resource type="StandardMaterial3D" load_steps=4 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/generated/models/rogue_entity_texture_20250901.png" id="1_a"]
+[ext_resource type="Texture2D" path="res://assets/generated/models/rogue_entity_normal.png" id="1_n"]
+[ext_resource type="Texture2D" path="res://assets/generated/models/rogue_entity_orm.png" id="1_o"]
+
+[resource]
+albedo_texture = ExtResource("1_a")
+normal_enabled = true
+normal_texture = ExtResource("1_n")
+normal_scale = 1.0
+metallic = 0.0
+roughness = 1.0
+roughness_texture = ExtResource("1_o")
+roughness_texture_channel = 1

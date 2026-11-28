@@ -5,7 +5,7 @@ extends Node3D
 ## sheen and the facing can both be judged from pixels.
 
 const GLB := "res://assets/generated/models/rogue_entity.glb"
-const BUILD_TAG := "rogue_v4"
+const BUILD_TAG := "rogue_v7"
 const OUT_DIR := "res://graphics_generation/rogue_entity/captures/"
 
 ## Camera sides in WORLD space. The model is placed at _ROGUE_BASE_YAW so its front must
@@ -53,11 +53,10 @@ func _ready() -> void:
 	model.rotation.y = PI  # _ROGUE_BASE_YAW: front must face -Z
 	model.scale = Vector3.ONE * 0.95
 	add_child(model)
+	var mat: StandardMaterial3D = load("res://graphics_generation/rogue_entity/rogue_entity_material.tres") as StandardMaterial3D
 	for part: MeshInstance3D in model.find_children("*", "MeshInstance3D"):
 		for surface: int in range(part.mesh.get_surface_count()):
-			var original: BaseMaterial3D = part.get_active_material(surface) as BaseMaterial3D
-			if original != null:
-				part.set_surface_override_material(surface, original.duplicate() as BaseMaterial3D)
+			part.set_surface_override_material(surface, mat)
 
 	for view_name: String in VIEWS:
 		cam.position = VIEWS[view_name]

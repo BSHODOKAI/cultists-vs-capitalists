@@ -20,12 +20,22 @@ const _PlaceholderModels = preload("res://scripts/world/placeholder_models.gd")
 var unit: CombatUnit
 var theme_data: VisualThemeData
 
-# Generated from unit_rogue_entity_a.png via the creature-only model reference.
-const _ROGUE_MODEL = preload("res://assets/generated/models/rogue_entity.glb")
+# Generated from unit_rogue_entity_a.png via the creature-only model reference, then rigged
+# (idle/walk/run) by Ziva's rigger. See graphics_generation/rogue_entity/README.md.
+const _ROGUE_MODEL = preload("res://assets/generated/models/rogue_entity_rigged.glb")
+## Albedo + derived normal + roughness, so the surface has relief instead of reading flat.
+const _ROGUE_MATERIAL = preload("res://graphics_generation/rogue_entity/rogue_entity_material.tres")
 ## The generated front is +Z; EnemyMoverView's yaw expects a -Z front, so turn it around.
 const _ROGUE_BASE_YAW: float = PI
+## The only rig clip that keeps this creature's mesh intact: its limbs/tentacles are guessed
+## by the rigger, so a strong limb-driven clip (a custom drag) tears the mesh apart. We keep
+## the articulation and put the "haul" in the body transform instead (see _animate_rogue).
+const _ROGUE_MOVE_CLIP: StringName = &"walk"
+## Forward lean of the body, in radians: the creature drags itself ahead rather than striding.
+const _ROGUE_LEAN: float = 0.20
 
 var _rogue_model: Node3D
+var _rogue_anim: AnimationPlayer
 var _body_mesh: MeshInstance3D
 var _body_mat: StandardMaterial3D
 var _occlusion_mat: StandardMaterial3D
@@ -144,21 +154,32 @@ func bind_unit(p_unit: CombatUnit, p_theme: VisualThemeData) -> void:
 	if unit.is_rogue_entity and _rogue_model == null:
 		_rogue_model = _ROGUE_MODEL.instantiate() as Node3D
 		_rogue_model.name = "RogueEntityModel"
-		# Imported bounds: 0.89 wide × 0.85 high × 0.95 deep, base at Y=0. The generated
-		# front is local +Z, but EnemyMoverView drives a -Z-facing body, so spin it around.
+		# Rigged bounds: ~0.9 wide × 0.9 high, base at Y=0. The generated front is local +Z,
+		# but EnemyMoverView drives a -Z-facing body, so spin it around.
 		_rogue_model.scale = Vector3.ONE * 0.95
 		_rogue_model.rotation.y = _ROGUE_BASE_YAW
 		_body_mesh.add_child(_rogue_model)
+		var anims: Array[Node] = _rogue_model.find_children("*", "AnimationPlayer", true, false)
+		_rogue_anim = anims[0] as AnimationPlayer if not anims.is_empty() else null
+		# The shared material carries the albedo plus its derived normal and roughness, and has
+		# NO occlusion next_pass: on a full-size authored model the flat magenta silhouette pass
+		# films over the whole creature and buries its texture. The placeholder capsule needs it;
+		# this does not.
 		for part: MeshInstance3D in _rogue_model.find_children("*", "MeshInstance3D"):
 			for surface: int in range(part.mesh.get_surface_count()):
-				var original: BaseMaterial3D = part.get_active_material(surface) as BaseMaterial3D
-				if original != null:
-					# No occlusion next_pass: the scale of an authored model means the
-					# flat magenta silhouette pass films over the whole creature and
-					# buries its texture. The placeholder capsule needs it; this does not.
-					part.set_surface_override_material(surface, original.duplicate() as BaseMaterial3D)
+				part.set_surface_override_material(surface, _ROGUE_MATERIAL)
 	if _rogue_model != null:
 		_rogue_model.visible = unit.is_rogue_entity
+		if not unit.is_rogue_entity:
+			_body_mesh.rotation.x = 0.0  # clear the drag lean when a pooled view is reused
+		if _rogue_anim != null:
+			if unit.is_rogue_entity:
+				# Fresh spawn: restart the clip, slowed down so the haul reads as heavy.
+				_rogue_anim.speed_scale = clampf(unit.speed * 0.6, 0.55, 1.0)
+				_rogue_anim.play(_ROGUE_MOVE_CLIP)
+				_rogue_anim.seek(0.0, true)
+			else:
+				_rogue_anim.stop()
 	# Clear the placeholder mesh, not its visibility: it parents the authored model.
 	_body_mesh.mesh = null if unit.is_rogue_entity else _PlaceholderModels.get_unit_mesh_for_combat_unit(unit, fac_col)
 	if unit.unit_type_id == "sponsor_mech" and not _body_mesh.has_node("SponsorMark"):
@@ -191,6 +212,8 @@ func bind_unit(p_unit: CombatUnit, p_theme: VisualThemeData) -> void:
 
 
 func unbind_unit() -> void:
+	if _rogue_anim != null:
+		_rogue_anim.stop()
 	unit = null
 	_last_info_text = ""
 	_last_status_text = ""
@@ -482,14 +505,17 @@ func update_visual(path_hexes: Array[Vector2i], prev_path_pos: float, alpha: flo
 				_status_label.modulate = Color(1.0, 0.85, 0.35, 1.0)
 
 
-## The authored Rogue Entity has no skeleton, so its life is procedural: a heavy floating
-## bob plus a slow tentacle-drag sway, all layered on top of the base facing. Without this
-## the creature slides along the road like a static prop.
+## The Rogue hauls itself forward: the baked clip supplies the limb motion, and this layers a
+## heavy forward lean with a slow heave and side-to-side roll on the body, so it reads as
+## pulling its own weight rather than an upright stride. Pooled views can be reused, so it also
+## re-arms the clip if it ever stops.
 func _animate_rogue(now_ms: int) -> void:
 	if _rogue_model == null or not _rogue_model.visible:
 		return
+	if _rogue_anim != null and not _rogue_anim.is_playing():
+		_rogue_anim.play(_ROGUE_MOVE_CLIP)
 	var t: float = float(now_ms) * 0.001
-	_rogue_model.position.y = sin(t * 2.4) * 0.05 + 0.02
-	_rogue_model.rotation.y = _ROGUE_BASE_YAW + sin(t * 1.1) * 0.07
-	_rogue_model.rotation.x = sin(t * 2.9 + 1.0) * 0.04
-	_rogue_model.rotation.z = sin(t * 1.6) * 0.06
+	# Lean happens on the body (which carries the travel yaw), so it stays forward-of-travel.
+	_body_mesh.rotation.x = _ROGUE_LEAN + sin(t * 2.0) * 0.09
+	_rogue_model.position.y = sin(t * 2.0 + PI * 0.5) * 0.035
+	_rogue_model.rotation.z = sin(t * 1.0) * 0.05
