@@ -34,6 +34,9 @@ addons/ziva_agent/
 Thumbs.db
 *.swp
 
+# Wrangler local cache (created by `wrangler d1 execute` run in tools/analytics-collector)
+.wrangler/
+
 # Blender build output -- NOT source. Never commit these.
 # graphics_generation/<asset>/sources/build_*.py is the source of truth: run it through Ziva's
 # `blender` tool and it saves the .blend beside itself and exports the .glb. The .glb IS tracked

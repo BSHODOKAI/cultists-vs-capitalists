@@ -62,7 +62,9 @@ var recorded_events: Array[Dictionary] = []
 func _init() -> void:
 	_endpoint = str(ProjectSettings.get_setting("playtest/collector/endpoint", ""))
 	_key = str(ProjectSettings.get_setting("playtest/collector/key", ""))
-	_app_version = str(ProjectSettings.get_setting("application/config/version", ""))
+	# Build provenance: the live git tag/commit in a checkout, else the value baked
+	# into project.godot for exports. Drives every event's `app_version`.
+	_app_version = BuildInfo.version()
 	_started_ms = Time.get_ticks_msec()
 	_ensure_ready()
 

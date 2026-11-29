@@ -11,6 +11,7 @@ config_version=5
 [application]
 
 config/name="cultists-vs-capitalists"
+config/version="release-11-28-26-thisshoulddoit-dirty"
 run/main_scene="res://scenes/main_menu.tscn"
 config/features=PackedStringArray("4.7")
 run/flush_stdout_on_print=true
