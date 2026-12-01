@@ -137,10 +137,16 @@ func _process(_delta: float) -> void:
 	var alpha: float = float(clock.get("interpolation_alpha")) if clock != null else 1.0
 	var prev_pos: Dictionary = gs.get("prev_unit_positions") as Dictionary
 
+	# Aim animation is VISUAL ONLY, so it runs here rather than off SimClock.tick, and it is scaled so
+	# a tower at 3x trains 3x faster (and freezes with everything else when the game is paused).
+	var aim_delta: float = 0.0
+	if clock != null and not bool(clock.get("paused")):
+		aim_delta = _delta * float(clock.get("speed_multiplier"))
+
 	if enemy_pool != null:
 		enemy_pool.update_all_views(tsys.units, pgen.path_hexes, prev_pos, alpha, pgen.lanes)
 	if tower_factory != null:
-		tower_factory.update_all_statuses()
+		tower_factory.update_all_statuses(aim_delta)
 	if effects_view != null:
 		effects_view.sync_puddles(tsys.puddles)
 	if boss_bar != null:
@@ -587,6 +593,8 @@ func _on_tower_damaged_enemy(
 	if is_instance_valid(tv) and is_instance_valid(ev):
 		_projectiles_this_frame += 1
 		var to_p: Vector3 = ev.get_aim_world_position()
+		# Train the emplacement onto whatever it is shooting at. No-op for a tower with no front.
+		tv.set_aim_world_position(to_p)
 		if _tower_type == "the_congregation" or _tower_type == "gutter_ritual_circle" or _tower_type == "tentacle_storm_drain":
 			# Melee, ground pulse AoE, and drain effects appear directly on the affected mob/hex (no projectile from tower)
 			effects_view.spawn_impact_burst(to_p, damage_tag)

@@ -1,27 +1,34 @@
 # graphics_generation — authored 3D assets
 
 The project's 3D asset pipeline. This was born as a "visual spike" for one asset and is now the
-real pipeline; the Sanctum is its one shipped result.
+real pipeline: it has shipped the **Sanctum**, the **Urban Center terrain kit**, and — starting with
+the Hexed Nail Gun — the **authored cult towers**.
 
 **Entry point for generating a new asset: the `create-3d-asset` skill**
 (`.ziva/skills/create-3d-asset/SKILL.md`). It carries the pipeline, the per-asset scale and
 height budgets, the cult's visual vocabulary, and the traps — each of which cost real hours to
 learn. Read it before starting.
 
+Two vetted specialisations of it: **`create-biome-tile`** (terrain) and **`create-tower-asset`**
+(towers).
+
 ## What is here
 
 ```
 graphics_generation/
-├── concepts/            # 11 concept images — THE FIDELITY TARGET (README has the brief)
-├── sanctum/             # the shipped asset + the pipeline that built it
+├── concepts/            # THE FIDELITY TARGET (README has the brief). .gdignore — never imported.
+├── sanctum/             # the shipped Sanctum asset + the Blender pipeline that first built it
 │   ├── BUILD.md         # how to build, verify and judge it; the traps
 │   ├── RESULTS.md       # the revision record: what was wrong, what fixed it
 │   ├── PLAN.md          # the original plan
-│   ├── assets/          # sanctum_compound.glb (SHIPPED) + texture tiles
+│   ├── assets/          # sanctum_compound.glb (SHIPPED, retired from the game) + texture tiles
 │   ├── sources/         # build_sanctum_compound.py (the source of truth), derive_maps.gd
 │   │                    # (+ sanctum_compound.blend, which the script saves: untracked build output)
 │   └── capture_*.gd/.tscn, lighting_ab.*   # verification harnesses
-└── (this file)
+├── biome_tiles/         # the Urban Center terrain kit (image-to-3D); README + capture_tile harness
+└── towers/              # the authored cult towers (image-to-3D); README + capture_tower,
+    │                    # render_icons, and sources/derive_tower_maps.gd
+    └── captures/        # BUILD_TAG-versioned plates
 ```
 
 ## What ships, and what only looks like it ships
@@ -31,6 +38,9 @@ Loaded at runtime — **do not delete, do not move without updating the reader**
 | File | Read by |
 |---|---|
 | `assets/generated/models/sanctum_skyscraper_v2.glb` | `scripts/world/path_view.gd` (`SANCTUM_GLB_PATH`) — the Sanctum that ships |
+| `assets/generated/models/tower_<id>.glb` + `tower_<id>_<node_id>.glb` | `scripts/world/authored_tower_models.gd` (registry) → `tower_view.gd` — the authored cult towers |
+| `assets/generated/icons/tower_<id>.png` | `scripts/ui/placeholder_icons.gd` — the build-palette icon |
+| `assets/generated/tower_ref_*` / `tower_mod_ref_*` | `generate_3d_model` only — generation INPUTS, not runtime assets |
 | `sanctum/assets/spike_cult_seal.res` | `scripts/world/tower_view.gd` |
 | `sanctum/assets/spike_iron_board.res` | `scripts/world/enemy_mover_view.gd` |
 

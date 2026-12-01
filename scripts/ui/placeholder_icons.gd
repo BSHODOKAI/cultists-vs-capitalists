@@ -7,6 +7,9 @@
 class_name PlaceholderIcons
 extends RefCounted
 
+const _AuthoredTowerModels = preload("res://scripts/world/authored_tower_models.gd")
+const _PlaceholderModels = preload("res://scripts/world/placeholder_models.gd")
+
 static var _tower_icon_cache: Dictionary = {}
 static var _unit_icon_cache: Dictionary = {}
 static var _faction_icon_cache: Dictionary = {}
@@ -263,11 +266,40 @@ static func get_cost_icon(currency: int, size: int = 16) -> ImageTexture:
 	return tex
 
 
+## Authored tower icon: the rendered model, tinted border drawn on top. Returns null when the tower has
+## no rendered icon yet, so the procedural drawing takes over (a tower is never icon-less).
+static func _authored_tower_icon(tower_id: String, size: int) -> ImageTexture:
+	var path: String = _AuthoredTowerModels.get_icon_path(tower_id)
+	if path.is_empty():
+		return null
+	var src: Image = Image.load_from_file(ProjectSettings.globalize_path(path))
+	if src == null:
+		return null
+	src.convert(Image.FORMAT_RGBA8)
+	src.resize(size, size, Image.INTERPOLATE_LANCZOS)
+	var border: Color = _PlaceholderModels.get_tower_signature_color(tower_id)
+	var t: int = maxi(1, roundi(float(size) / 20.0))
+	for i: int in range(t):
+		_draw_rect(src, 0, i, size, 1, border)
+		_draw_rect(src, 0, size - 1 - i, size, 1, border)
+		_draw_rect(src, i, 0, 1, size, border)
+		_draw_rect(src, size - 1 - i, 0, 1, size, border)
+	return ImageTexture.create_from_image(src)
+
+
 ## Returns a cached [ImageTexture] icon for the given [param tower_id] at [param size]x[param size].
 static func get_tower_icon(tower_id: String, size: int = 40) -> ImageTexture:
 	var key: String = "%s_%d" % [tower_id, size]
 	if _tower_icon_cache.has(key):
 		return _tower_icon_cache[key] as ImageTexture
+
+	# An authored tower's icon is a RENDER of its real model (graphics_generation/towers/render_icons.gd),
+	# so the palette shows the thing that actually gets built. The tinted border is drawn on top to keep
+	# it looking like the other badges.
+	var authored_icon: ImageTexture = _authored_tower_icon(tower_id, size)
+	if authored_icon != null:
+		_tower_icon_cache[key] = authored_icon
+		return authored_icon
 
 	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
 	var f: float = float(size) / 40.0

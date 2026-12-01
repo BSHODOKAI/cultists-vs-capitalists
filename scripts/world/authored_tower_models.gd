@@ -1,0 +1,288 @@
+## AuthoredTowerModels
+##
+## Registry + load-time fitting for AI-authored (image-to-3D) cult towers.
+##
+## A tower is TWO kinds of asset:
+##   * ONE **base** GLB — the T1 emplacement, fitted into its hex exactly like a terrain tile or the
+##     Sanctum (reusing [code]AuthoredTileModels.fit_into_hex[/code] / [code]bake_parts[/code], so
+##     "fits in one hex" keeps exactly ONE definition in this project).
+##   * a **module** GLB per upgrade node, mounted at an authored anchor. The tower is literally the
+##     same emplacement with a thing bolted on, which is both what the design asks for (upgrades
+##     BUILD ON the base model) and what the cult's vocabulary is (it ropes salvage onto what it
+##     found). A module carries its own mounting bracket so it reads as clamped on, not floating.
+##
+## Visibility is driven by the instance's own [code]unlocked_upgrade_ids[/code] — the data — never by
+## tier/branch arithmetic, so the model can never drift from what the tower actually owns.
+##
+## Anchors live in the tower's FITTED local space (grounded at Y = 0, centred on the hex, base height
+## = [code]target_height[/code]), so a re-take of the raw GLB does not invalidate them by scale.
+##
+## Falls back LOUDLY and leaves the procedural [PlaceholderModels] tower in place when an asset is
+## missing, so a broken asset degrades instead of vanishing.
+class_name AuthoredTowerModels
+extends RefCounted
+
+const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd")
+
+## Per-tower entry. `target_height` is the T1 base height; `fit_radius` caps the model's XZ bounding
+## circle against the hex inradius (0.866, pulled in a hair). A module's `height` is its desired world
+## height — its own scale is DERIVED from that, so a re-taken module GLB cannot arrive at the wrong
+## size. `at` / `yaw` place it; the module's own base-centre is what lands on `at`.
+const TOWERS: Dictionary = {
+	"hexed_nail_gun": {
+		"glb": "res://assets/generated/models/tower_hexed_nail_gun.glb",
+		"albedo": "res://assets/generated/models/tower_hexed_nail_gun_texture_20250901.png",
+		"normal": "res://assets/generated/models/tower_hexed_nail_gun_normal.png",
+		"orm": "res://assets/generated/models/tower_hexed_nail_gun_orm.png",
+		"target_height": 1.00,
+		"fit_radius": 0.83,
+		"yaw": 0.7853981634,
+		## The MUZZLE bearing in the tower's FITTED local space, degrees, in the atan2(z, x) convention.
+		## MEASURED off the fitted mesh (the mean XZ direction of its topmost vertices), never guessed
+		## -- see the create-tower-asset skill's height-band profile. Omit the key entirely for a tower
+		## with no front to point (a tithe box, a ritual circle): it then never rotates.
+		"aim_forward_deg": 141.8,
+		"modules": {
+			"rapid_cycling": {
+				"glb": "res://assets/generated/models/tower_hexed_nail_gun_rapid_cycling.glb",
+				"albedo": "res://assets/generated/models/tower_hexed_nail_gun_rapid_cycling_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_hexed_nail_gun_rapid_cycling_normal.png",
+				"orm": "res://assets/generated/models/tower_hexed_nail_gun_rapid_cycling_orm.png",
+				"height": 0.34, "at": Vector3(0.0, 0.58, 0.24), "yaw": 0.0,
+			},
+			"whispering_nails": {
+				"glb": "res://assets/generated/models/tower_hexed_nail_gun_whispering_nails.glb",
+				"albedo": "res://assets/generated/models/tower_hexed_nail_gun_whispering_nails_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_hexed_nail_gun_whispering_nails_normal.png",
+				"orm": "res://assets/generated/models/tower_hexed_nail_gun_whispering_nails_orm.png",
+				"height": 0.38, "at": Vector3(-0.32, 0.68, 0.06), "yaw": 0.7853981634,
+			},
+			"nails_that_remember": {
+				"glb": "res://assets/generated/models/tower_hexed_nail_gun_nails_that_remember.glb",
+				"albedo": "res://assets/generated/models/tower_hexed_nail_gun_nails_that_remember_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_hexed_nail_gun_nails_that_remember_normal.png",
+				"orm": "res://assets/generated/models/tower_hexed_nail_gun_nails_that_remember_orm.png",
+				"height": 0.46, "at": Vector3(-0.34, 0.74, -0.12), "yaw": 0.7853981634,
+			},
+			"drone_feeder": {
+				"glb": "res://assets/generated/models/tower_hexed_nail_gun_drone_feeder.glb",
+				"albedo": "res://assets/generated/models/tower_hexed_nail_gun_drone_feeder_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_hexed_nail_gun_drone_feeder_normal.png",
+				"orm": "res://assets/generated/models/tower_hexed_nail_gun_drone_feeder_orm.png",
+				"height": 0.38, "at": Vector3(0.10, 0.72, -0.04), "yaw": 0.7853981634,
+			},
+			"pneumatic_belt_rig": {
+				"glb": "res://assets/generated/models/tower_hexed_nail_gun_pneumatic_belt_rig.glb",
+				"albedo": "res://assets/generated/models/tower_hexed_nail_gun_pneumatic_belt_rig_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_hexed_nail_gun_pneumatic_belt_rig_normal.png",
+				"orm": "res://assets/generated/models/tower_hexed_nail_gun_pneumatic_belt_rig_orm.png",
+				"height": 0.50, "at": Vector3(0.30, 0.58, 0.22), "yaw": 0.7853981634,
+			},
+			"nail_of_accounting": {
+				"glb": "res://assets/generated/models/tower_hexed_nail_gun_nail_of_accounting.glb",
+				"albedo": "res://assets/generated/models/tower_hexed_nail_gun_nail_of_accounting_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_hexed_nail_gun_nail_of_accounting_normal.png",
+				"orm": "res://assets/generated/models/tower_hexed_nail_gun_nail_of_accounting_orm.png",
+				"height": 0.40, "at": Vector3(0.16, 0.40, 0.34), "yaw": 0.7853981634,
+			},
+			"the_audit_comes_due": {
+				"glb": "res://assets/generated/models/tower_hexed_nail_gun_the_audit_comes_due.glb",
+				"albedo": "res://assets/generated/models/tower_hexed_nail_gun_the_audit_comes_due_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_hexed_nail_gun_the_audit_comes_due_normal.png",
+				"orm": "res://assets/generated/models/tower_hexed_nail_gun_the_audit_comes_due_orm.png",
+				"height": 0.48, "at": Vector3(-0.30, 0.66, 0.20), "yaw": 0.7853981634,
+			},
+		},
+	},
+}
+
+static var _base_cache: Dictionary = {}
+static var _module_cache: Dictionary = {}
+
+
+## True when this tower has an authored base registered (and worth trying to load).
+static func has_tower(tower_id: String) -> bool:
+	return TOWERS.has(tower_id)
+
+
+## The fitted T1 base: { mesh: ArrayMesh, material: Material, height: float, capped: bool }, or {}
+## when unregistered or unreadable (the caller keeps the procedural tower and reports it).
+static func get_base(tower_id: String) -> Dictionary:
+	if _base_cache.has(tower_id):
+		return _base_cache[tower_id] as Dictionary
+	var cfg: Dictionary = TOWERS.get(tower_id, {}) as Dictionary
+	var out: Dictionary = {}
+	if not cfg.is_empty():
+		out = _build_base(tower_id, cfg)
+	_base_cache[tower_id] = out
+	return out
+
+
+## One mounted upgrade module: { mesh: ArrayMesh, material: Material, at: Vector3, yaw: float }, or {}.
+static func get_module(tower_id: String, node_id: String) -> Dictionary:
+	var key: String = "%s/%s" % [tower_id, node_id]
+	if _module_cache.has(key):
+		return _module_cache[key] as Dictionary
+	var out: Dictionary = {}
+	var cfg: Dictionary = TOWERS.get(tower_id, {}) as Dictionary
+	var mods: Dictionary = cfg.get("modules", {}) as Dictionary
+	if mods.has(node_id):
+		out = _build_module(tower_id, node_id, mods[node_id] as Dictionary)
+	_module_cache[key] = out
+	return out
+
+
+## Every upgrade node id this tower ships a module for.
+static func get_module_ids(tower_id: String) -> Array:
+	var cfg: Dictionary = TOWERS.get(tower_id, {}) as Dictionary
+	var mods: Dictionary = cfg.get("modules", {}) as Dictionary
+	return mods.keys()
+
+
+## Path of the authored palette icon, or "" when none has been rendered yet.
+static func get_icon_path(tower_id: String) -> String:
+	var p: String = "res://assets/generated/icons/tower_%s.png" % tower_id
+	return p if ResourceLoader.exists(p) else ""
+
+
+## True when this tower has a front to train onto its target. A tower with no `aim_forward_deg` never
+## rotates: most of the roster has no barrel (a tithe box, a ritual circle, an altar).
+static func has_aim(tower_id: String) -> bool:
+	return (TOWERS.get(tower_id, {}) as Dictionary).has("aim_forward_deg")
+
+
+## The model's muzzle bearing in the tower's FITTED local space, in degrees (atan2(z, x)). Rotating the
+## model root by `aim_forward_deg - target_bearing` points the muzzle at the target.
+static func get_aim_forward_deg(tower_id: String) -> float:
+	return float((TOWERS.get(tower_id, {}) as Dictionary).get("aim_forward_deg", 0.0))
+
+
+# --- internals ---------------------------------------------------------------
+
+static func _build_base(tower_id: String, cfg: Dictionary) -> Dictionary:
+	var loaded: Dictionary = _load_parts(String(cfg.get("glb", "")))
+	var parts: Array = loaded.get("parts", []) as Array
+	if parts.is_empty():
+		_free_parts(loaded)
+		push_error("AuthoredTowerModels: '%s' base failed to load -- keeping the procedural tower." % tower_id)
+		return {}
+	var target_h: float = float(cfg.get("target_height", 1.0))
+	var fit_r: float = float(cfg.get("fit_radius", 0.83))
+	var fit: Dictionary = _AuthoredTileModels.fit_into_hex(parts, target_h, fit_r, float(cfg.get("yaw", 0.0)))
+	var mat: Material = _build_material(cfg, tower_id)
+	var mesh: ArrayMesh = _AuthoredTileModels.bake_parts(parts, fit["xform"] as Transform3D, mat)
+	_free_parts(loaded)
+	if mesh.get_surface_count() == 0:
+		push_error("AuthoredTowerModels: '%s' base produced no surfaces." % tower_id)
+		return {}
+	var box: AABB = mesh.get_aabb()
+	print("[AuthoredTowerModels] '%s' base: %.0f tris, height %.3f, half-diag %.3f, scale %.3f%s" % [
+		tower_id, _tri_count(mesh), box.size.y,
+		0.5 * sqrt(box.size.x * box.size.x + box.size.z * box.size.z),
+		float(fit["scale"]), " (WIDTH-CAPPED)" if bool(fit["capped"]) else ""])
+	return {"mesh": mesh, "material": mat, "height": box.size.y, "capped": bool(fit["capped"])}
+
+
+static func _build_module(tower_id: String, node_id: String, cfg: Dictionary) -> Dictionary:
+	var loaded: Dictionary = _load_parts(String(cfg.get("glb", "")))
+	var parts: Array = loaded.get("parts", []) as Array
+	if parts.is_empty():
+		_free_parts(loaded)
+		push_error("AuthoredTowerModels: '%s/%s' module failed to load." % [tower_id, node_id])
+		return {}
+	var bounds: AABB = _bounds_of(parts)
+	if bounds.size.y <= 0.0001:
+		_free_parts(loaded)
+		push_error("AuthoredTowerModels: '%s/%s' module has no height." % [tower_id, node_id])
+		return {}
+	var s: float = float(cfg.get("height", 0.3)) / bounds.size.y
+	# Land the module's own base-centre on the anchor: same recentre-and-ground rule as the base fit.
+	var pivot := Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z)
+	var place: Transform3D = Transform3D(Basis(Vector3.UP, float(cfg.get("yaw", 0.0))).scaled(Vector3.ONE * s), Vector3.ZERO)
+	place.origin = (cfg.get("at", Vector3.ZERO) as Vector3) - (place.basis * pivot)
+	var mat: Material = _build_material(cfg, "%s/%s" % [tower_id, node_id])
+	var mesh: ArrayMesh = _AuthoredTileModels.bake_parts(parts, place, mat)
+	_free_parts(loaded)
+	if mesh.get_surface_count() == 0:
+		push_error("AuthoredTowerModels: '%s/%s' module produced no surfaces." % [tower_id, node_id])
+		return {}
+	return {"mesh": mesh, "material": mat, "at": cfg.get("at", Vector3.ZERO) as Vector3, "yaw": float(cfg.get("yaw", 0.0))}
+
+
+## Instantiates the GLB and collects every mesh instance with its transform chain composed by hand (a
+## node NOT in the tree reports an identity global_transform). Returns { root, parts }: the caller MUST
+## call [_free_parts] once baking is done -- a [Node] is not reference-counted, so an instantiated
+## scene that is never freed leaks its whole tree.
+static func _load_parts(glb_path: String) -> Dictionary:
+	if glb_path.is_empty() or not ResourceLoader.exists(glb_path):
+		if not glb_path.is_empty():
+			push_error("AuthoredTowerModels: missing GLB '%s'." % glb_path)
+		return {"root": null, "parts": []}
+	var packed: PackedScene = load(glb_path) as PackedScene
+	if packed == null:
+		push_error("AuthoredTowerModels: '%s' is not a PackedScene." % glb_path)
+		return {"root": null, "parts": []}
+	var root: Node = packed.instantiate()
+	var out: Array = []
+	var stack: Array = [[root, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var entry: Array = stack.pop_back()
+		var n: Node = entry[0]
+		var xf: Transform3D = entry[1] as Transform3D
+		if n is Node3D:
+			xf = xf * (n as Node3D).transform
+		if n is MeshInstance3D:
+			out.append({"node": n, "xform": xf})
+		for c: Node in n.get_children():
+			stack.append([c, xf])
+	return {"root": root, "parts": out}
+
+
+static func _free_parts(loaded: Dictionary) -> void:
+	var root: Node = loaded.get("root") as Node
+	if is_instance_valid(root):
+		root.free()
+
+
+static func _bounds_of(parts: Array) -> AABB:
+	var box := AABB()
+	var first := true
+	for e: Dictionary in parts:
+		var mi: MeshInstance3D = e["node"]
+		if mi.mesh == null:
+			continue
+		var sub: AABB = (e["xform"] as Transform3D) * mi.mesh.get_aabb()
+		box = sub if first else box.merge(sub)
+		first = false
+	return box
+
+
+## Same material contract as [AuthoredTileModels._build_material]: albedo + derived normal + ORM, and
+## metallic 0 because `main.tscn` has no reflection source (a metallic surface renders black).
+static func _build_material(cfg: Dictionary, tag: String) -> Material:
+	var albedo_path: String = String(cfg.get("albedo", ""))
+	if albedo_path.is_empty() or not ResourceLoader.exists(albedo_path):
+		push_warning("AuthoredTowerModels: '%s' has no albedo; using the model's own materials." % tag)
+		return null
+	var mat := StandardMaterial3D.new()
+	mat.albedo_texture = load(albedo_path) as Texture2D
+	mat.albedo_color = cfg.get("albedo_tint", Color.WHITE) as Color
+	var normal_path: String = String(cfg.get("normal", ""))
+	if not normal_path.is_empty() and ResourceLoader.exists(normal_path):
+		mat.normal_enabled = true
+		mat.normal_texture = load(normal_path) as Texture2D
+		mat.normal_scale = 1.0
+	var orm_path: String = String(cfg.get("orm", ""))
+	if not orm_path.is_empty() and ResourceLoader.exists(orm_path):
+		mat.roughness_texture = load(orm_path) as Texture2D
+		mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	mat.metallic = 0.0
+	mat.roughness = 1.0
+	return mat
+
+
+static func _tri_count(mesh: Mesh) -> int:
+	var tris: int = 0
+	for si: int in range(mesh.get_surface_count()):
+		tris += int(mesh.surface_get_array_index_len(si) / 3)
+	return tris

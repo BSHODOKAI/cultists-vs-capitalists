@@ -139,6 +139,14 @@ In `res://scripts/towers/tower_system.gd`:
 
 Every tower requires a distinct 3D model, a badge letter, and combat VFX:
 
+> **Authored towers (image-to-3D) are a separate, additive pass.** A tower can ship a real model —
+> ONE base GLB plus one bolted-on module GLB per upgrade node — registered in
+> `scripts/world/authored_tower_models.gd`. `TowerView` prefers it and falls back to the procedural
+> stack below, loudly, for every tower with no entry, so both paths coexist. To author one, use the
+> **`create-tower-asset`** skill; the steps below remain the requirement for the *procedural* model
+> every tower must still have (it is the fallback, the build ghost for un-registered towers, and what
+> the headless tests exercise).
+
 1. **Signature Color (`PlaceholderModels.get_tower_signature_color`):**
    - Add a `match tower_id:` branch in `res://scripts/world/placeholder_models.gd` returning a distinct `Color`.
 2. **3D Mesh (`PlaceholderModels._build_tower_meshes`):**

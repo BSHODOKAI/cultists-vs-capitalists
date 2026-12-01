@@ -56,7 +56,7 @@ func remove_tower_view(tower_id: int) -> void:
 		views.erase(tower_id)
 
 
-func update_all_statuses() -> void:
+func update_all_statuses(delta: float = 0.0) -> void:
 	for tv: TowerView in views.values():
 		if is_instance_valid(tv):
-			tv.update_combat_status()
+			tv.update_combat_status(delta)

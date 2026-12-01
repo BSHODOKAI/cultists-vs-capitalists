@@ -13,6 +13,8 @@
 class_name PlaceholderModels
 extends RefCounted
 
+const _AuthoredTowerModels = preload("res://scripts/world/authored_tower_models.gd")
+
 static var _tower_base_cache: Dictionary = {}
 static var _tower_accent_cache: Dictionary = {}
 static var _tower_combined_cache: Dictionary = {}
@@ -235,6 +237,12 @@ static func get_tower_accent_mesh(tower_id: String, tier: int = 1) -> ArrayMesh:
 
 ## Returns a single combined [ArrayMesh] for ghost placement previews.
 static func get_tower_ghost_mesh(tower_id: String) -> ArrayMesh:
+	# An authored tower previews as its real T1 base, so the build ghost is the thing that gets built.
+	var authored: Dictionary = _AuthoredTowerModels.get_base(tower_id)
+	if not authored.is_empty():
+		var am: ArrayMesh = authored.get("mesh") as ArrayMesh
+		if am != null:
+			return am
 	var key: String = "%s_t1" % tower_id
 	if not _tower_combined_cache.has(key):
 		get_tower_base_mesh(tower_id, 1)
