@@ -141,24 +141,17 @@ func get_active_biome() -> BiomeData:
 ##   • Open buildable/urban hex -> urban district ("*_district")
 func get_hex_tile_archetype(hex: Vector2i, grid: HexGrid, _pgen: PathGenerator = null) -> String:
 	var b: BiomeData = get_active_biome()
-	# The Sanctum's footprint draws NO ground tile at all, and this check comes BEFORE the path check:
-	# the path runs into the base hexes, and its road tile must not be drawn across the compound's
-	# platform. The platform covers all seven base hexes exactly (radius 1.005 hexes against a hex of
-	# 1.0), so omitting the tile is invisible from every angle -- except through the stairwell, where a
-	# ground tile would floor the pit at sea level and hide the descent. The platform IS the ground
-	# here, and the pit may go below z=0 because the height cap only counts what is above it.
+	# The Sanctum's footprint draws its own GROUND, and this check comes BEFORE the path check: the
+	# path runs into the base hexes, and its road tile must not be drawn across the compound.
+	#
+	# These hexes used to draw NOTHING, because the Blender compound's platform was the exact 7-hex
+	# outline (radius 1.005 hexes against a hex of 1.0) and stood in for the ground itself. That made
+	# every model swap a potential HOLE IN THE WORLD -- and the generated Sanctum that replaced it has
+	# an irregular outline, its narrowest radial reach a third of its widest, so it cannot stand in for
+	# anything. The base hexes now always draw a street lot: they are reserved, so the buildings have
+	# been cleared off them, which is exactly what a street lot is, and wherever the model does cover
+	# the ground the tile beneath it is simply not visible.
 	if grid.is_base_hex(hex):
-		# The compound's platform covers all seven base hexes exactly, so omitting the ground tile is
-		# invisible from every angle -- except through the stairwell, where a lot would floor the pit at
-		# sea level and hide the descent. That is only true while the model is actually importable,
-		# though: with the GLB missing, omitting the tile leaves a HOLE IN THE WORLD. So the base falls
-		# back to its street lot instead. Checked directly rather than through a flag set by PathView,
-		# so there is no ordering dependency on which of the two loads first.
-		# Type-hint-free on purpose: `exists(path, "PackedScene")` can be false for an imported .glb
-		# in an exported build even when the scene is present, which would draw a ground tile the
-		# model is meant to replace.
-		if ResourceLoader.exists(PathView.SANCTUM_GLB_PATH):
-			return ""
 		return b.pick_street_lot_variant(grid.run_seed, hex)
 	if grid.is_path_hex(hex):
 		return "road_tile"
@@ -253,7 +246,7 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 			and not is_path and not is_blk and not grid.is_base_hex(h)
 		var archetype_id: String = get_hex_tile_archetype(h, grid, pgen)
 		if archetype_id == "":
-			continue   # no ground tile here (the Sanctum's footprint; its own platform covers it)
+			continue   # no ground tile for this hex at all
 
 		var world_p: Vector3 = _HexMath.hex_to_world(h, 0.0)
 		var rot_steps: int = 0 if is_path else b.pick_orientation_steps(grid.run_seed, h)

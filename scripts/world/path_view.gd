@@ -8,10 +8,35 @@ extends Node3D
 
 const _HexMath = preload("res://scripts/core/hex_math.gd")
 const _Theme = preload("res://scripts/core/visual_theme_data.gd")
-## The Sanctum compound model. Shared with TerrainView, which must know whether it is importable
-## before deciding to omit the base hexes' ground tile: the model IS the ground on those hexes, and
-## without it they would be a hole. One constant so the two cannot disagree about the path.
-const SANCTUM_GLB_PATH = "res://graphics_generation/sanctum/assets/sanctum_compound.glb"
+const _PathConstants = preload("res://scripts/path/path_constants.gd")
+## The Sanctum compound model -- the AI-authored (image-to-3D) rebuild, out of the same pipeline the
+## terrain tiles ship from. Prompts, measurements and the traps: `graphics_generation/sanctum/
+## AI_REBUILD.md`.
+##
+## Shared with TerrainView, which must know whether it is importable before deciding the base hexes'
+## ground tile. Unlike the Blender compound this replaced, whose platform WAS the exact 7-hex outline,
+## the generated model's outline is irregular -- its narrowest radial reach is a third of its widest --
+## so it can no longer stand in for the ground. The base hexes draw their own street-lot tiles now and
+## the model stands on them; see TerrainView.get_hex_tile_archetype.
+const SANCTUM_GLB_PATH = "res://assets/generated/models/sanctum_compound_v2.glb"
+
+## The generated model measures 0.993 x 0.868 across and 0.274 tall, already grounded at Y = 0 and
+## centred on its origin. This scale puts its tallest point at 1.45 -- just under
+## `HexMath.TOWER_MAX_HEIGHT = 1.5`, which binds here because the base hex is where enemies arrive and
+## a tall landmark would hide them -- and its footprint at 5.26 x 4.60 against the 5.5-wide reserved
+## footprint, so it fills the court without overhanging the ground it stands on.
+const SANCTUM_MODEL_SCALE := 5.30
+
+## Which way the model's gate faces in Godot XZ degrees, BEFORE the mount rotation below. MEASURED,
+## not derived: image-to-3D bakes the reference image's `front` onto the model's Blender -Y, which
+## glTF maps onto Godot +Z, and measuring the asset confirms it. Re-run
+## `graphics_generation/sanctum/sources/measure_gate.gd` to check or re-take this number -- it prints
+## the wall profile it read, so a wrong answer is visible and not just asserted.
+##
+## Nothing in the test suite can catch a stale value here, which is exactly why the measurement is a
+## committed tool rather than a note: tests/test_base_gate_alignment.gd reads this constant and checks
+## it against the road, so it verifies the SET, not the measurement.
+const SANCTUM_GATE_MODEL_DEG := 90.0
 
 @export var theme_data: VisualThemeData
 
@@ -104,50 +129,57 @@ func _build_markers() -> void:
 	_base_marker.add_child(base_pedestal)
 
 	var sanctum_path: String = SANCTUM_GLB_PATH
-	# The Sanctum model is not decoration. The base hexes draw NO ground tile -- the model's platform
-	# covers them exactly, and a lot there would floor the stairwell at sea level -- so if this fails to
-	# load, the base becomes a HOLE IN THE WORLD with a bare pedestal floating in it. A missing import
-	# is not a runtime condition (the GLB ships with the project), so it has to be loud, not silent.
-	# Existence is checked WITHOUT a type hint, deliberately. `ResourceLoader.exists(path,
-	# "PackedScene")` resolves the type through the editor-only *.import sidecar and can return FALSE
-	# for an imported .glb in an exported build -- which silently skipped this model and left the base
-	# as a bare lot. Existence plus a real load with a null guard is what proves the scene is usable.
+	# The Sanctum model is the base's landmark. It is no longer what keeps the base hexes off the
+	# floor -- they draw their own ground tiles now -- but a missing import still means the player's
+	# own base is missing, and a missing import is not a runtime condition (the GLB ships with the
+	# project), so it has to be loud, not silent. Existence is checked WITHOUT a type hint,
+	# deliberately: `ResourceLoader.exists(path, "PackedScene")` resolves the type through the
+	# editor-only *.import sidecar and can return FALSE for an imported .glb in an exported build,
+	# which silently skipped this model.
 	if ResourceLoader.exists(sanctum_path):
 		var sanctum_scene: PackedScene = load(sanctum_path) as PackedScene
 		if sanctum_scene == null:
-			push_error("Sanctum compound is missing or failed to load: %s -- the base hexes have no "
-				% sanctum_path + "ground tile, so the base will render as a hole. Re-import the GLB.")
+			push_error("Sanctum model is missing or failed to load: %s. Re-import the GLB."
+				% sanctum_path)
 		if sanctum_scene != null:
 			var sanctum: Node3D = sanctum_scene.instantiate() as Node3D
+			# The name is load-bearing: tests/test_base_gate_alignment.gd finds the mounted model by
+			# it to read the rotation that actually ships.
+			sanctum.name = "Cult Sanctum Compound"
 			_base_marker.add_child(sanctum)
 			# CameraRig is fixed at yaw 45 / pitch 35 and rotation is disabled, so the camera never
 			# orbits: the face at world (+X, +Z) is the only face a player ever sees.
-			# rotation.y = 0, and that zero is load-bearing three ways at once. The compound's gate is
-			# built on Blender 300 deg, which glTF maps to a Godot direction of +60 deg; at zero
-			# rotation that is exactly HEX_DIRECTIONS[5] = (0, 1), the direction
-			# `PathConstants.BASE_EXIT_DIR` makes the committed road leave the base through -- so the
-			# road runs IN through the gate instead of out of a wall. It is also the direction the
-			# fixed camera (yaw 45) sees the gate best from: 15 deg off axis, against 30 deg for the
-			# +45 deg mount used before. That mount deliberately ignored the path in order to keep
-			# the gate facing the camera, but the gate faces the camera BETTER when it is aligned
-			# with the path, so there was never a trade to make.
-			# tests/test_base_gate_alignment.gd asserts all three stay in agreement.
-			sanctum.rotation.y = 0.0
-			# Every lantern in this model is an emissive MESH, and an emissive mesh glows without
-			# lighting anything - the shrine's candle ring and the stairwell were bright paint
-			# casting no light. These are what make them read as light sources. They are parented to
-			# the MODEL, so their positions are the model's own coordinates and they inherit its
-			# rotation: the earlier version hung them off the base marker and hand-applied the mount
-			# rotation to every position, which meant a light silently detached from its lantern the
-			# moment the mount changed.
-			# The vigil light is the general wash and is deliberately weak: at 2.4 across 3.3 units
-			# it bathed the whole compound warm brown and the concrete went muddy. The shrine and
-			# shaft lights are the accents and they stay tight, so the court reads as cool concrete
-			# with two pools of warm light in it rather than as one brown mass. Shadows stay off:
-			# three shadow-casting omnis cost far more than they earn here.
-			_add_sanctum_light(sanctum, "SanctumVigilLight", Vector3(0.0, 0.72, 0.0), 0.9, 2.4, 1.6)
-			_add_sanctum_light(sanctum, "SanctumShrineLight", Vector3(1.35, 0.74, -1.30), 1.6, 2.0, 1.8)
-			_add_sanctum_light(sanctum, "SanctumShaftLight", Vector3(0.74, 0.32, 0.0), 1.4, 1.7, 2.0)
+			#
+			# The mount is DERIVED, not typed in. The model's gate is rotated onto the direction the
+			# committed road leaves the base through (`PathConstants.BASE_EXIT_DIR`, +60 deg) so the
+			# road runs IN through the gate rather than out of a wall. That is also the fixed camera's
+			# best angle -- 15 deg off its 45 deg axis, against 30 deg for a mount ignoring the path --
+			# so aligning with the path costs the read nothing. `SANCTUM_GATE_MODEL_DEG` above holds
+			# the half that comes from the asset; tests/test_base_gate_alignment.gd asserts the set.
+			sanctum.scale = Vector3.ONE * SANCTUM_MODEL_SCALE
+			sanctum.rotation.y = get_sanctum_mount_rotation()
+			# The model's lanterns are painted warm, not lit -- an albedo is not a light source -- so
+			# these are what actually sell them. They sit at the lanterns the ASSET has, read off its
+			# top-down capture, rather than where the old model's lanterns were: three lights placed
+			# for the previous layout ended up in the middle of the court and blew it out orange.
+			# They are parented to the MODEL so they inherit its rotation -- an earlier version hung
+			# them off the base marker and hand-applied the mount rotation to every position, which
+			# meant a light silently detached from its lantern the moment the mount changed. The
+			# positions are WORLD offsets divided by the model's scale, because a child's position is
+			# expressed in its parent's scaled space and the model node carries that scale.
+			# Deliberately tight and dim: a lantern should read as a pool of warm light on the stone,
+			# not as a wash over the whole compound. Shadows stay off -- three shadow-casting omnis
+			# cost far more than they earn here.
+			var inv_scale: float = 1.0 / SANCTUM_MODEL_SCALE
+			# The gate lantern, on the pier beside the opening the road runs in through.
+			_add_sanctum_light(sanctum, "SanctumGateLight",
+				Vector3(-1.19, 0.95, 2.27) * inv_scale, 1.5, 2.2, 1.8)
+			# A ring lantern over the left of the court.
+			_add_sanctum_light(sanctum, "SanctumCourtLight",
+				Vector3(-2.19, 0.95, 1.15) * inv_scale, 0.9, 2.4, 1.6)
+			# Under the lean-to, over the stair shrine.
+			_add_sanctum_light(sanctum, "SanctumShrineLight",
+				Vector3(-1.60, 0.95, -1.40) * inv_scale, 1.3, 2.0, 1.8)
 			base_pedestal.hide()
 
 	var base_lbl := Label3D.new()
@@ -237,13 +269,24 @@ func refresh_path(path_hexes: Array[Vector2i]) -> void:
 		refresh_lanes([path_hexes])
 
 
+## The rotation the Sanctum model is mounted at, in radians about Y. Derived from
+## `PathConstants.BASE_EXIT_DIR` rather than typed in, so the mount cannot become a second,
+## silently-disagreeing answer to which way the road leaves the base.
+##
+## Static and public on purpose: the capture harness frames the asset the way the game does, and a
+## harness that works out the facing itself is exactly how a capture once showed a facing the game
+## never used (RESULTS.md, "Composition pass -- the model was showing the player its back").
+static func get_sanctum_mount_rotation() -> float:
+	var w: Vector3 = _HexMath.hex_to_world(_PathConstants.BASE_EXIT_DIR, 0.0)
+	return deg_to_rad(SANCTUM_GATE_MODEL_DEG) - atan2(w.z, w.x)
+
+
 ## True when [param h] belongs to the Sanctum's footprint. The road must not be drawn across those
 ## hexes: not the lane tiles (the chevrons) and not the connector segments (the road surface). This is
 ## a SEPARATE renderer from TerrainView's ground tiles, which is why fixing the terrain archetype alone
 ## left the chevrons still drawing inside the compound -- two things draw road here, and the ground
-## tile was only one of them. The compound's platform covers those hexes exactly, so the model IS the
-## ground there. Reads the grid off GameState rather than adding a constructor dependency, the same way
-## TerrainView does.
+## tile was only one of them. Reads the grid off GameState rather than adding a constructor
+## dependency, the same way TerrainView does.
 func _is_base_hex(h: Vector2i) -> bool:
 	# Only where the compound actually covers the hexes. TerrainView falls back to the base's street lot
 	# when the GLB is not importable, and in that state the road has to be drawn over the base as normal

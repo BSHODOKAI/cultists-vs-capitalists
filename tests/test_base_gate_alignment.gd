@@ -2,10 +2,10 @@
 ##
 ## Three things have to line up for the committed road to leave the base through the one opening in
 ## the compound's wall, and NOTHING in the type system connects them:
-##   * the gate's angle is baked into a Blender build script (`GATE_ANG`);
-##   * the path's exit direction is an axial constant (`PathConstants.BASE_EXIT_DIR`);
-##   * the alignment between those two is a rotation applied at runtime in `PathView`.
-## Each is individually correct and the set can still be wrong. This asserts the set.
+##   * which way the model's gate faces (a constant on `PathView`, measured off the asset);
+##   * the path's exit direction (an axial constant, `PathConstants.BASE_EXIT_DIR`);
+##   * the rotation actually applied at runtime, which `PathView` DERIVES from those two.
+## Each can be individually correct and the set can still be wrong. This asserts the set.
 ##
 ## It is not hypothetical. The compound shipped mounted at +45 degrees, which put the gate 15 degrees
 ## off the +X hex while the road left at +60: the road came out of a wall, and the compound read as a
@@ -16,35 +16,27 @@ const _C = preload("res://scripts/path/path_constants.gd")
 const _HexMath = preload("res://scripts/core/hex_math.gd")
 const _PathView = preload("res://scripts/world/path_view.gd")
 
-const BUILD_SCRIPT := "res://graphics_generation/sanctum/sources/build_sanctum_compound.py"
-
 ## The camera is fixed at yaw 45 and rotation is disabled, so it never orbits and the gate has to
 ## face roughly toward it. Generous, and still rules out a gate pointing at a wall behind the model.
 const CAMERA_AZIMUTH_DEG := 45.0
 const MAX_GATE_OFF_CAMERA_DEG := 25.0
 
 
-## The gate angle, read out of the generator rather than duplicated here: a build script that moves
-## the gate must not be able to leave this test happily asserting the old angle.
-func _gate_ang_deg() -> float:
-	var f: FileAccess = FileAccess.open(BUILD_SCRIPT, FileAccess.READ)
-	assert(f != null, "cannot read the compound build script at %s" % BUILD_SCRIPT)
-	var text: String = f.get_as_text()
-	f.close()
-	var re := RegEx.new()
-	re.compile("^GATE_ANG\\s*=\\s*([0-9.]+)")
-	for line: String in text.split("\n"):
-		var m: RegExMatch = re.search(line)
-		if m != null:
-			return m.get_string(1).to_float()
-	assert(false, "GATE_ANG not found in %s" % BUILD_SCRIPT)
-	return 0.0
-
-
-## glTF maps Blender (x, y, z) onto Godot (x, z, -y), so a Blender direction of A degrees about Z
-## becomes -A in Godot's (x, z) plane.
+## The gate's bearing on the MODEL, read out of `PathView` rather than duplicated here: the asset is
+## generated now, so there is no build script to parse -- and one constant still beats a copy, because
+## the mount is derived from it, so the two cannot quietly disagree.
+##
+## What it can no longer do is prove itself. The Blender compound carried `GATE_ANG` in its build
+## script and this test parsed it, so moving the gate could not leave a stale assertion green. An
+## image-to-3D model has no such declaration: the gate is wherever the generator put it. The
+## replacement is a re-runnable measurement, `graphics_generation/sanctum/sources/measure_gate.gd`,
+## which prints the wall profile it read the bearing from. Nothing HERE can catch a stale
+## measurement -- if the model is ever regenerated, run that tool.
 func _gate_model_angle_deg() -> float:
-	return fposmod(-_gate_ang_deg(), 360.0)
+	var deg: float = _PathView.SANCTUM_GATE_MODEL_DEG
+	assert(deg >= 0.0 and deg < 360.0,
+		"PathView.SANCTUM_GATE_MODEL_DEG must be a bearing in 0..360, got %f" % deg)
+	return fposmod(deg, 360.0)
 
 
 func _exit_angle_deg() -> float:

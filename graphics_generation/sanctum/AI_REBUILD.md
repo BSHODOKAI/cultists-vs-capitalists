@@ -1,0 +1,173 @@
+# The Sanctum, rebuilt through the tile pipeline
+
+The Sanctum was a hand-built Blender compound, and its own `RESULTS.md` is candid about where it
+stopped: *"this is still flat-shaded low-poly geometry with tiled image textures, NOT a sculpt with
+hand-painted maps... Closing that gap is a much denser asset, not another material tweak."* The
+terrain tiles then shipped through Ziva's AI image-to-3D generator (`generate_3d_model`) and came
+back with surface detail that a Blender build of that size cannot pay for. The Sanctum has now taken
+the same route.
+
+**Shipped:** `res://assets/generated/models/sanctum_compound_v2.glb` — 39,716 tris, one mesh, 4096²
+baked albedo — mounted by `PathView` at `SANCTUM_MODEL_SCALE = 5.30`.
+
+The Blender compound (`graphics_generation/sanctum/assets/sanctum_compound.glb`) is deliberately
+**kept**: the capture harness still shoots it as the before/after pair, and it is the fallback if
+this direction is rejected.
+
+---
+
+## Step 1 — the reference, which is a design step
+
+The concept art (`graphics_generation/concepts/sanctum_subway_concept.png`, the confirmed target art
+direction) is a **single-hex** shrine. The game's base is a **7-hex compound** (`disk(base, 1)` minus
+the hex the path exits through) and the model has to fill it, so the concept could not be fed
+straight in. A widened reference was authored from it, in its own design language:
+
+```
+generate_image: kind "sprite", finish "smooth", quality "medium", 1024x768,
+  reference_images: ["res://graphics_generation/concepts/sanctum_subway_concept.png"]
+  name: "sanctum_compound_ref_v1"
+```
+
+> Convert this concept art into a clean, sharp image-to-3D reference of ONE walled shrine COMPOUND, in
+> a three-quarter view. It is the same cult's reclaimed subway shrine built up into a wide, LOW,
+> sprawling walled courtyard — roughly three times as wide as it is tall.
+>
+> Keep exactly: rough grey chipped stone masonry, a rusty corrugated metal lean-to roof on rusty pipe
+> posts, a stone stair descending into a dark open stairwell shaft, painted dark red-brown occult
+> sigil marks (an eye-and-tally mark), hanging caged lanterns glowing warm amber, a torn olive-drab
+> canvas banner, a red-and-white hazard-striped board, white candles with wax drips, a brass valve
+> wheel and rusty pipes, scattered rubble.
+>
+> Layout: a long low stone wall with raised piers and buttresses rings a paved stone courtyard, with
+> ONE open gateway at the front; inside the courtyard stand the stair shaft, the lean-to shelter, a
+> coursed stone well and a shaded workshop. A wide low octagonal stone platform forms the whole base.
+>
+> Remove completely: the hexagonal display base and plinth, the surrounding ground, all neighbouring
+> buildings, the street, and every other piece of city scenery. Show ONLY the compound, whole, fully
+> visible, vertically centred on a plain flat neutral mid-grey background with a small margin.
+>
+> Lighting must be FLAT, EVEN and NEUTRAL: uniform studio light with no warm golden cast, no coloured
+> rim light, no coloured bounce and no dramatic shadows, so the subject's own colours read true:
+> rough grey stone, rust-brown corrugated metal, olive canvas, dark red-brown painted marks, brass and
+> steel pipe, warm amber glass. Maximum sharpness: crisp hard edges, clean readable geometry, high
+> micro-detail, no blur, no soft focus, no bloom or glow bleed, no painterly softness. No text, no UI,
+> no characters.
+
+Result: `res://assets/generated/sanctum_compound_ref_v1.png`. The clauses are the tile skill's and
+each one earns its place — "remove the plinth" (or the display base ships inside the model), "flat
+even neutral light" (image-to-3D bakes the *reference render's* lighting into the albedo, which is
+why take 1 of the monolith shipped gold), "no bloom / maximum sharpness" (the bake inherits the
+reference's softness), and **naming the layout** rather than trusting the words "walled compound":
+without the explicit courtyard inventory the generator returns a single building.
+
+## Step 2 — the model
+
+```
+generate_3d_model: name "sanctum_compound_v2", image "<the reference above>"
+```
+
+**Force the reference through Godot's importer first.** `generate_3d_model` cannot read a PNG Godot
+has not imported and fails by **timing out silently, writing nothing** — indistinguishable from an
+outage. `generate_image` writes the PNG, the editor writes the `.import` later, so load the reference
+once (`execute_script`) and only then generate. Confirm with `FileAccess.file_exists(ref + ".import")`.
+
+Measured on the result, rather than assumed:
+
+| | |
+|---|---|
+| triangles | 39,716 (one `MeshInstance3D`) |
+| global size | 0.993 × 0.868 across, **0.274** tall |
+| grounded | min-Y = **0.0** — already sits on the origin plane |
+| centred | XZ centre within 0.003 of the origin |
+| albedo | 4096², mean RGB **(0.43, 0.36, 0.31)** — mid warm grey, not the near-white its preview render suggests |
+
+## Step 3 — fitting it to the footprint
+
+One uniform scale, `PathView.SANCTUM_MODEL_SCALE = 5.30`, from the height: `0.274 × 5.30 = 1.45`,
+just under `HexMath.TOWER_MAX_HEIGHT = 1.5`. That cap binds here for a real reason — `path_hexes[0]`
+is the leak point, so enemies arrive *at* the base and a tall landmark would hide them — and it is
+also why the footprint lands at 5.26 × 4.60 against a 5.5-wide reserved footprint: the model fills
+the court without overhanging it. No non-uniform squashing was needed, which is worth checking
+rather than assuming: this model's own h/w is 0.276 against the 0.265 the footprint demands.
+
+## Step 4 — the ground beneath it, and the coupling that had to go
+
+Until now the base hexes drew **no ground tile at all** (`TerrainView.get_hex_tile_archetype`
+returned `""`): the Blender compound's platform was seven hex prisms of radius 1.005, i.e. the exact
+7-hex outline, and *was* the ground. That made every future model swap a **hole in the world**, and
+the generated model cannot stand in for anything: its outline is irregular, with a narrowest radial
+reach of 0.33 against a widest of 0.50.
+
+So the base hexes now always draw their street lot. They are reserved hexes, so the buildings have
+been cleared off them — which is exactly what a street lot is — and wherever the model does cover the
+ground the tile beneath it is simply not visible. The coupling is gone: the model is now content
+standing on ground, the same way every authored tile stands on a procedural foundation.
+
+## Step 5 — the gate
+
+The road has to leave through the gate rather than out of a wall (see
+`tests/test_base_gate_alignment.gd`). The Blender compound carried `GATE_ANG` in its build script and
+the test parsed it; a generated model has no such declaration, so the angle is now **measured**:
+
+```
+execute_script: load("res://graphics_generation/sanctum/sources/measure_gate.gd").new().run()
+```
+
+It slices the model by azimuth in a band of heights that only the wall occupies and reports the wall
+profile. Result:
+
+```
+119148 vertices, height 0.2737, band 0.082..0.137, median slice radius 0.465
+    305 deg  r=0.049   <- no wall
+    315 deg  r=0.052   <- no wall
+    310 deg  r=0.053   <- no wall
+    100 deg  r=0.312   <- no wall
+    ...
+opening: 12 shallow slices running 65..120 deg, centre 92.5 deg, width 60 deg
+```
+
+`SANCTUM_GATE_MODEL_DEG = 90`, and the mount is **derived** from it and `BASE_EXIT_DIR` rather than
+typed in (`PathView.get_sanctum_mount_rotation()`, also read by the capture harness so the capture
+cannot judge a facing the game never uses).
+
+**The trap, and it cost a detour:** ranking candidate openings by *depth* picks the wrong one. This
+model has a second gap where the ring is very nearly absent (r ≈ 0.05 over 15 degrees) — an internal
+void, a stairwell or a roof gap — while the real entrance is the *wide shallow* run, which is what a
+generator told to put "one open gateway at the front" actually produces: a broad low rampart between
+two piers with an apron of open platform in front of it. A deep narrow run is a void; a shallow wide
+one is a front.
+
+## What is NOT verified
+
+- The gate bearing is a **measurement**, and the test that reads it cannot tell a good measurement
+  from a stale one. Regenerating the model means re-running `measure_gate.gd`; nothing fails if you
+  do not.
+- The lantern light rig (`PathView`, three `OmniLight3D`s) was re-aimed at lanterns read off the
+  model's top-down capture. It reads correctly in game, but it is hand-placed, not derived.
+- The model is one welded mesh with one texture: there is no per-part material control any more, so
+  the Blender-era tricks (tone variants per stone course, a decal quad for grime) are gone. That is
+  the price of the pipeline, and it is the same price the terrain tiles pay.
+
+## Traps hit here, worth not re-hitting
+
+1. **`MeshInstance3D.get_aabb()` is in LOCAL space.** The GLB's root carries a rotation (glTF maps
+   Blender Z-up onto Godot Y-up), so a naïve AABB reports 0.993 × 0.868 × 0.274 with height and depth
+   swapped. Walk the transform chain, or add the node to the tree first — and note that calling
+   `global_transform` on an unparented node returns the IDENTITY with only an error line to tell you.
+2. **A GLB's albedo comes back VRAM-compressed**, so `Image.get_pixel()` fails and `resize()` is
+   refused. `decompress()` first.
+3. **First load of a 40k-tri GLB with 4K textures is slow** (it is importing). Split a measurement
+   script into "geometry" and "texture" passes rather than timing out on both.
+4. **`camera_zoom_in` is one discrete step per press event**, not a held value
+   (`CameraRig._unhandled_input`). Driving a zoom in `run_scene` needs a series of short presses; a
+   single long hold moves it one step. This is why two earlier attempts "did not zoom".
+
+## Verification
+
+- `tests/test_base_gate_alignment.gd` 3/3 — the gate, the road and the mount agree.
+- Capture harness: `graphics_generation/sanctum/capture_sanctum.tscn`, tag `v62`, which shoots both
+  models at the game's light, from eight azimuths, plus the exact in-game camera
+  (`*_ingame_*`). The pair `sanctum_compound_*` vs `sanctum_ai_*` is the before/after.
+- Live board: the compound reads as a landmark at the gameplay zoom, the road meets it, and there is
+  no hole under it.

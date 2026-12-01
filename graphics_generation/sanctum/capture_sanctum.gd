@@ -8,12 +8,31 @@ extends Node3D
 ## Bump BUILD_TAG each time the model changes so captures never overwrite — and never get
 ## confused with — an earlier revision. (view_image caches by path.)
 
-const BUILD_TAG := "v61"
+const BUILD_TAG := "v62"
 
-## Lighting is read out of the shipping scene (main.tscn) rather than hardcoded. An earlier
-## revision of this harness used a warm amber key at 1.7 and ACES tonemapping, which made
-## every capture read amber and nearly sent me off re-authoring textures to fix a bug that
-## only existed in the harness. The asset has to be judged under the light the game uses.
+## Per-variant framing. The generated model is authored at about a fifth of the game's scale and
+## PathView mounts it rotated, so its entry carries the size and the mount the game actually uses:
+## judging a model at a size or facing the game never applies is exactly how a backwards Sanctum
+## survived a whole pass (RESULTS.md, "Composition pass -- the model was showing the player its back").
+## The mount is READ from PathView rather than repeated, so the capture cannot drift from the game.
+##
+## Lighting is read out of the shipping scene (main.tscn) rather than hardcoded. An earlier revision
+## of this harness used a warm amber key at 1.7 and ACES tonemapping, which made every capture read
+## amber, and nearly sent me off re-authoring textures to fix a bug that only existed in the harness.
+## The asset has to be judged under the light the game uses.
+func _variants() -> Dictionary:
+	return {
+		"sanctum_compound": {
+			"path": "res://graphics_generation/sanctum/assets/sanctum_compound.glb",
+			"scale": 1.0,
+			"mount_rad": 0.0,
+		},
+		"sanctum_ai": {
+			"path": PathView.SANCTUM_GLB_PATH,
+			"scale": PathView.SANCTUM_MODEL_SCALE,
+			"mount_rad": PathView.get_sanctum_mount_rotation(),
+		},
+	}
 
 
 func _ready() -> void:
@@ -49,14 +68,22 @@ func _ready() -> void:
 	var dir: String = ProjectSettings.globalize_path("res://graphics_generation/sanctum/captures")
 	DirAccess.make_dir_recursive_absolute(dir)
 
-	for variant: String in ["sanctum_compound"]:
-		var packed: PackedScene = load("res://graphics_generation/sanctum/assets/" + variant + ".glb") as PackedScene
+	var variants: Dictionary = _variants()
+	for variant: String in variants.keys():
+		var cfg: Dictionary = variants[variant]
+		var mount_rad: float = float(cfg["mount_rad"])
+		print("%s: scale=%.2f mount=%.1f deg" % [variant, float(cfg["scale"]), rad_to_deg(mount_rad)])
+		var packed: PackedScene = load(String(cfg["path"])) as PackedScene
+		if packed == null:
+			push_error("capture: could not load %s" % String(cfg["path"]))
+			continue
 		var model: Node3D = packed.instantiate() as Node3D
 		add_child(model)
+		model.scale = Vector3.ONE * float(cfg["scale"])
 		camera.position = Vector3(3.3, 4.4, 5.2)
 		camera.look_at(Vector3(0, 0.43, 0))
-		# The multi-hex blockouts and the compound need a wider frame than the single-hex asset.
-		var wide: bool = variant in ["sanctum_massing", "sanctum_compound"]
+		# The multi-hex blockouts and the compounds need a wider frame than the single-hex asset.
+		var wide: bool = variant != "cult_sanctum" and variant != "sanctum_subway"
 		var zooms: Array = [7.0, 18.0] if wide else [2.8, 18.0]
 		for zi: int in zooms.size():
 			camera.size = zooms[zi]
@@ -78,13 +105,9 @@ func _ready() -> void:
 				model.rotation_degrees.y = angle
 				await _shoot(dir, "%s_%s_angle_%03d" % [variant, BUILD_TAG, angle])
 			# The view the player actually gets: CameraRig's default yaw 45 / pitch 35, with the
-			# model rotated exactly as path_view.gd mounts it -- which is 0, so that the gate (built
-			# on Blender 300 deg, i.e. a Godot direction of +60 deg) lines up with
-			# PathConstants.BASE_EXIT_DIR, the hex the committed road leaves the base through.
-			# Composition and stair legibility have to be judged from here, not from an arbitrary
-			# harness angle, and this number has to track the game: tests/test_base_gate_alignment.gd
-			# asserts the game's mount, so a change there fails loudly instead of silently.
-			model.rotation.y = 0.0
+			# model rotated exactly as path_view.gd mounts it -- read from PathView, so the capture
+			# and the game cannot disagree about which way the gate ends up facing.
+			model.rotation.y = mount_rad
 			var yaw: float = deg_to_rad(45.0)
 			var pitch: float = deg_to_rad(35.0)
 			var dist: float = 10.0 * f
