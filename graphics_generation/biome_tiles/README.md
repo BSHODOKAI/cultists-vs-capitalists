@@ -229,27 +229,50 @@ slightly cool outside it, with a clearly green kerb ring at the rim. **All three
 stay near white where the texture should read at its own value** (see the trap above): reuse the
 procedural street palette and the paving multiplies down to near-black.
 
-## Tile spread — no identical run of three
+## Tile spread — a PAIR is allowed, a run of three is not
 
 Districts used to be picked from a coarse **3×3 zone**, so up to NINE identical districts sat
 adjacent and the map read as a few huge blocks; skyscrapers and street lots hashed each hex
 independently, so runs of three happened by chance. Rotation was never enough to hide it.
 
-`BiomeData.pick_constrained_variant` now gives **no two adjacent hexes the same variant at all**.
-The hex grid is 3-colourable in closed form — class `(q - r) mod 3` — and splitting one class by a
-coarse checkerboard yields a fourth, so all four variants still appear; splitting cannot break the
-property, because the two halves of a class were already mutually non-adjacent.
+The requirement is **"no run of three"**, which is exactly **"no hex has two identical neighbours"**
+(a chain a-b-c gives b two, and so does an L). `BiomeData.pick_constrained_variant` enforces that
+directly, and deliberately lets a **pair** of identical tiles touch: a map where nothing ever touches
+anything reads as a weave rather than a city.
 
-**A "seeded hash, then repair the runs" scheme was built first and does not work here.** A hex's
-variant must be a **pure function of its own coordinate** — terrain chunks are built lazily, in
-whatever order the camera wanders — and a pure *local* function cannot know its neighbours' final
-picks. A window-based repair was measured: the hex being asked about is the centre of its own window
-but an edge of every neighbour's window, so it is resolved against a configuration that never ships.
-The largest identical group stayed at **10–16 tiles** over a 33×33 sample (target: 2), both with plain
-sweeps and with repair-only sweeps that lock in whatever is already legal. A closed-form colouring is
-the only kind of rule that can promise anything about neighbours, so it is deliberately stricter than
-the ask. `tests/test_biome_tile_spread.gd` measures the largest identical group per variant list over
-four seeds, and checks that no variant is starved and that the pick is order-independent.
+**Why the fourth variant is the pair variant.** The hex grid is 3-chromatic, so the three unreserved
+variants run a closed-form proper colouring, `(q - r) mod 3`, which no two neighbours share. A pair
+must then take a value that no neighbour of either member wears — and for two *adjacent* hexes that is
+**always the fourth variant**, so a pair is the only place two identical tiles ever meet. The other
+three cannot be paired: the two members have different classes and their neighbours between them use
+all three colouring variants, leaving nothing. A 3-variant list (the street lots) therefore has no
+spare variant and stays strict. One consequence to know about: the reserved variant appears at ~15%
+of the map rather than ~28% like the others, so each run has one district that reads as the "twin"
+tile.
+
+**Keeping pairs apart.** A paired hex already has its one counterpart, so a second paired neighbour
+would give it two identical neighbours and a run of three — which is why two kept pairs may not
+*touch*. Two pairs one hex apart are fine: the hex between them wears a colouring variant, so it is
+identical to neither. Every hex belongs to exactly one candidate domino (rows are tiled as even-q /
+odd-q), so a pair's identity is a pure function of a coordinate and both members reach the same
+verdict without knowing anyone else's answer; a hashed rank settles a head-on clash. Measured: **~14%
+of the map** wears a pair, the largest identical group is exactly 2, and no hex has two identical
+neighbours. Two mistakes are worth not repeating — widening the clash range from one hex to two
+rejects *every* candidate (the map silently reverts to the strict colouring, at 1% paired), and
+ranking pairs by coordinate (instead of by hash) turns "outranks" into a half-plane test, so only the
+top-left corner of the map ever keeps a pair.
+
+`tests/test_biome_tile_spread.gd` measures the largest identical group per variant list over four
+seeds, checks no variant is starved and that the pick is order-independent, and `test_04` asserts the
+pairs **really appear** and never grow.
+
+**A "seeded hash, then repair the runs" scheme was built and does not work here.** A hex's variant
+must be a **pure function of its own coordinate** — terrain chunks are built lazily, in whatever order
+the camera wanders — and a pure *local* function cannot know its neighbours' final picks. A
+window-based repair was measured: the hex being asked about is the centre of its own window but an
+edge of every neighbour's window, so it is resolved against a configuration that never ships. The
+largest identical group stayed at **10–16 tiles** over a 33×33 sample (target: 2), both with plain
+sweeps and with repair-only sweeps that lock in whatever is already legal.
 
 ## Remaining / housekeeping
 

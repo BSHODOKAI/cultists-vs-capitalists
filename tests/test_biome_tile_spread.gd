@@ -5,6 +5,10 @@
 ## three or more happened by chance. Rotating a tile does not break a run up, so the requirement is
 ## about the VARIANT: identical tiles may form a PAIR at most.
 ##
+## A pair is DELIBERATE here, not merely tolerated. Three variants run a proper colouring (which no
+## two neighbours ever share) and the fourth is reserved for pairs, so a pair is the only place two
+## identical tiles can meet; test_04 guards that the pairs really appear, and that none ever grew.
+##
 ## "No run of three" is exactly "no hex has two identical neighbours" (a chain a-b-c gives b two,
 ## and so does an L), so this measures the thing that matters directly: the largest connected group
 ## of identical tiles anywhere in a large region. It is measured on the real `BiomeData` pickers, not
@@ -88,6 +92,27 @@ func _largest_cluster(values: Dictionary) -> Array:
 	return [worst, worst_hex]
 
 
+## Census of the interior: how many hexes sit beside EXACTLY one identical tile (a pair member), and
+## how many sit beside two or more (a run of three, i.e. illegal).
+func _pair_census(values: Dictionary) -> Array:
+	var paired: int = 0
+	var illegal: int = 0
+	for q: int in range(-HALF, HALF + 1):
+		for r: int in range(-HALF, HALF + 1):
+			var h := Vector2i(q, r)
+			var value: String = values[h]
+			var same: int = 0
+			for n: Vector2i in BiomeData._NBRS:
+				var nb: Vector2i = h + n
+				if values.has(nb) and values[nb] == value:
+					same += 1
+			if same > 1:
+				illegal += 1
+			elif same == 1:
+				paired += 1
+	return [paired, illegal]
+
+
 func test_01_no_identical_run_of_three_of_any_variant_list() -> void:
 	var b: BiomeData = _biome()
 	for kind: String in ["unbuildable", "district", "street_lot"]:
@@ -153,3 +178,37 @@ func test_03_pick_is_order_independent() -> void:
 		assert(first[h] == second[h],
 			"district pick for %s differed by visit order: %s vs %s"
 				% [str(h), first[h], second[h]])
+
+
+## Pairs are a FEATURE here, not an accident, and the rule that produces them can fail quietly:
+## widen the clash range by one hex and it stops rejecting a few pairs and starts rejecting every one
+## of them, so the map silently reverts to the strict no-touch colouring and nothing else notices.
+## Assert both halves — the pairs are really there, at a share worth having, and none of them grew.
+func test_04_deliberate_pairs_are_realised_and_never_grow() -> void:
+	var b: BiomeData = _biome()
+	var interior: int = (2 * HALF + 1) * (2 * HALF + 1)
+	# The two four-variant lists can host a pair: three variants run the colouring and the fourth is
+	# reserved, so it is worn only where two identical tiles meet.
+	for kind: String in ["unbuildable", "district"]:
+		for run_seed: int in SEEDS:
+			var census: Array = _pair_census(_values(b, run_seed, kind))
+			var paired: int = int(census[0])
+			var illegal: int = int(census[1])
+			var share: float = 100.0 * float(paired) / float(interior)
+			assert(illegal == 0,
+				"%s / seed %d: %d hexes have two or more identical neighbours — the deliberate pair grew into a run"
+					% [kind, run_seed, illegal])
+			assert(share >= 5.0,
+				"%s / seed %d: only %.1f%% of the map wears a deliberate pair, so the pair rule is over-rejecting (the geometry allows roughly 15%%)"
+					% [kind, run_seed, share])
+			assert(share <= 40.0,
+				"%s / seed %d: %.1f%% of the map wears a deliberate pair, so the reserved variant is no longer special"
+					% [kind, run_seed, share])
+	# The street-lot list has only three variants, and a proper 3-colouring spends all three, so there
+	# is no variant left to reserve for a pair. That is why it is deliberately the one strict list: if
+	# a fourth street lot is ever authored, this is the assertion that says pairs can be switched on.
+	for run_seed: int in SEEDS:
+		var census: Array = _pair_census(_values(b, run_seed, "street_lot"))
+		assert(int(census[0]) == 0 and int(census[1]) == 0,
+			"street_lot / seed %d: %d pair members and %d illegal hexes, but a 3-variant list cannot host a pair (no variant to reserve)"
+				% [run_seed, int(census[0]), int(census[1])])

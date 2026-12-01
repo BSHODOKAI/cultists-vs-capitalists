@@ -94,50 +94,114 @@ func pick_street_lot_variant(run_seed: int, hex: Vector2i) -> String:
 	return street_lot_variants[idx]
 
 
-## Deterministic variant index where NO two adjacent hexes share a variant.
+## Salt the pair rule hashes with, kept clear of the per-list variant salts.
+const _PAIR_RANK_SALT := 7717
+
+
+## Deterministic variant index that allows identical tiles to touch, but only ever in PAIRS.
 ##
-## The hex grid is 3-colourable in closed form — class `(q - r) mod 3`, which no two neighbours share
-## — and splitting one class by a coarse checkerboard yields a fourth, so all four district and
-## skyscraper variants still appear. Splitting cannot break the property: the two halves are subsets
-## of a class whose members were already mutually non-adjacent.
+## What a clean map needs is "no run of three", which is exactly "no hex has two identical
+## neighbours" — a chain a-b-c gives b two, and so does an L. That rule is what this enforces.
 ##
-## WHY NOT "seeded hash, then repair runs". A hex's variant MUST be a pure function of its own
-## coordinate — terrain chunks are built lazily, in whatever order the camera wanders, so reading
-## already-assigned state would give a hex a different tile depending on how the player got there.
-## A pure LOCAL function cannot know its neighbours' final picks, and that is not a detail to work
-## around: a window-based repair was built and MEASURED, and the hex being asked about is the centre
-## of its own window but an edge of each neighbour's window, so it is resolved against a different
-## configuration than the one that actually ships. The largest identical group stayed at 10-16 tiles
-## over a 33x33 sample, against a target of 2 — both with plain sweeps and with repair-only sweeps
-## that lock in whatever is already legal.
+## Two halves, both closed form:
+##   * Every other hex takes a proper 3-colouring, `(q - r) mod 3`, which no two neighbours ever
+##     share. That alone already forbids runs — and it is what shipped first — but it is STRICTER
+##     than the ask, and a map where nothing ever touches anything reads as a weave rather than a
+##     city, so the second half exists.
+##   * A hex that is one of a deliberate PAIR wears the reserved variant `count - 1` instead, so a
+##     pair is the only place two identical tiles ever meet.
 ##
-## A closed-form colouring is the only kind of rule that can promise anything about neighbours, so it
-## is deliberately STRICTER than the ask: no identical adjacency at all, where the requirement was
-## merely "no run of three". A run is what read as "samey" — a random field throws one about every
-## sixteenth tile along a line — and rotating a tile never breaks a run up, so the VARIANT has to be
-## the thing that moves.
+## A pair is kept only when no OTHER pair TOUCHES a hex it touches, because a paired hex already has
+## its one counterpart: a second paired neighbour would give it two identical neighbours, which is a
+## run of three. Two pairs a single hex apart do NOT clash — the hex between them keeps a colouring
+## variant, so it is identical to neither — which is exactly why the clash range below is one hex and
+## not two. Every hex belongs to exactly one candidate domino and both members reach the same verdict
+## without needing anyone else's answer, so a rank tie-break is all it takes to settle a head-on
+## clash.
+##
+## WHY NOT "seeded hash, then repair the runs" — built, measured, and it cannot work. A hex's variant
+## MUST be a pure function of its own coordinate: terrain chunks are built lazily, in whatever order
+## the camera wanders, so reading already-assigned state would give a hex a different tile depending
+## on how the player got there. A pure LOCAL function cannot know its neighbours' final picks, and
+## that is not a detail to engineer around — the hex asked about is the centre of its own window but
+## an EDGE of every neighbour's, so it resolves against a configuration that never ships. Over a
+## 33x33 sample the largest identical group measured 33, then 14, then 16 tiles across three
+## versions, against a target of 2.
 static func pick_constrained_variant(run_seed: int, hex: Vector2i, count: int, salt: int) -> int:
 	if count <= 1:
 		return 0
 	if count > 4:
-		# More variants than the colouring has classes: fall back rather than waste a variant.
+		# No list is this long, and the colouring has no spare variant to reserve for a pair.
 		return hash_hex(run_seed, hex, salt) % count
-	var cls: int = _variant_class(hex, count)
-	# A seeded relabelling only rotates which class wears which variant; it cannot make two
-	# neighbours collide.
-	var shift: int = hash_hex(run_seed, Vector2i.ZERO, salt) % count
-	return posmod(cls + shift, count)
-
-
-## A proper colouring class in `0..count-1`: two adjacent hexes never share one.
-static func _variant_class(hex: Vector2i, count: int) -> int:
-	var cls: int = posmod(hex.x - hex.y, 3)
-	if count <= 3:
-		return cls % count
-	# `>> 1` is an arithmetic shift, i.e. floor(n / 2) for negatives too — which `n / 2` is not.
-	if cls == 0 and posmod((hex.x >> 1) + (hex.y >> 1), 2) == 1:
+	if count == 4 and _is_paired(run_seed, hex):
 		return 3
-	return cls
+	# A seeded relabelling only rotates which colouring class wears which variant, so it can never
+	# make two neighbours collide.
+	var cls: int = posmod(hex.x - hex.y, 3)
+	var shift: int = hash_hex(run_seed, Vector2i.ZERO, salt) % 3
+	return posmod(cls + shift, 3)
+
+
+## The domino a hex belongs to. Rows are tiled (even q, odd q), so every hex has exactly one partner
+## and the even-q member names the pair. Working through a matching is what makes the rule close: a
+## pair's identity never depends on any other pair's fate.
+static func _pair_key(hex: Vector2i) -> Vector2i:
+	return Vector2i(hex.x - posmod(hex.x, 2), hex.y)
+
+
+static func _pair_partner(hex: Vector2i) -> Vector2i:
+	var key: Vector2i = _pair_key(hex)
+	return Vector2i(key.x + 1, key.y) if key.x == hex.x else key
+
+
+## Whether this hex's pair is kept. Both members compute this IDENTICALLY: the scan is the union of
+## the two one-rings (a function of the pair, not of which member is asking), every candidate is
+## judged from that candidate's own key alone, and the answer is a single boolean, so nothing depends
+## on iteration order.
+##
+## A one-ring is the whole conflict range, and the width matters: radius 2 rejected almost every
+## candidate (measured 1% of the map paired, against the ~15% the geometry allows), because it also
+## excluded the pairs that merely sit NEAR this one without touching it.
+static func _is_paired(run_seed: int, hex: Vector2i) -> bool:
+	var key: Vector2i = _pair_key(hex)
+	var seen: Dictionary = {}
+	var scan: Array[Vector2i] = []
+	for c: Vector2i in _disk(hex, 1):
+		seen[c] = true
+		scan.append(c)
+	for c: Vector2i in _disk(_pair_partner(hex), 1):
+		if not seen.has(c):
+			scan.append(c)
+	for c: Vector2i in scan:
+		var other: Vector2i = _pair_key(c)
+		if other == key:
+			continue
+		if _outranks(run_seed, other, key):
+			return false
+	return true
+
+
+## Total order over pair keys, so of two pairs that touch, exactly one survives. Hashed rather than
+## positional: ranking by coordinate turns "outranks" into a half-plane test, and only the pairs in
+## the top-left corner of the map ever won it.
+static func _outranks(run_seed: int, a: Vector2i, b: Vector2i) -> bool:
+	var ra: int = hash_hex(run_seed, a, _PAIR_RANK_SALT)
+	var rb: int = hash_hex(run_seed, b, _PAIR_RANK_SALT)
+	if ra != rb:
+		return ra < rb
+	return a.y < b.y or (a.y == b.y and a.x < b.x)
+
+
+## The hexes within [param radius] of [param center], in a fixed order. Axial hex distance is exactly
+## `max(|dq|, |dr|, |dq + dr|)` — the usual `(|dq| + |dr| + |dq + dr|) / 2` is the same number, and
+## this form says it without an integer division.
+static func _disk(center: Vector2i, radius: int) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for dq: int in range(-radius, radius + 1):
+		for dr: int in range(-radius, radius + 1):
+			if maxi(absi(dq), maxi(absi(dr), absi(dq + dr))) <= radius:
+				out.append(Vector2i(center.x + dq, center.y + dr))
+	return out
 
 
 ## Returns a deterministic 60-degree rotation step (0..5) for [param hex].
