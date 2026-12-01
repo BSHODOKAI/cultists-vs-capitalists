@@ -127,16 +127,55 @@ profile. Result:
 opening: 12 shallow slices running 65..120 deg, centre 92.5 deg, width 60 deg
 ```
 
-`SANCTUM_GATE_MODEL_DEG = 90`, and the mount is **derived** from it and `BASE_EXIT_DIR` rather than
+`SANCTUM_GATE_MODEL_DEG = 120`, and the mount is **derived** from it and `BASE_EXIT_DIR` rather than
 typed in (`PathView.get_sanctum_mount_rotation()`, also read by the capture harness so the capture
-cannot judge a facing the game never uses).
+cannot judge a facing the game never uses). With the mount at 60 the road's own 60 lands on the arch,
+and `tests/test_base_gate_alignment.gd` passes 3/3.
 
 **The trap, and it cost a detour:** ranking candidate openings by *depth* picks the wrong one. This
 model has a second gap where the ring is very nearly absent (r ≈ 0.05 over 15 degrees) — an internal
-void, a stairwell or a roof gap — while the real entrance is the *wide shallow* run, which is what a
+void, a stairwell or a roof gap — while the entrance is the *wide shallow* run, which is what a
 generator told to put "one open gateway at the front" actually produces: a broad low rampart between
 two piers with an apron of open platform in front of it. A deep narrow run is a void; a shallow wide
 one is a front.
+
+**And the front is not the gate.** The arc runs 65..120 deg, and its centre (92.5) is the rampart: a
+first pass set the bearing to the arc's centre and put the road *beside* the arch, which the player
+reported as *"ensure the gate lines up with the opening of the road, otherwise it looks off"*. The
+doorway sits at the arc's **trailing edge**, 120 deg, and it is not separable by any radius band —
+within this front the whole wall is recessed and the arch's own geometry sits inside the recess, so
+every band looks the same across the arc. `measure_gate.gd` therefore locates the FRONT and says so;
+the doorway is confirmed against the harness's `*_ingame_*` capture, where the arch reads at the
+compound's lower-left and the road exits from the bottom. One corroboration worth having: the lantern
+this pass had already picked off the top-down capture as "the gate lantern" turns out to sit at model
+azimuth 117 deg — beside the arch.
+
+## Refinement pass — palette, relief, and the doorway
+
+Three reports, three causes, all measured rather than guessed:
+
+**"It sticks out somewhat obtrusively."** Meant to be the albedo, and half was: the model's albedo
+mean is **(0.43, 0.36, 0.31)** against **(0.36, 0.31, 0.28)** averaged over 14 city tiles. But only
+half, and the smaller half. A 20% albedo gap reads far wider than 20% on this model because it is
+mostly a large **horizontal platform**: the key light lands squarely on it while the city's tiles are
+mostly vertical facades catching that light at a grazing angle. `SANCTUM_ALBEDO_TINT` (0.86, 0.89,
+0.95) closes the colour gap and shifts the stone cool, which is what the concept's stone is.
+
+**"The walls are very plain, there's no depth to the texture."** The generator bakes one soft albedo
+and **no surface maps at all**. With no normal, a wall is a slab — and a slab also takes the key light
+uniformly, which is the other half of the brightness problem. Fixed with the tile pipeline's own tool:
+`derive_tile_maps.gd` derives a normal and an ORM from the albedo (never a separate height source, so
+the two cannot disagree), and `PathView.apply_sanctum_surface()` hangs them on the model along with
+the tint. `SANCTUM_NORMAL_SCALE` is 1.6 against the tiles' 1.0 — this model's walls carry far less
+painted detail for the Sobel to bite on than a district tile does. The harness calls the same
+function, because a capture that judged the raw GLB would be judging a surface that never ships.
+
+**"Use lighting to make it stand out."** With the albedo sitting ON the city's value, the warm lantern
+pools are what make the player's base findable — the job the pale stone was doing badly. The three
+omnis were raised to match the darker surface (1.9 / 1.2 / 1.7, up from 1.5 / 0.9 / 1.3).
+
+Verified together in one in-game render at the gameplay zoom: the compound reads as part of the city,
+carries coursed masonry and textured paving, and the road's lane markings run up into the arch.
 
 ## What is NOT verified
 

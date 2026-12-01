@@ -8,7 +8,7 @@ extends Node3D
 ## Bump BUILD_TAG each time the model changes so captures never overwrite — and never get
 ## confused with — an earlier revision. (view_image caches by path.)
 
-const BUILD_TAG := "v62"
+const BUILD_TAG := "v63"
 
 ## Per-variant framing. The generated model is authored at about a fifth of the game's scale and
 ## PathView mounts it rotated, so its entry carries the size and the mount the game actually uses:
@@ -31,6 +31,7 @@ func _variants() -> Dictionary:
 			"path": PathView.SANCTUM_GLB_PATH,
 			"scale": PathView.SANCTUM_MODEL_SCALE,
 			"mount_rad": PathView.get_sanctum_mount_rotation(),
+			"surface": true,
 		},
 	}
 
@@ -80,6 +81,12 @@ func _ready() -> void:
 		var model: Node3D = packed.instantiate() as Node3D
 		add_child(model)
 		model.scale = Vector3.ONE * float(cfg["scale"])
+		if bool(cfg.get("surface", false)):
+			# The game does not draw the raw GLB: PathView tints it and hangs its derived normal/ORM
+			# on it. Judging the untinted, map-less model here would be judging an asset that never
+			# ships -- the same trap as capturing an asset at a facing the game never uses.
+			print("  applied the shipped surface to %d material(s)"
+				% PathView.apply_sanctum_surface(model))
 		camera.position = Vector3(3.3, 4.4, 5.2)
 		camera.look_at(Vector3(0, 0.43, 0))
 		# The multi-hex blockouts and the compounds need a wider frame than the single-hex asset.

@@ -27,16 +27,42 @@ const SANCTUM_GLB_PATH = "res://assets/generated/models/sanctum_compound_v2.glb"
 ## footprint, so it fills the court without overhanging the ground it stands on.
 const SANCTUM_MODEL_SCALE := 5.30
 
-## Which way the model's gate faces in Godot XZ degrees, BEFORE the mount rotation below. MEASURED,
-## not derived: image-to-3D bakes the reference image's `front` onto the model's Blender -Y, which
-## glTF maps onto Godot +Z, and measuring the asset confirms it. Re-run
-## `graphics_generation/sanctum/sources/measure_gate.gd` to check or re-take this number -- it prints
-## the wall profile it read, so a wrong answer is visible and not just asserted.
+## Which way the model's DOORWAY faces, in Godot XZ degrees, BEFORE the mount rotation below.
 ##
-## Nothing in the test suite can catch a stale value here, which is exactly why the measurement is a
-## committed tool rather than a note: tests/test_base_gate_alignment.gd reads this constant and checks
-## it against the road, so it verifies the SET, not the measurement.
-const SANCTUM_GATE_MODEL_DEG := 90.0
+## MEASURED, and the measurement is subtler than it looks. `measure_gate.gd` finds the compound's
+## recessed FRONT: a 55-degree shallow arc running 65..120 deg. That arc is a low rampart with an
+## apron, NOT the doorway, and the doorway sits at the arc's TRAILING edge, at 120 deg. Aiming the road
+## at the arc's centre (92.5) put the road BESIDE the arch instead of through it -- which is exactly
+## what the player reported: "the gate lines up with the opening of the road, otherwise it looks off".
+## Confirmed by eye from the in-game view at a 30 deg mount: the arch reads at the lower-left of the
+## compound while the road exits from the bottom, a gap of about 30 deg.
+##
+## Nothing in the test suite can catch a stale value here: tests/test_base_gate_alignment.gd reads this
+## constant and checks it against the road, so it verifies that the SET agrees, never that the number
+## is right. Re-run the measurement tool AND look at the harness's `*_ingame_*` capture.
+const SANCTUM_GATE_MODEL_DEG := 120.0
+
+## Surface maps for the model, derived from its own albedo with the TILE pipeline's tool
+## (`graphics_generation/biome_tiles/sources/derive_tile_maps.gd`, same NORMAL_STRENGTH and roughness
+## band). The generator bakes one soft albedo and NO surface maps, and a missing normal is the whole of
+## the "the walls are very plain, there's no depth to the texture" report: with no normal map a wall is
+## a flat slab. It is also half of why the compound read bright -- a surface with no relief takes the
+## key light uniformly.
+const SANCTUM_NORMAL_MAP := "res://assets/generated/models/sanctum_compound_v2_texture_20250901_normal.png"
+const SANCTUM_ORM_MAP := "res://assets/generated/models/sanctum_compound_v2_texture_20250901_orm.png"
+
+## Pushed above the tiles' 1.0 (they set `normal_scale = 1.0`): this model's walls carry far less
+## painted detail for the Sobel to bite on than a district tile does, so the derived relief needs the
+## extra gain to read at all.
+const SANCTUM_NORMAL_SCALE := 1.6
+
+## The model's albedo is a warm cream -- measured mean (0.43, 0.36, 0.31) -- and the city's own tiles
+## average (0.36, 0.31, 0.28) across 14 of them. On a large HORIZONTAL platform, which is what this
+## model mostly is, that gap reads far wider than 20%: the key light lands squarely on the compound and
+## at a grazing angle on the city's vertical facades. This tint closes the gap and shifts the stone
+## cool, which is what the concept's own stone is. The compound then earns its prominence from LIGHT
+## rather than from being pale -- see the lantern rig below.
+const SANCTUM_ALBEDO_TINT := Color(0.86, 0.89, 0.95)
 
 @export var theme_data: VisualThemeData
 
@@ -158,6 +184,7 @@ func _build_markers() -> void:
 			# the half that comes from the asset; tests/test_base_gate_alignment.gd asserts the set.
 			sanctum.scale = Vector3.ONE * SANCTUM_MODEL_SCALE
 			sanctum.rotation.y = get_sanctum_mount_rotation()
+			apply_sanctum_surface(sanctum)
 			# The model's lanterns are painted warm, not lit -- an albedo is not a light source -- so
 			# these are what actually sell them. They sit at the lanterns the ASSET has, read off its
 			# top-down capture, rather than where the old model's lanterns were: three lights placed
@@ -167,19 +194,21 @@ func _build_markers() -> void:
 			# meant a light silently detached from its lantern the moment the mount changed. The
 			# positions are WORLD offsets divided by the model's scale, because a child's position is
 			# expressed in its parent's scaled space and the model node carries that scale.
-			# Deliberately tight and dim: a lantern should read as a pool of warm light on the stone,
-			# not as a wash over the whole compound. Shadows stay off -- three shadow-casting omnis
-			# cost far more than they earn here.
+			# Energies were raised with the tint: the albedo now sits ON the city's value, so the warm
+			# pools are what make the player's base findable, which is the job the pale stone used to
+			# do badly. They stay tight and warm -- a lantern reading as a pool of light on the stone,
+			# not a wash over the compound. Shadows stay off: three shadow-casting omnis cost far more
+			# than they earn here.
 			var inv_scale: float = 1.0 / SANCTUM_MODEL_SCALE
 			# The gate lantern, on the pier beside the opening the road runs in through.
 			_add_sanctum_light(sanctum, "SanctumGateLight",
-				Vector3(-1.19, 0.95, 2.27) * inv_scale, 1.5, 2.2, 1.8)
+				Vector3(-1.19, 0.95, 2.27) * inv_scale, 1.9, 2.4, 1.7)
 			# A ring lantern over the left of the court.
 			_add_sanctum_light(sanctum, "SanctumCourtLight",
-				Vector3(-2.19, 0.95, 1.15) * inv_scale, 0.9, 2.4, 1.6)
+				Vector3(-2.19, 0.95, 1.15) * inv_scale, 1.2, 2.6, 1.5)
 			# Under the lean-to, over the stair shrine.
 			_add_sanctum_light(sanctum, "SanctumShrineLight",
-				Vector3(-1.60, 0.95, -1.40) * inv_scale, 1.3, 2.0, 1.8)
+				Vector3(-1.60, 0.95, -1.40) * inv_scale, 1.7, 2.2, 1.7)
 			base_pedestal.hide()
 
 	var base_lbl := Label3D.new()
@@ -279,6 +308,62 @@ func refresh_path(path_hexes: Array[Vector2i]) -> void:
 static func get_sanctum_mount_rotation() -> float:
 	var w: Vector3 = _HexMath.hex_to_world(_PathConstants.BASE_EXIT_DIR, 0.0)
 	return deg_to_rad(SANCTUM_GATE_MODEL_DEG) - atan2(w.z, w.x)
+
+
+## Applies the Sanctum's derived surface maps and its albedo tint to an instantiated model, in place,
+## and returns how many distinct materials it rewrote.
+##
+## Static and public because the capture harness calls it too: a harness that judged the raw GLB would
+## be judging a surface the game never draws, which is the mistake this project has already paid for
+## twice. It is the same treatment AuthoredTileModels gives every terrain tile -- normal from the
+## albedo, ORM for roughness, metallic pinned to 0 because `main.tscn` has no reflection source.
+##
+## Materials are DUPLICATED rather than edited in place: a GLB's materials are shared by everything
+## that imports it, so editing them would tint the next capture, or the next run, too.
+static func apply_sanctum_surface(model: Node3D) -> int:
+	var normal_tex: Texture2D = load(SANCTUM_NORMAL_MAP) as Texture2D
+	var orm_tex: Texture2D = load(SANCTUM_ORM_MAP) as Texture2D
+	if normal_tex == null or orm_tex == null:
+		push_error("Sanctum surface maps are missing (%s / %s), so the walls will read as flat slabs. "
+			% [SANCTUM_NORMAL_MAP, SANCTUM_ORM_MAP]
+			+ "Re-derive them from the albedo with "
+			+ "graphics_generation/biome_tiles/sources/derive_tile_maps.gd.")
+		return 0
+	var meshes: Array[MeshInstance3D] = []
+	_collect_mesh_instances(model, meshes)
+	var replacements: Dictionary = {}
+	var applied: int = 0
+	for mi: MeshInstance3D in meshes:
+		if mi.mesh == null:
+			continue
+		for surface: int in range(mi.mesh.get_surface_count()):
+			var base := mi.get_active_material(surface) as StandardMaterial3D
+			if base == null:
+				continue
+			var key: int = base.get_instance_id()
+			var replacement: StandardMaterial3D = replacements.get(key) as StandardMaterial3D
+			if replacement == null:
+				replacement = base.duplicate() as StandardMaterial3D
+				replacement.albedo_color = base.albedo_color * SANCTUM_ALBEDO_TINT
+				replacement.normal_enabled = true
+				replacement.normal_texture = normal_tex
+				replacement.normal_scale = SANCTUM_NORMAL_SCALE
+				replacement.roughness_texture = orm_tex
+				replacement.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+				replacement.roughness = 1.0
+				# No reflection source in main.tscn: a metallic surface renders black.
+				replacement.metallic = 0.0
+				replacements[key] = replacement
+				applied += 1
+			mi.set_surface_override_material(surface, replacement)
+	return applied
+
+
+static func _collect_mesh_instances(node: Node, out: Array[MeshInstance3D]) -> void:
+	if node is MeshInstance3D:
+		out.append(node as MeshInstance3D)
+	for child: Node in node.get_children():
+		_collect_mesh_instances(child, out)
 
 
 ## True when [param h] belongs to the Sanctum's footprint. The road must not be drawn across those

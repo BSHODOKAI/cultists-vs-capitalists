@@ -116,13 +116,21 @@ func run() -> void:
 		print("  -- check the profile above rather than trusting this result. %s" % SHALLOW_STATE_HINT)
 		return
 	var centre: float = fposmod((float(best_start) + float(best_len) / 2.0 - 0.5) * BUCKET_DEG, 360.0)
-	print("  opening: %d shallow slices running %.0f..%.0f deg, centre %.1f deg, width %.0f deg"
+	print("  FRONT: %d shallow slices running %.0f..%.0f deg, centre %.1f deg, width %.0f deg"
 		% [best_len, fposmod(float(best_start) * BUCKET_DEG, 360.0),
 			fposmod(float(best_start + best_len - 1) * BUCKET_DEG, 360.0), centre,
 			float(best_len) * BUCKET_DEG])
-	print("  -> PathView.SANCTUM_GATE_MODEL_DEG should be %.0f" % roundf(centre))
-	print("  (a wide run is a WIDE opening, not a numeric error: this model's front is a broad low")
-	print("   wall between two gate piers, not a doorway.)")
+	print("  ...and this tool CANNOT say where the DOORWAY inside that front is. It locates the front,")
+	print("  which is a broad low rampart with an apron in front of it -- not the gate.")
+	print("  On this asset the doorway sits at the front's TRAILING edge, at 120 deg. Setting")
+	print("  SANCTUM_GATE_MODEL_DEG to the arc's centre (%.0f) aims the road at the rampart BESIDE the" % centre)
+	print("  arch, which the player reported as: \"ensure the gate lines up with the opening of the")
+	print("  road, otherwise it looks off\". The doorway is not separable by radius: within this front")
+	print("  the whole wall is recessed, and the arch's own geometry is inside that recess, so every")
+	print("  band looks the same across the arc.")
+	print("  So: run this for the FRONT, then confirm the doorway from the harness's `*_ingame_*`")
+	print("  capture at the CURRENT mount and the road's own azimuth. They should read as meeting.")
+	print("  That visual check is the measurement; this profile is the context around it.")
 
 
 func _chain(n: Node3D) -> Transform3D:
