@@ -26,7 +26,7 @@ const FOUNDATION_PAVING_TEX := "res://assets/generated/uc_plaza_paving.png"
 const RUN_PROBES := false
 const PROBE_IDS: Array = ["street_lot_crosswalk", "street_lot_plaza", "street_lot_utility"]
 
-const BUILD_TAG := "kit_v14"
+const BUILD_TAG := "kit_v15"
 const OUT_DIR := "res://graphics_generation/biome_tiles/captures/"
 
 ## Camera offset along the game's fixed view axis (yaw 45 deg, pitch 35 deg).

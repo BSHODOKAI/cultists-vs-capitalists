@@ -112,8 +112,20 @@ One call per tile, `image:` the reference above → `res://assets/generated/mode
 ### Step 3 — the derived maps
 
 `sources/derive_tile_maps.gd` is a **batch** tool: fill `jobs` with
-`[albedo, out_normal, out_orm]` triples and call `run_all()`. ~7 s per tile at 2048, so a whole kit
-fits in one `execute_script` call (it caps at 300 s).
+`[albedo, out_normal, out_orm]` triples and call `run_all()`. The shipped `work_size` is **512** (~1 s per
+tile), down from 2048 — the towers came down with it, and the job list can be read straight out of
+`AuthoredTileModels.TILES`, so there is no second list to keep.
+
+512 is chosen by texel density: tiles are cube-projected at `UV_TILE` 0.55 (world units per texture tile),
+so 512 still spans ~930 texels per world unit ≈ **10 texels per screen pixel** at the closest zoom (ortho
+size 7 ≈ 93 px per unit). 2048 was 16x the pixels of the shipped map for detail no zoom can resolve, and
+the reduction is most of a **74 MB** cut in tracked source PNGs across the kit and the towers. The albedo
+stays 4096² — it is the recovery copy — so raising one tile back up is a single re-derivation.
+
+**A re-derivation in place is the trap:** a PNG's content changing does **not** change its `.import` (the
+imported name hashes path + params, not pixels), so the editor can keep serving the previous `.ctex` and
+`load()` keeps reporting the old size. Delete that `.ctex` and its `.md5`, leave the `.import` — the
+re-import then keeps the shipped lossless params instead of falling back to the importer's defaults.
 
 The normal is derived from the albedo **itself** (never a separate height source) so the two cannot
 disagree. `NORMAL_STRENGTH` stays low (1.4) and roughness **high** (~0.66-0.94): with no reflection

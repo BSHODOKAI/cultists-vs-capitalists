@@ -12,15 +12,16 @@
 ##   • Roughness stays HIGH (0.66..0.94). `main.tscn` has no reflection source, so a low-roughness
 ##     surface renders near-BLACK (the Sanctum's courtyard lesson), not glossy.
 ##
-## BATCH: the whole kit is derived in one pass. A 4096 albedo resized to WORK_SIZE is ~4.2M pixels of
-## GDScript Sobel ≈ a minute per tile, so derive a FEW tiles per execute_script call (the harness
-## caps a call at 300 s) rather than all twelve.
+## BATCH: the whole kit is derived in one pass. Runtime is set by WORK_SIZE: a 4096 albedo resized to
+## 2048 is ~4.2M pixels of GDScript Sobel ≈ a minute per TILE -- which is why this note used to say
+## "a few tiles per call, the harness caps a call at 300 s". At the shipped 512 it is ~0.26M pixels
+## ≈ 1 s per tile, so all thirty-eight tower + tile jobs now fit in a single call.
 ##
 ## Metallic stays 0 — no reflection source, so metal renders black.
 ##
 ## Run through Ziva's `execute_script`: load this file, fill `jobs`, and call `run_all()`.
 ##   var d = load(".../derive_tile_maps.gd").new()
-##   d.work_size = 1024          # optional; default 2048
+##   d.work_size = 512          # optional; the default
 ##   d.jobs = [ ["<albedo>", "<normal>", "<orm>"], ... ]
 ##   d.run_all()
 extends RefCounted
@@ -33,8 +34,12 @@ var out_orm := "res://assets/generated/models/tile_skyscraper_monolith_v2_orm.pn
 ## Batch jobs: each [albedo_path, out_normal_path, out_orm_path].
 var jobs: Array = []
 
-## Overridable so a batch can trade speed for detail (2048 default; 1024 is 4x faster).
-var work_size := 2048
+## Overridable so a batch can trade speed for detail. 512 is the SHIPPED resolution: tiles are cube-
+## projected at UV_TILE 0.55 (world units per texture tile), so 512 spans ~930 texels per world unit,
+## i.e. ~10 texels per screen pixel even at the closest zoom (ortho size 7 ≈ 93 px per unit). 2048 was
+## 16x the pixels of the shipped map for detail no zoom can resolve. A DISTRICT tile is small on screen
+## anyway; only re-derive a tile higher if it becomes a close-up hero asset.
+var work_size := 512
 const NORMAL_STRENGTH := 1.4
 const ROUGHNESS_BASE := 0.80
 const ROUGHNESS_VARIATION := 0.14

@@ -90,6 +90,28 @@ What a player reads on those branches is added **mass** — a bigger cracked bel
 ledger heap with receipt tape — and, for the Choir, the member figures the nodes add to the model. Judge
 it on `capture_tower`'s per-state plates, not on the top number alone.
 
+### Surface maps: the shipped normal/ORM resolution is **512**
+
+Every authored tower derives its normal + ORM at **512²** (`sources/derive_tower_maps.gd`; the terrain
+tiles came down from 2048 in the same pass). The number is set by **texel density, not taste**: a model is
+UV'd at roughly one texture tile per world unit, and the closest the camera gets (ortho size 7) is ~93 px
+per world unit — so 512 is still several texels per screen pixel, and 1024 bought no pixel anyone could
+see while doubling the shipped file.
+
+Measured on the move, not estimated: **74 MB** of tracked source PNGs (86 → 12 MB) and ~0.9 MB of imported
+`.ctex` per mesh (the Choir base normal is 1,070,584 → 323,242 bytes). The renders are unchanged —
+`captures/tower_v11_choir_t1.png` against `tower_v10_choir_t1.png` is the same read to the mean-RGB digit
+(0.190, 0.153, 0.160) and every fit/height/top line is identical. The **albedo is untouched** at 4096² and
+still embedded in the GLB, so a resolution can always be raised again later: the maps are a pure function
+of the albedo.
+
+**Re-deriving over a map that already exists does NOT rewrite its `.import`** — the imported file name
+hashes the source *path and params*, never the pixels — so Godot can go on serving the previous `.ctex`,
+`load()` reports the OLD resolution, and a fresh capture looks untouched. Clear that `.ctex` and its `.md5`
+and leave the `.import` alone: the re-import then reuses the shipped params. Delete or edit the `.import`
+instead and it re-imports at the importer's defaults (VRAM), silently diverging from the lossless maps the
+tiles ship with.
+
 ## Facing — it trains onto what it fires at
 
 An authored tower can turn to face the enemy it is shooting. It is **opt-in per tower** through one
@@ -215,3 +237,7 @@ Turning is driven off `_process` wall-clock (scaled by `SimClock.speed_multiplie
   archive — the RECORD is the concepts README's Retakes table and traps 12–14 above.
 - **The other 9 towers** still render procedurally (`PlaceholderModels`). They are unchanged by design:
   `TowerView` falls back to the procedural stack, loudly, when a tower is not registered.
+- **The towers' and tiles' surface maps ship at 512; the Sanctum's and Rogue Entity's are still 2048.**
+  Left alone deliberately: those two keep their own derive tools rather than the tile batch, and the
+  Sanctum's tool also re-colours and re-shades its maps (`sources/derive_maps.gd` carries a RECOLOR list),
+  so re-running it is a different and riskier pass than a pure re-derivation. Neither is a close-up subject.

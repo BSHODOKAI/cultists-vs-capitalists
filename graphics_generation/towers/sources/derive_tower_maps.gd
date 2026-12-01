@@ -11,19 +11,31 @@
 ##
 ## Run through Ziva's `execute_script`:
 ##   var d = load(".../derive_tower_maps.gd").new()
-##   d.work_size = 1024        # optional; the default. 1024 is plenty (see the skill's texel note).
+##   d.work_size = 512         # optional; the default. See the texel note below.
 ##   d.run_all()
 ##
 ## THEN: the derived PNGs are NEW files with no `.import`, so `ResourceLoader.exists(normal)` is false
 ## and the material silently ships without them. Force one editor import pass (any `execute_script` that
 ## `load()`s the paths) before you trust a capture or a test.
+##
+## RE-DERIVING OVER A MAP THAT ALREADY EXISTS is the harder case, and it fails SILENTLY. A PNG's content
+## changing does NOT change its `.import`: the imported file name is a hash of the source PATH + params,
+## never of the pixels. So the editor can keep serving the previous `.ctex`, `load()` reports the OLD
+## resolution, and a fresh capture looks identical to the last one. Delete the stale
+## `res://.godot/imported/<name>-<hash>.ctex` and its `.md5` -- and leave the `.import` alone. Modifying
+## the `.import` (or deleting it) makes Godot re-import at the IMPORTER's defaults (VRAM/mode 2) and
+## silently diverges from the shipped maps, which are lossless (mode 0) on purpose.
 extends RefCounted
 
 const _AuthoredTowerModels = preload("res://scripts/world/authored_tower_models.gd")
 const _DeriveTileMaps = preload("res://graphics_generation/biome_tiles/sources/derive_tile_maps.gd")
 
-## Overridable; 1024 is the default and is already far beyond what a ~0.8-unit tower shows on screen.
-var work_size := 1024
+## Overridable. 512 is the SHIPPED resolution. A tower is UV'd at roughly one texture tile per world
+## unit, so 512 is still several texels per screen pixel at the closest zoom the camera allows (ortho
+## size 7 spans ~7 world units over ~650 px, i.e. ~93 px per unit) -- 1024 buys no visible pixel and
+## doubles the shipped file. The whole authored set (towers AND tiles, the latter from 2048) moved to
+## 512 for a 74 MB cut in tracked source PNGs and ~0.9 MB of `.ctex` per mesh.
+var work_size := 512
 
 
 func run_all() -> void:
