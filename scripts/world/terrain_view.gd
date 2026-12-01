@@ -15,6 +15,10 @@ const _HexMath = preload("res://scripts/core/hex_math.gd")
 const _Theme = preload("res://scripts/core/visual_theme_data.gd")
 const _BiomeLibrary = preload("res://scripts/world/biome_library.gd")
 const _BiomeTileModels = preload("res://scripts/world/biome_tile_models.gd")
+const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd")
+
+## Seamless paving texture for the authored tiles' constructed plaza base.
+const FOUNDATION_PAVING_TEX := "res://assets/generated/uc_plaza_paving.png"
 
 @export var theme_data: VisualThemeData
 @export var biome_data: BiomeData
@@ -23,6 +27,7 @@ const _BiomeTileModels = preload("res://scripts/world/biome_tile_models.gd")
 var _chunk_nodes: Dictionary = {}
 var _chunk_material: StandardMaterial3D
 var _road_material: StandardMaterial3D
+var _foundation_material: StandardMaterial3D
 var _last_center_chunk: Vector2i = Vector2i(999999, 999999)
 var is_build_mode_dimmed: bool = false
 const BUILD_MODE_TILESET_ALPHA: float = 0.45
@@ -50,21 +55,50 @@ func _ready() -> void:
 	_road_material.uv1_world_triplanar = true
 	_road_material.uv1_scale = Vector3.ONE * 0.8
 
+	# The authored tiles' plaza base: same triplanar trick as the road (these meshes carry no UVs),
+	# and the same degrade-don't-crash load rule.
+	_foundation_material = StandardMaterial3D.new()
+	_foundation_material.vertex_color_use_as_albedo = true
+	_foundation_material.roughness = 0.86
+	_foundation_material.albedo_texture = load(FOUNDATION_PAVING_TEX) as Texture2D
+	_foundation_material.uv1_triplanar = true
+	_foundation_material.uv1_world_triplanar = true
+	_foundation_material.uv1_scale = Vector3.ONE * 1.15
+	# The paving is a mid-dark texture; lifted a little so the plaza sits at its neighbours' value
+	# instead of reading as a dark patch among them.
+	_foundation_material.albedo_color = Color(1.35, 1.34, 1.32)
+
 
 ## Lowers the opacity of urban buildings/skyscrapers while in tower-placement build mode
 ## so the construction ghost and hex grid are effortless to see.
 func set_build_mode_active(active: bool) -> void:
-	if is_build_mode_dimmed == active and _chunk_material != null:
-		return
 	is_build_mode_dimmed = active
-	if _chunk_material == null:
-		return
-	if active:
-		_chunk_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		_chunk_material.albedo_color = Color(0.75, 0.80, 0.88, BUILD_MODE_TILESET_ALPHA)
-	else:
-		_chunk_material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-		_chunk_material.albedo_color = Color.WHITE
+	if _chunk_material != null:
+		if active:
+			_chunk_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			_chunk_material.albedo_color = Color(0.75, 0.80, 0.88, BUILD_MODE_TILESET_ALPHA)
+		else:
+			_chunk_material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+			_chunk_material.albedo_color = Color.WHITE
+	_apply_build_dim_to_authored()
+
+
+## Authored tiles carry their own material, so they cannot ride _chunk_material's transparency.
+## GeometryInstance3D.transparency fades the whole instance instead, keeping them consistent with
+## the dimmed procedural tiles while a tower is being placed.
+##
+## The live chunk children are walked rather than a cached list: a rebuilt chunk queue_frees its
+## tiles immediately, so a retained reference would be a freed instance by the next toggle (and
+## assigning one to a typed loop variable is a runtime error, not just a stale read).
+func _apply_build_dim_to_authored() -> void:
+	var t: float = (1.0 - BUILD_MODE_TILESET_ALPHA) if is_build_mode_dimmed else 0.0
+	for key: Vector2i in _chunk_nodes.keys():
+		var chunk: Variant = _chunk_nodes[key]
+		if not is_instance_valid(chunk):
+			continue
+		for child: Node in (chunk as Node).get_children():
+			if child is MultiMeshInstance3D and child.has_meta("authored_tile"):
+				(child as MultiMeshInstance3D).transparency = t
 
 
 ## Rebuilds only the chunk containing [param hex] (used when a single tower is placed or sold).
@@ -220,15 +254,6 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 		var archetype_id: String = get_hex_tile_archetype(h, grid, pgen)
 		if archetype_id == "":
 			continue   # no ground tile here (the Sanctum's footprint; its own platform covers it)
-		var bucket_key: String = "%s|%s" % [archetype_id, "1" if in_zone else "0"]
-
-		if not buckets.has(bucket_key):
-			buckets[bucket_key] = {
-				"archetype": archetype_id,
-				"in_zone": in_zone,
-				"transforms": [],
-				"colors": [],
-			}
 
 		var world_p: Vector3 = _HexMath.hex_to_world(h, 0.0)
 		var rot_steps: int = 0 if is_path else b.pick_orientation_steps(grid.run_seed, h)
@@ -242,31 +267,89 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 			# Distinct dimming for outer urban blocks outside the 2-hex buildable band
 			inst_col = Color(0.52, 0.56, 0.65, 1.0)
 
-		var bucket: Dictionary = buckets[bucket_key]
-		(bucket["transforms"] as Array).append(xform)
-		(bucket["colors"] as Array).append(inst_col)
+		# An authored tile draws its procedural FOUNDATION for ground and the authored model on top
+		# in its own bucket (different mesh + material). A missing/broken GLB yields {} -> the
+		# procedural tile is drawn instead, so a bad asset degrades rather than vanishing.
+		var authored: Dictionary = _AuthoredTileModels.get_entry(archetype_id)
+		if not authored.is_empty():
+			var found_id: String = String(authored.get("foundation", ""))
+			if not found_id.is_empty():
+				# The base renders untinted: it is textured paving, and the BLOCKED grey tint would
+				# just mud it. The authored building above it is untinted for the same reason.
+				_append_bucket(buckets, found_id, in_zone, false, xform, Color.WHITE)
+			_append_bucket(buckets, archetype_id, in_zone, true, xform, Color.WHITE)
+			continue
 
-	for bucket_key: String in buckets.keys():
-		var bucket: Dictionary = buckets[bucket_key]
+		_append_bucket(buckets, archetype_id, in_zone, false, xform, inst_col)
+
+	for bucket: Dictionary in buckets.values():
 		var arch_id: String = String(bucket["archetype"])
 		var in_z: bool = bool(bucket["in_zone"])
+		var is_auth: bool = bool(bucket["authored"])
 		var xforms: Array = bucket["transforms"]
 		var cols: Array = bucket["colors"]
 
+		var mesh: ArrayMesh = null
+		var mat: Material = _chunk_material
+		if is_auth:
+			var entry: Dictionary = _AuthoredTileModels.get_entry(arch_id)
+			mesh = entry.get("mesh") as ArrayMesh
+			mat = entry.get("material") as Material
+			if mesh == null:
+				continue   # GLB vanished between bucketing and build; the foundation still stands
+		else:
+			mesh = _BiomeTileModels.get_tile_mesh(b, arch_id, in_z)
+			if arch_id == "road_tile" or arch_id == "road_foundation":
+				mat = _road_material
+			elif arch_id == "block_foundation" and _foundation_material != null:
+				# NOTE: `street_foundation` deliberately keeps _chunk_material. Its vertex colours are
+				# final albedos (~0.13 linear asphalt), and multiplied into the paving texture they
+				# would land near-black — and it must keep the build-zone tint that marks buildable
+				# ground. See BiomeTileModels._build_block_foundation for the full trap.
+				mat = _foundation_material
+
 		var mmi := MultiMeshInstance3D.new()
-		mmi.name = "%s_%s" % [arch_id, "zone" if in_z else "outer"]
-		mmi.material_override = _road_material if arch_id == "road_tile" else _chunk_material
+		mmi.name = "authored_%s" % arch_id if is_auth else "%s_%s" % [arch_id, "zone" if in_z else "outer"]
+		mmi.material_override = mat
 
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.use_colors = true
-		mm.mesh = _BiomeTileModels.get_tile_mesh(b, arch_id, in_z)
+		mm.use_colors = not is_auth
+		mm.mesh = mesh
 		mm.instance_count = xforms.size()
 
 		for idx in range(xforms.size()):
 			mm.set_instance_transform(idx, xforms[idx] as Transform3D)
-			mm.set_instance_color(idx, cols[idx] as Color)
+			if not is_auth:
+				mm.set_instance_color(idx, cols[idx] as Color)
 
 		mmi.multimesh = mm
+		if is_auth:
+			mmi.set_meta("authored_tile", true)
+			# A fresh chunk built while build mode is already active must dim immediately.
+			mmi.transparency = (1.0 - BUILD_MODE_TILESET_ALPHA) if is_build_mode_dimmed else 0.0
 		chunk_root.add_child(mmi)
+
+
+## Adds one hex transform to the (archetype, in_zone, authored) bucket, creating it on demand.
+func _append_bucket(
+	buckets: Dictionary,
+	archetype_id: String,
+	in_zone: bool,
+	authored: bool,
+	xform: Transform3D,
+	col: Color
+) -> void:
+	var key: String = "%s|%s|%s" % [archetype_id, "1" if in_zone else "0", "a" if authored else "p"]
+	if not buckets.has(key):
+		buckets[key] = {
+			"archetype": archetype_id,
+			"in_zone": in_zone,
+			"authored": authored,
+			"transforms": [],
+			"colors": [],
+		}
+	var bucket: Dictionary = buckets[key]
+	(bucket["transforms"] as Array).append(xform)
+	(bucket["colors"] as Array).append(col)
 

@@ -1,0 +1,220 @@
+# Biome tiles — authored 3D from the district concept art
+
+The **whole Urban Center kit**: all 12 terrain archetypes are authored GLBs built from the biome
+concept art in [`../concepts/biomes/urban_center/`](../concepts/biomes/README.md) via Ziva's
+**AI image-to-3D** generator (`generate_3d_model`), replacing the placeholder procedural tiles.
+
+The biome README is explicit that the shipped procedural models are **placeholder** and the concepts
+are the target **at their own value** — do not darken a model to suit the tiles, or vice versa.
+
+| | |
+|---|---|
+| Registry | [`scripts/world/authored_tile_models.gd`](../../scripts/world/authored_tile_models.gd) — `TILES` |
+| Mounted by | [`scripts/world/terrain_view.gd`](../../scripts/world/terrain_view.gd) — authored model + a procedural **foundation** for ground |
+| Ground meshes | [`scripts/world/biome_tile_models.gd`](../../scripts/world/biome_tile_models.gd) — `block_foundation`, `street_foundation`, `road_foundation` |
+| Guard test | [`tests/test_biome_authored_tiles.gd`](../../tests/test_biome_authored_tiles.gd) — registry-driven, 6 tests |
+| Capture harness | `capture_tile.{gd,tscn}` — the whole kit in one hex block, under the game's real light |
+
+Generator: Ziva's **AI (cloud)** image-to-3D. This required switching **Settings → Pro Features →
+3D Model Generator** off **Blender (local)** (that mode removes the AI tools entirely) **and
+starting a new chat** — a chat's tool surface is fixed when the chat begins.
+
+## The kit
+
+| Archetype | Model | Height | Foundation |
+|---|---|---|---|
+| `skyscraper_monolith` | `tile_skyscraper_monolith_v2` | 2.25 | `block_foundation` |
+| `skyscraper_stepped` | `tile_skyscraper_stepped` | 2.05 | `block_foundation` |
+| `skyscraper_twin_spire` | `tile_skyscraper_twin_spire` | 2.35 | `block_foundation` |
+| `skyscraper_helipad` | `tile_skyscraper_helipad` | 1.95 | `block_foundation` |
+| `commercial_district` | `tile_commercial_district` | 0.90 | `street_foundation` |
+| `industrial_district` | `tile_industrial_district` | **0.30** (width-capped) | `street_foundation` |
+| `residential_district` | `tile_residential_district` | 0.98 | `street_foundation` |
+| `plaza_district` | `tile_plaza_district` | 0.85 | `street_foundation` |
+| `street_lot_crosswalk` | `tile_street_lot_crosswalk` | **0.20** (width-capped) | `street_foundation` |
+| `street_lot_plaza` | `tile_street_lot_plaza` | **0.80** (width-capped) | `street_foundation` |
+| `street_lot_utility` | `tile_street_lot_utility` | **0.15** (width-capped) | `street_foundation` |
+| `road_tile` | `tile_road_tile` | **0.05** (width-capped) | `road_foundation` |
+
+Every model is ~38–40k triangles, one textured surface, 4096² baked albedo, plus a derived 2048
+normal + ORM. #### A tile is a BUILDING plus GROUND
+
+`AuthoredTileModels` normalizes the model into the hex at load time (uniform scale, recentre,
+ground at Y = 0) and **bakes the transform into the vertices**, so it drops into the existing
+MultiMesh bucket path. The model supplies the **content**; the hex's **ground** is still drawn from
+a procedural `BiomeTileModels` archetype named in the entry's `"foundation"`.
+
+- `block_foundation` — the constructed plaza base under a BLOCKED landmark (plinth, paved surface,
+  band, kerb, three rim planters), drawn with the triplanar `uc_plaza_paving` texture.
+- `street_foundation` — ground-only street slab for a buildable (district) or tower-occupied (lot)
+  hex. **Deliberately keeps `_chunk_material`** so it keeps the build-zone tint that marks buildable
+  ground.
+- `road_foundation` — the roadway slab alone; the markings live in the authored avenue.
+
+## Provenance (prompts recorded — `create-3d-asset` skill §7)
+
+The generator wants **one subject on a plain background**, but a concept shows a whole hexagonal
+display tile with neighbouring city — so, exactly as the Rogue Entity did
+([`../rogue_entity/README.md`](../rogue_entity/README.md)), a **clean single-subject intermediate**
+was generated first and fed to `generate_3d_model`.
+
+### Step 1 — the reference (`generate_image`, `kind "sprite"`, `finish "smooth"`, 512x512)
+
+The recurring template, verbatim, with the per-tile subject dropped into `‹…›`:
+
+> Convert this concept into a clean, sharp image-to-3D reference of ONE ‹SUBJECT›. Keep ‹the design,
+> named precisely›. Remove completely: the hexagonal display base and plinth, the ground, all
+> neighbouring buildings, the street, and every other piece of city scenery. Show ONLY ‹SUBJECT›,
+> whole, fully visible, vertically centred on a plain flat neutral mid-grey background with a small
+> margin. Lighting must be FLAT, EVEN and NEUTRAL: uniform studio light with no warm golden cast, no
+> coloured rim light, no coloured bounce and no dramatic shadows, so the subject's own colours read
+> true, ‹its actual colours›. Maximum sharpness: crisp hard edges, clean readable geometry, high
+> micro-detail, no blur, no soft focus, no bloom or glow bleed, no painterly softness. No text, no
+> UI, no characters.
+
+| Tile | Subject clause |
+|---|---|
+| `skyscraper_stepped` | `one building` — stepped glass-and-steel skyscraper: a tiered tower of stacked setback volumes in dark glass and pale steel, glowing window bands, rooftop plant and antennas, and a vertical LED light strip up one corner |
+| `skyscraper_twin_spire` | `one building` — twin-spire skyscraper: two slender dark glass towers rising from one shared podium base, glowing window columns, antenna tips with red aircraft warning lights, and a small paved plaza with planters at the base |
+| `skyscraper_helipad` | `one building` — helipad skyscraper: a dark glass curtain-wall tower with an outrigger rooftop landing pad marked with a painted circle and landing mark, blue-white perimeter lights, a beacon on a mast, and a lit podium below |
+| `commercial_district` | `one group of buildings` — the commercial block: glazed storefronts and mid-rise commercial buildings with bright neon signage and holographic advertising, an awning, and a few planters with bare street trees. *Remove the paved forecourt too; show only the buildings.* |
+| `industrial_district` | `one group of buildings` — the industrial block: low corrugated warehouses and loading bays with roller doors, stacked shipping containers, chain-link security fencing, warm sodium work-lamps, and a parked flatbed truck |
+| `residential_district` | `one group of buildings` — the residential block: stacked tenement apartments with balconies and fire escapes, laundry lines, satellite dishes and air-conditioning boxes, warm lit windows, and a small ground-floor shop with a glowing sign |
+| `plaza_district` | `one small group of plaza furniture` — benches, planters, a dry stone fountain, a tall advertising totem carrying a glowing holographic billboard, and a few low steps. *Remove the open paving.* |
+| `road_tile` | `one stretch of roadway ONLY` — the wet dark asphalt roadway with its glowing cyan-white lane markings, a painted bus lane, two round cast-iron manhole covers, and the raised concrete kerb edges along both sides. *Remove the lamp post too: it would repeat on every path hex.* |
+| `street_lot_utility` | `one cleared street-level utility lot` — the flat paved lot surface with exposed utility covers and ducting, the grey transformer box, the wooden cable spools, and the orange safety barriers |
+
+Two lots have **no concept art**, so their references were drawn from the procedural builders'
+identities, with the prompt written instead of a `reference_images` entry (the tool reports this, so
+do not claim they match a concept):
+`street_lot_crosswalk` — a flat square of dark wet road asphalt with two zebra crosswalk stripe sets
+across opposite edges, a round cast-iron manhole cover at the centre, six short grey steel bollards
+around the rim; `street_lot_plaza` — a flat cleared lot of pale grey stone paving with a low raised
+paving ring, dark storm grates at two opposite edges, two steel-edged benches, and a tall slim grey
+street lamp at one corner.
+
+### Step 2 — the model (`generate_3d_model`, `name "tile_<id>"`)
+
+One call per tile, `image:` the reference above → `res://assets/generated/models/tile_<id>.glb`,
+~38-40k triangles, one textured surface, 4096² baked albedo.
+
+### Step 3 — the derived maps
+
+`sources/derive_tile_maps.gd` is a **batch** tool: fill `jobs` with
+`[albedo, out_normal, out_orm]` triples and call `run_all()`. ~7 s per tile at 2048, so a whole kit
+fits in one `execute_script` call (it caps at 300 s).
+
+The normal is derived from the albedo **itself** (never a separate height source) so the two cannot
+disagree. `NORMAL_STRENGTH` stays low (1.4) and roughness **high** (~0.66-0.94): with no reflection
+source a low-roughness surface renders near-BLACK, not glossy. Metallic stays 0.
+
+## THE TRAP THAT COST SEVEN CALLS: import the reference FIRST
+
+**`generate_3d_model` cannot read a reference PNG that Godot has not imported yet, and it fails by
+TIMING OUT — silently, after several minutes, with nothing written.**
+
+A `generate_image` call writes the PNG, but its `.import` sidecar is written later by the editor's
+scan. Firing `generate_3d_model` at it immediately (especially in the same turn) meant every attempt
+returned `The operation timed out.`, with no file, no error, and no hint. It looks exactly like a
+service outage; it is not. The tell is in the editor log: *"Can't find file … during file reimport"*
+and a missing `.import` beside the PNG.
+
+**Do this:** after generating a reference, force one import pass and confirm the textures load
+(`execute_script` loading each reference is enough — the editor reports *"made sure the editor
+imported …"*). Only then call `generate_3d_model`. Once the references were imported, every
+generation succeeded first time.
+
+A second, unrelated failure mode: the tool can report *"could not download or save it
+(TimeoutError)"* — it was billed but no file landed. Re-run that one tile.
+
+## THE TRAP THAT COST A WRONG DIAGNOSIS: flat models ship INVERTED UP-NORMALS
+
+The four **ground** tiles (road + three lots) rendered as **near-BLACK plates** while the eight
+building tiles looked right. Five theories were tested and killed before the real one:
+
+| Theory | Test | Result |
+|---|---|---|
+| The albedo is too dark | measured mean luminance of every albedo | **No** — the road's (0.417) is *brighter* than the monolith's (0.309) |
+| Coplanar self-shadowing on the foundation | re-rendered the whole kit with shadows **off** | **No** — identical pixels |
+| Inverted triangle winding | `cull_mode = CULL_DISABLED` | **No** — byte-identical pixels, so nothing was back-facing |
+| Missing/duplicated normals, bad UVs | dumped normals, tangents, UV range, Y range per mesh | **No** — all present, UVs span 0..1, grounded at Y=0 |
+| A blue-dominant / wrong-coloured bake | — | **No** — R/B is 1.19 for every tile |
+
+**What found it** was the probe in `capture_tile.gd` (`RUN_PROBES`): render the tile **alone, no
+foundation**, with its own material, and again with a **plain uniform 0.8 grey material**. The plain
+material still measured **0.225** where a lit horizontal surface should read ~0.6 — so the shading,
+not the texture, was wrong. In the same image the benches and the lamp post shaded *correctly* while
+the pad stayed dark. That is the signature: **the models' up-facing normals point DOWN.**
+
+The fix is one line, and it is measured: forcing every normal to `Vector3.UP` for a ground tile
+takes the plain-material probe from **0.225 → 0.621** and each tile's own render up 2.4–3.4x:
+
+| Tile | own material, before | after |
+|---|---|---|
+| `road_tile` | 0.099 | **0.350** |
+| `street_lot_crosswalk` | 0.095 | **0.324** |
+| `street_lot_plaza` | 0.148 | **0.411** |
+| `street_lot_utility` | 0.191 | **0.453** |
+
+Set `"flat_normals": true` on any tile whose model is a **surface** rather than an object. The
+relief detail is not lost: it comes from the **derived normal map**, applied on top of the geometric
+normal.
+
+### …and the value trim that follows from it
+
+A `flat_normals` tile is fully lit *by construction*, so a surface whose concept is **dark wet
+asphalt** bounces pale and out-shines the buildings. `"albedo_tint"` trims it back to its own value
+without touching any other tile: `road_tile` and `street_lot_crosswalk` carry
+`Color(0.60, 0.62, 0.66)` / `Color(0.74, 0.76, 0.80)`.
+
+## The width cap: a flat tile is sized by its FOOTPRINT
+
+`target_height` alone is wrong for ground tiles. A roadway model is ~4:1 wide-for-its-height, so
+"scale to 0.20 tall" meant **scale x1.36**, which throws a 2.7-unit slab across three hexes.
+`AuthoredTileModels.FIT_RADIUS` (0.823 = the 0.866 apothem * 0.95) caps the model's **XZ bounding
+circle**, so it cannot rotate a corner out past the cap. A tower is unaffected — its height term is
+the smaller of the two — and the boot line says `WIDTH-CAPPED` when the cap bound instead.
+
+`street_lot_plaza` needed the *opposite* nudge: its lamp post makes it tall for its width, so a low
+target let the height term bind and shrank the whole pad into the middle of the hex. Raising its
+target to 0.90 lets the width cap take over and the pad fills its hex (the lamp lands ~0.8).
+
+## The guard test is REGISTRY-DRIVEN
+
+`tests/test_biome_authored_tiles.gd` iterates `AuthoredTileModels.TILES`, so a newly registered tile
+is covered the moment it is added and a **retired model take cannot stay green**. It reads every
+asset **through the registry**, never a hardcoded path.
+
+One test had to be corrected: containment in a hex is **two flat half-planes**
+(`|x| <= 0.866` and `0.5|x| + 0.866|z| <= 0.866`), measured on the **actual vertices**. The original
+diagonal-corner rule is a conservative envelope — the AABB corner of a rotated model is usually empty
+space, and it wrongly rejected an elongated tile that fits with room to spare.
+
+## Capture harness
+
+`capture_tile.tscn` lays **every registered tile** on its own declared foundation in one hex block
+and captures a whole-kit overview plus a close shot per tile, under lighting **read out of
+`main.tscn`** (warm key 1.2 + warm ambient 0.62, linear tonemap) — never hand-tuned, because a
+hand-tuned key once made a whole asset pass read amber. `RUN_PROBES` adds the alone-on-black probes
+described above.
+
+Bump `BUILD_TAG` on every rebuild: `view_image` caches by path, so a reused name shows the old shot.
+
+## Budgets (read from code, never from a doc — `create-3d-asset` skill §2)
+
+| Rule | Value |
+|---|---|
+| Footprint | 1 hex: inside the **0.866** apothem. `HexMath.HEX_SIZE = 1.0` is centre-to-corner. |
+| Height | Terrain is **not** bound by `HexMath.TOWER_MAX_HEIGHT = 1.5` (that caps player towers); the guard caps tiles at 2.60. The tallest landmark here is 2.35. |
+| Grounded | Model bottom at **Y = 0** (the foundation's top is Y = 0). |
+| Facing | Camera never orbits (fixed yaw 45°, pitch 35°). `yaw = PI * 0.25` presents a Blender **−Y front**. |
+| Material | Metallic **≤ 0.10** — `main.tscn` has no reflection source, so metal renders black. |
+
+## Remaining / housekeeping
+
+- `tile_street_lot_crosswalk_2.*` (GLB + albedo + `.import`) is a **superseded duplicate**: the first
+  crosswalk generation completed fine, its texture just flushed a minute after the GLB, and it was
+  re-generated before that was visible. The registry uses the original `tile_street_lot_crosswalk`.
+  Nothing references the `_2` set.
+- The other five biomes (`write_off_belt`, `greenbelt`, `cooling_basin`, `premium_floodplain`) still
+  have concepts but only procedural tiles. The `.ziva/skills/create-biome-tile` skill is the recipe.

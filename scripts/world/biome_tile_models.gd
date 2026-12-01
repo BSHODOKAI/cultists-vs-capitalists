@@ -101,6 +101,18 @@ static func get_tile_mesh(biome: BiomeData, archetype_id: String, is_build_zone:
 			_build_street_lot_utility(acc, b, is_build_zone)
 		"road_tile":
 			_build_road_tile(acc, b)
+		"block_foundation":
+			# Ground-only tile for an unbuildable hex whose BUILDING is an authored GLB
+			# (see AuthoredTileModels): the model is mounted on top of this plaza base.
+			_build_block_foundation(acc, b, is_build_zone)
+		"street_foundation":
+			# Ground-only street slab for a BUILDABLE hex (district) or a tower-occupied one
+			# (street lot) whose buildings/furniture are an authored GLB. Keeps the vertex-colour
+			# build-zone tint, so buildable ground still reads as buildable.
+			_add_street_foundation(acc, b, is_build_zone)
+		"road_foundation":
+			# Ground-only roadway for a path hex whose markings/furniture are an authored GLB.
+			_build_road_foundation(acc, b)
 		_:
 			_build_commercial_district(acc, b, is_build_zone)
 
@@ -306,6 +318,59 @@ static func _build_street_lot_utility(acc: _PlaceholderModels.MeshAccumulator, b
 	acc.add_cyl(0.035, 0.04, 0.12, Vector3(0.68, 0.06, 0.24), Color(0.85, 0.22, 0.20), Vector3.ZERO, 6)
 	acc.add_cyl(0.02, 0.025, 0.24, Vector3(-0.68, 0.12, -0.24), b.skyscraper_frame_color, Vector3.ZERO, 6)
 	acc.add_sphere(0.035, 0.07, Vector3(-0.68, 0.25, -0.24), b.window_glow_primary, Vector3.ZERO, 6, 4)
+
+
+# ==============================================================================
+# AUTHORED-TILE GROUND: CONSTRUCTED PLAZA BASE
+# ==============================================================================
+
+## Ground-only tile under an authored (GLB) building, styled as a *constructed base*: a plinth
+## footing the hex stands on, a paved plaza surface, a kerb band around the rim, and rim planters,
+## so the tile does not read as a flat grey plate with a tower dropped on it.
+##
+## IMPORTANT — these vertex colours are TINTS MULTIPLIED INTO the triplanar paving texture
+## (TerrainView._foundation_material), so they must sit near WHITE where the paving should read at
+## full strength. Reusing the procedural street palette here is a trap: its ~0.13 linear asphalt
+## times a ~0.10 linear paving texture multiplies to near-BLACK — the very "flat grey plate" this
+## base replaced. The road tile's LIGHT tints over its own texture are the pattern to copy.
+##
+## Geometry stays inside r = 0.99 (the hex is 1.0 to the corner) so neighbouring tiles still abut
+## with no gap, and nothing rises above Y = 0.20.
+static func _build_block_foundation(acc: _PlaceholderModels.MeshAccumulator, _b: BiomeData, _in_zone: bool) -> void:
+	var paving := Color(0.96, 0.96, 0.98)
+	var kerb_band := Color(1.0, 1.0, 1.0)
+	var plaza_band := Color(0.80, 0.80, 0.84)
+	var plinth := Color(0.52, 0.53, 0.58)
+	var soil := Color(0.42, 0.34, 0.28)
+	var leaf := Color(0.30, 0.52, 0.33)
+
+	# Plinth footing: protrudes past the paved slab so the hex reads as a base, not a cut-off plate.
+	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.99, 0.10, -0.26, plinth)
+	# Paved plaza surface (top at Y = 0).
+	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.96, 0.16, -0.16, paving)
+	# A decorative paving band, then the raised kerb band at the very rim.
+	_add_hex_ring(acc, _HexMath.HEX_SIZE * 0.88, _HexMath.HEX_SIZE * 0.82, 0.006, plaza_band)
+	_add_hex_ring(acc, _HexMath.HEX_SIZE * 0.94, _HexMath.HEX_SIZE * 0.88, 0.014, kerb_band)
+	# Rim planters at the hex corners (well outside the building footprint), each a concrete box,
+	# a dark soil bed and a low shrub.
+	for c_i in range(3):
+		var ang: float = PI / 6.0 + float(c_i) * TAU / 3.0
+		var px: float = cos(ang) * 0.70
+		var pz: float = sin(ang) * 0.70
+		acc.add_box(Vector3(0.20, 0.11, 0.20), Vector3(px, 0.055, pz), Color(0.95, 0.95, 0.98))
+		acc.add_box(Vector3(0.16, 0.04, 0.16), Vector3(px, 0.12, pz), soil)
+		acc.add_sphere(0.10, 0.16, Vector3(px, 0.18, pz), leaf, Vector3.ZERO, 8, 5)
+
+
+# ==============================================================================
+# AUTHORED-TILE GROUND: ROADWAY
+# ==============================================================================
+
+## Ground-only roadbed under an authored (GLB) avenue. The markings, gutter strip, manhole and kerb
+## live in the authored model; this is just the surface the enemies walk on, so a hex whose model is
+## missing still has road under it rather than a hole.
+static func _build_road_foundation(acc: _PlaceholderModels.MeshAccumulator, _b: BiomeData) -> void:
+	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.97, 0.14, -0.16, Color(0.72, 0.76, 0.84))
 
 
 # ==============================================================================

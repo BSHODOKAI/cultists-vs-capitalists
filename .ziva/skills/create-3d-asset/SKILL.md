@@ -5,11 +5,15 @@ description: Use when generating or replacing 3D graphics for cultists-vs-capita
 
 # Generating 3D Assets
 
-The project ships **one** real 3D asset: the Cult Sanctum
-(`res://graphics_generation/sanctum/assets/sanctum_compound.glb`). Everything else is a
-procedural placeholder built by `PlaceholderModels` / `TowerView` / `EnemyMoverView`. This
-skill is the pipeline for replacing placeholders with authored assets at concept fidelity,
-derived from the Sanctum's build.
+This skill is the pipeline for replacing procedural placeholders with authored assets at concept
+fidelity. Assets now ship along **two** routes — read §10 before choosing:
+
+- **Blender** (`graphics_generation/sanctum/`) — the Sanctum, the reference implementation.
+- **AI image-to-3D** (`generate_3d_model`) — the **Rogue Entity** (a unit) and the first authored
+  **terrain tile** (`graphics_generation/biome_tiles/`); see §10.
+
+Everything not yet authored is still a procedural placeholder built by `PlaceholderModels` /
+`BiomeTileModels` / `TowerView` / `EnemyMoverView`.
 
 **The Sanctum is the reference implementation of everything below.** When in doubt, read
 `res://graphics_generation/sanctum/sources/build_sanctum_compound.py` and its
@@ -250,3 +254,40 @@ Do not relitigate these without new evidence:
   `BUILD_TAG`-versioned output, and a model-pixel measurement print.
 
 Copy them, rename, and put the numbers from §2 in.
+
+---
+
+## 10. The other pipeline: AI image-to-3D
+
+Not every asset wants Blender. Ziva's **3D Model Generator** set to **AI (cloud)** turns a concept
+**image** into a textured `.glb` directly (`generate_3d_model`). It is the route used for the
+**Rogue Entity** and for the first authored **terrain tile**. It bakes the *reference render's
+lighting* into the albedo, so the output is soft and its palette follows the reference.
+
+Two worked examples — read the relevant one before starting:
+
+- `graphics_generation/rogue_entity/README.md` — **a unit**: clean single-subject reference, rig,
+  facing fix, derived maps, BC7 import, capture harness.
+- `graphics_generation/biome_tiles/README.md` — **a terrain tile**: the model arrives in
+  **arbitrary units** (0.367 x 0.422 x 1.087), so `scripts/world/authored_tile_models.gd`
+  **normalizes it at load time** (uniform scale to a target height, recentre on the hex, ground at
+  Y = 0) and **bakes that into the vertices**, so it drops straight into `TerrainView`'s MultiMesh
+  bucket path. A tile is a *building*; the ground still comes from a procedural
+  `block_foundation` mesh or the hex is a hole.
+
+Caveats specific to this route:
+
+- **The tool must be enabled, and it is per-chat.** With the generator set to **Blender (local)**
+  the AI tools are absent (`generate_3d_model` returns "Tool … not found"), and a chat's tool
+  surface is **fixed when the chat begins** — so switching the setting needs a **new chat**.
+- **Strip the plinth first.** A concept image is usually a whole *scene*. Generate a clean
+  single-subject reference (`generate_image` + `reference_images`: "remove the hexagonal display
+  base, ground and scenery; only the subject, centred") before the 3D call, or the hexagon and its
+  neighbours become part of the model.
+- **The albedo bakes the reference's light.** Expect the palette to follow the *reference render*,
+  not the concept's own colours (a cyan-neon concept came back gold because the reference rendered
+  warm). Regenerate the reference cooler/warmer when that matters.
+- **Fix the import to BC7 and derive the maps**, exactly as §4.3 and the Rogue Entity's
+  `derive_*_maps.gd` do — the generator ships one soft baked albedo and no surface maps.
+- **Verify the artifact**: `generate_3d_model` writes files the editor must import; a fresh GLB
+  needs a scene run before its textures resolve.
