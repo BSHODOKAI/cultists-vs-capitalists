@@ -72,7 +72,7 @@ func _ready() -> void:
 			var base := MeshInstance3D.new()
 			base.name = "base_%s" % id
 			base.mesh = _BiomeTileModels.get_tile_mesh(b, found_id, false)
-			base.material_override = found_mat if found_id == "block_foundation" else chunk_mat
+			base.material_override = _material_for(found_id, chunk_mat, found_mat)
 			base.position = at
 			add_child(base)
 
@@ -145,6 +145,28 @@ func _shoot(cam: Camera3D, tag: String, look: Vector3, size: float, dist: float)
 	var path: String = ProjectSettings.globalize_path(OUT_DIR + "%s_%s.png" % [BUILD_TAG, tag])
 	img.save_png(path)
 	print("[%s] %s -> %s" % [BUILD_TAG, tag, _stats(img)])
+
+
+## Mirrors TerrainView's routing exactly, so a capture shows what the game draws: the two authored
+## ground bases are painted with the triplanar paving, the roadbed with the road material, and
+## anything else falls back to the untextured chunk material.
+func _material_for(found_id: String, chunk_mat: StandardMaterial3D, found_mat: StandardMaterial3D) -> StandardMaterial3D:
+	if found_id == "road_foundation":
+		return _road_material()
+	if found_id == "block_foundation" or found_id == "street_foundation":
+		return found_mat
+	return chunk_mat
+
+
+func _road_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 0.88
+	m.albedo_texture = load("res://assets/generated/urban_repaired_asphalt.png") as Texture2D
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	m.uv1_scale = Vector3.ONE * 0.8
+	return m
 
 
 func _foundation_material() -> StandardMaterial3D:

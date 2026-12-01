@@ -106,10 +106,9 @@ static func get_tile_mesh(biome: BiomeData, archetype_id: String, is_build_zone:
 			# (see AuthoredTileModels): the model is mounted on top of this plaza base.
 			_build_block_foundation(acc, b, is_build_zone)
 		"street_foundation":
-			# Ground-only street slab for a BUILDABLE hex (district) or a tower-occupied one
-			# (street lot) whose buildings/furniture are an authored GLB. Keeps the vertex-colour
-			# build-zone tint, so buildable ground still reads as buildable.
-			_add_street_foundation(acc, b, is_build_zone)
+			# Ground-only street tile for a BUILDABLE hex (district) or a tower-occupied one
+			# (street lot) whose buildings/furniture are an authored GLB.
+			_build_street_foundation(acc, b, is_build_zone)
 		"road_foundation":
 			# Ground-only roadway for a path hex whose markings/furniture are an authored GLB.
 			_build_road_foundation(acc, b)
@@ -360,6 +359,41 @@ static func _build_block_foundation(acc: _PlaceholderModels.MeshAccumulator, _b:
 		acc.add_box(Vector3(0.20, 0.11, 0.20), Vector3(px, 0.055, pz), Color(0.95, 0.95, 0.98))
 		acc.add_box(Vector3(0.16, 0.04, 0.16), Vector3(px, 0.12, pz), soil)
 		acc.add_sphere(0.10, 0.16, Vector3(px, 0.18, pz), leaf, Vector3.ZERO, 8, 5)
+
+
+# ==============================================================================
+# AUTHORED-TILE GROUND: STREET / DISTRICT PAVING
+# ==============================================================================
+
+## Ground-only street tile under a BUILDABLE (district) or tower-occupied (street lot) hex whose
+## buildings or furniture are an authored GLB.
+##
+## Same footprint as `_add_street_foundation`, so neighbours abut exactly — but the vertex colours
+## are TINTS MULTIPLIED INTO the triplanar paving texture (`TerrainView._foundation_material`), not
+## final albedos. Reusing the procedural street palette here is the trap `_build_block_foundation`
+## documents: its ~0.13 linear asphalt times a ~0.10 linear paving texture multiplies down to
+## near-BLACK. These tints sit near white so the paving reads at its own value.
+##
+## The build-zone cue is kept, and it is what tells the player which ground can take a tower: the
+## whole hex is very slightly green inside the 2-hex build band and very slightly cool outside it,
+## and the raised kerb ring at the rim is clearly green inside the band.
+static func _build_street_foundation(
+	acc: _PlaceholderModels.MeshAccumulator, _b: BiomeData, in_zone: bool
+) -> void:
+	# Kept well below the block foundation's near-white plaza tints: a district hex is STREET, and
+	# the first pass came out so pale that the whole map read as one washed-out paved sheet. The
+	# buildable cue is a slightly green tone rather than a bright one, so it marks the ground without
+	# turning it into a lit green honeycomb.
+	var paving := Color(0.52, 0.60, 0.55) if in_zone else Color(0.50, 0.53, 0.60)
+	var kerb := Color(0.44, 0.74, 0.50) if in_zone else Color(0.56, 0.60, 0.68)
+	var pad := Color(0.44, 0.52, 0.47) if in_zone else Color(0.42, 0.45, 0.52)
+
+	# Street slab, top surface at Y = 0, matching _add_street_foundation's footprint.
+	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.96, 0.16, -0.16, paving)
+	# Raised kerb ring at the rim — the buildable-ground signal.
+	_add_hex_ring(acc, _HexMath.HEX_SIZE * 0.94, _HexMath.HEX_SIZE * 0.80, 0.008, kerb)
+	# Inner paving pad, a shade darker so the tile is not one flat colour.
+	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.79, 0.012, -0.004, pad)
 
 
 # ==============================================================================

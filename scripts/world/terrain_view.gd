@@ -301,11 +301,13 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 			mesh = _BiomeTileModels.get_tile_mesh(b, arch_id, in_z)
 			if arch_id == "road_tile" or arch_id == "road_foundation":
 				mat = _road_material
-			elif arch_id == "block_foundation" and _foundation_material != null:
-				# NOTE: `street_foundation` deliberately keeps _chunk_material. Its vertex colours are
-				# final albedos (~0.13 linear asphalt), and multiplied into the paving texture they
-				# would land near-black — and it must keep the build-zone tint that marks buildable
-				# ground. See BiomeTileModels._build_block_foundation for the full trap.
+			elif (arch_id == "block_foundation" or arch_id == "street_foundation") \
+					and _foundation_material != null:
+				# Both authored ground bases are painted with the triplanar paving. Their vertex
+				# colours are TINTS near white, never final albedos — see
+				# BiomeTileModels._build_block_foundation for why that matters.
+				# `street_foundation` carries the build-zone cue in those tints (a green kerb ring
+				# inside the 2-hex band), so buildable ground still reads as buildable.
 				mat = _foundation_material
 
 		var mmi := MultiMeshInstance3D.new()

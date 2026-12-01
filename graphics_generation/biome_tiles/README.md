@@ -210,6 +210,47 @@ Bump `BUILD_TAG` on every rebuild: `view_image` caches by path, so a reused name
 | Facing | Camera never orbits (fixed yaw 45°, pitch 35°). `yaw = PI * 0.25` presents a Blender **−Y front**. |
 | Material | Metallic **≤ 0.10** — `main.tscn` has no reflection source, so metal renders black. |
 
+## The ground under every tile
+
+Every archetype draws its ground from a `BiomeTileModels` foundation, and all three of them are
+TEXTURED — a first pass left districts and street lots on the untextured `_chunk_material`, which
+showed up in game as a flat grey hex ringing each block (only the skyscraper bases had paving):
+
+| Foundation | Used by | Painted with |
+|---|---|---|
+| `block_foundation` | BLOCKED landmarks | triplanar `uc_plaza_paving`, near-white tints |
+| `street_foundation` | districts and street lots | the same paving, but **street-value** tints |
+| `road_foundation` | the path | `urban_repaired_asphalt` |
+
+`street_foundation` is deliberately much darker than `block_foundation`: a district hex is *street*,
+and the near-white plaza tints made the whole map read as one washed-out paved sheet. It also carries
+the **buildable-ground cue** in those tints — very slightly green inside the 2-hex build band, very
+slightly cool outside it, with a clearly green kerb ring at the rim. **All three sets of tints must
+stay near white where the texture should read at its own value** (see the trap above): reuse the
+procedural street palette and the paving multiplies down to near-black.
+
+## Tile spread — no identical run of three
+
+Districts used to be picked from a coarse **3×3 zone**, so up to NINE identical districts sat
+adjacent and the map read as a few huge blocks; skyscrapers and street lots hashed each hex
+independently, so runs of three happened by chance. Rotation was never enough to hide it.
+
+`BiomeData.pick_constrained_variant` now gives **no two adjacent hexes the same variant at all**.
+The hex grid is 3-colourable in closed form — class `(q - r) mod 3` — and splitting one class by a
+coarse checkerboard yields a fourth, so all four variants still appear; splitting cannot break the
+property, because the two halves of a class were already mutually non-adjacent.
+
+**A "seeded hash, then repair the runs" scheme was built first and does not work here.** A hex's
+variant must be a **pure function of its own coordinate** — terrain chunks are built lazily, in
+whatever order the camera wanders — and a pure *local* function cannot know its neighbours' final
+picks. A window-based repair was measured: the hex being asked about is the centre of its own window
+but an edge of every neighbour's window, so it is resolved against a configuration that never ships.
+The largest identical group stayed at **10–16 tiles** over a 33×33 sample (target: 2), both with plain
+sweeps and with repair-only sweeps that lock in whatever is already legal. A closed-form colouring is
+the only kind of rule that can promise anything about neighbours, so it is deliberately stricter than
+the ask. `tests/test_biome_tile_spread.gd` measures the largest identical group per variant list over
+four seeds, and checks that no variant is starved and that the pick is order-independent.
+
 ## Remaining / housekeeping
 
 - `tile_street_lot_crosswalk_2.*` (GLB + albedo + `.import`) is a **superseded duplicate**: the first

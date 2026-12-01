@@ -57,24 +57,32 @@ static func hash_hex(run_seed: int, hex: Vector2i, salt: int = 0) -> int:
 	return absi(h)
 
 
+## Axial neighbour offsets, matching `PathConstants.HEX_DIRECTIONS`. Repeated locally so this
+## Resource carries no dependency on the path layer. `tests/test_biome_tile_spread.gd` walks the
+## grid with these, so the guard measures the same adjacency the picker is built around.
+const _NBRS: Array[Vector2i] = [
+	Vector2i(1, 0), Vector2i(1, -1), Vector2i(0, -1),
+	Vector2i(-1, 0), Vector2i(-1, 1), Vector2i(0, 1),
+]
+
+
 ## Picks a deterministic unbuildable (skyscraper) variant for [param hex].
 func pick_unbuildable_variant(run_seed: int, hex: Vector2i) -> String:
 	if unbuildable_variants.is_empty():
 		return "skyscraper_monolith"
-	var idx: int = hash_hex(run_seed, hex, 101) % unbuildable_variants.size()
+	var idx: int = pick_constrained_variant(run_seed, hex, unbuildable_variants.size(), 101)
 	return unbuildable_variants[idx]
 
 
-## Picks a deterministic urban district type for [param hex], clustering nearby
-## hexes into 3x3 axial neighborhoods so districts form cohesive city blocks.
+## Picks a deterministic urban district type for [param hex].
+##
+## This used to hash a coarse 3x3 ZONE, so up to nine identical districts sat next to each other and
+## the map read as a handful of huge blocks. Districts are now picked per hex under the same
+## no-run-of-three rule as every other variant list.
 func pick_district_type(run_seed: int, hex: Vector2i) -> String:
 	if district_types.is_empty():
 		return "commercial_district"
-	# Coarse neighborhood cell for cohesive district zoning, with slight edge jitter
-	var jitter: int = (hash_hex(run_seed, hex, 19) % 3) - 1
-	var zone_q: int = floori(float(hex.x + jitter) / 3.0)
-	var zone_r: int = floori(float(hex.y - jitter) / 3.0)
-	var idx: int = hash_hex(run_seed, Vector2i(zone_q, zone_r), 202) % district_types.size()
+	var idx: int = pick_constrained_variant(run_seed, hex, district_types.size(), 202)
 	return district_types[idx]
 
 
@@ -82,8 +90,54 @@ func pick_district_type(run_seed: int, hex: Vector2i) -> String:
 func pick_street_lot_variant(run_seed: int, hex: Vector2i) -> String:
 	if street_lot_variants.is_empty():
 		return "street_lot_crosswalk"
-	var idx: int = hash_hex(run_seed, hex, 303) % street_lot_variants.size()
+	var idx: int = pick_constrained_variant(run_seed, hex, street_lot_variants.size(), 303)
 	return street_lot_variants[idx]
+
+
+## Deterministic variant index where NO two adjacent hexes share a variant.
+##
+## The hex grid is 3-colourable in closed form — class `(q - r) mod 3`, which no two neighbours share
+## — and splitting one class by a coarse checkerboard yields a fourth, so all four district and
+## skyscraper variants still appear. Splitting cannot break the property: the two halves are subsets
+## of a class whose members were already mutually non-adjacent.
+##
+## WHY NOT "seeded hash, then repair runs". A hex's variant MUST be a pure function of its own
+## coordinate — terrain chunks are built lazily, in whatever order the camera wanders, so reading
+## already-assigned state would give a hex a different tile depending on how the player got there.
+## A pure LOCAL function cannot know its neighbours' final picks, and that is not a detail to work
+## around: a window-based repair was built and MEASURED, and the hex being asked about is the centre
+## of its own window but an edge of each neighbour's window, so it is resolved against a different
+## configuration than the one that actually ships. The largest identical group stayed at 10-16 tiles
+## over a 33x33 sample, against a target of 2 — both with plain sweeps and with repair-only sweeps
+## that lock in whatever is already legal.
+##
+## A closed-form colouring is the only kind of rule that can promise anything about neighbours, so it
+## is deliberately STRICTER than the ask: no identical adjacency at all, where the requirement was
+## merely "no run of three". A run is what read as "samey" — a random field throws one about every
+## sixteenth tile along a line — and rotating a tile never breaks a run up, so the VARIANT has to be
+## the thing that moves.
+static func pick_constrained_variant(run_seed: int, hex: Vector2i, count: int, salt: int) -> int:
+	if count <= 1:
+		return 0
+	if count > 4:
+		# More variants than the colouring has classes: fall back rather than waste a variant.
+		return hash_hex(run_seed, hex, salt) % count
+	var cls: int = _variant_class(hex, count)
+	# A seeded relabelling only rotates which class wears which variant; it cannot make two
+	# neighbours collide.
+	var shift: int = hash_hex(run_seed, Vector2i.ZERO, salt) % count
+	return posmod(cls + shift, count)
+
+
+## A proper colouring class in `0..count-1`: two adjacent hexes never share one.
+static func _variant_class(hex: Vector2i, count: int) -> int:
+	var cls: int = posmod(hex.x - hex.y, 3)
+	if count <= 3:
+		return cls % count
+	# `>> 1` is an arithmetic shift, i.e. floor(n / 2) for negatives too — which `n / 2` is not.
+	if cls == 0 and posmod((hex.x >> 1) + (hex.y >> 1), 2) == 1:
+		return 3
+	return cls
 
 
 ## Returns a deterministic 60-degree rotation step (0..5) for [param hex].
