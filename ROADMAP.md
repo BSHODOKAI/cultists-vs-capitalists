@@ -99,6 +99,43 @@ The "visual spike" folder is now the project's real graphics pipeline. Use it, d
   a normal map derives from its own albedo; one constant for the asset path; bump `BUILD_TAG` on
   every rebuild.
 
+### The 4096² albedos — the last big weight to trim (future work, measured and deferred)
+
+The authoring pipeline bakes every albedo at **4096²** and nothing has ever needed that. The albedo *is*
+the asset's weight: the mesh is ~1.2 MB, the derived maps now ship at 512², and the albedo is the rest.
+
+Measured in `.godot/imported` of one checkout — **all platform variants, so an upper bound** (an export
+ships one platform's variant, and a PCK is not the same number as a cache):
+
+| group | cached |
+|---|---|
+| towers (2 authored) | **554 MB** |
+| terrain tiles (11) | **452 MB** |
+| Sanctum + Rogue Entity | **487 MB** |
+| everything else (menu art, procedural ground) | **333 MB** |
+| **total** | **1 826 MB** |
+
+**1 118 MB of that — 61 % — is the 4096² albedos**: 121 variant files, ~19–21 MB for a single desktop
+`.ctex`. Halving the resolution quarters each one; the texel math says even 2048 is generous (models are
+cube-projected at roughly 0.55 world units per texture tile and the closest zoom is ~93 px per world
+unit, so 4096 resolves far more texels than the screen has pixels).
+
+**Why it is safe to revisit at any time:** all **30 of 30** authored GLBs embed their own albedo PNG in a
+bufferView — verified, zero external URIs — so the full-resolution bake stays inside the shipped model
+even if the standalone map is reduced, and the derived normal/ORM are a pure function of the albedo.
+
+**Why it is deferred:** the map pass was a *re-derivation*; this is not. The albedo is the generator's own
+bake, so it is a decision (target size, per-platform formats), an in-place downscale, a forced re-import
+and a visual re-verify. Worth doing when build size starts to matter — not before.
+
+**First step when it comes:** always re-measure the exported PCK, because that — not the local cache — is
+what a download costs (a figure of ~183 MB for a web export is on file, but measure it fresh). Then
+compare a downscaled albedo against 4096 on a capture before committing to a size.
+
+**Loose end either way:** the Sanctum's and Rogue Entity's derived maps are still 2048² — they use their
+own derive tools rather than the tile batch, and the Sanctum's also re-colours and re-shades its maps, so
+they can come down in the same pass.
+
 ---
 
 ## 5. Open Questions to Settle Before Big Moves
