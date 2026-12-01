@@ -276,9 +276,9 @@ sweeps and with repair-only sweeps that lock in whatever is already legal.
 
 ## Remaining / housekeeping
 
-- `tile_street_lot_crosswalk_2.*` (GLB + albedo + `.import`) is a **superseded duplicate**: the first
-  crosswalk generation completed fine, its texture just flushed a minute after the GLB, and it was
-  re-generated before that was visible. The registry uses the original `tile_street_lot_crosswalk`.
-  Nothing references the `_2` set.
 - The other five biomes (`write_off_belt`, `greenbelt`, `cooling_basin`, `premium_floodplain`) still
   have concepts but only procedural tiles. The `.ziva/skills/create-biome-tile` skill is the recipe.
+- Two take-1 leftovers were deleted: the `tile_street_lot_crosswalk_2.*` **superseded duplicate** (the
+  first crosswalk generation completed fine, its texture just flushed a minute after the GLB, and it
+  was re-generated before that was visible — nothing referenced the `_2` set) and the take-1
+  `tile_ref_skyscraper_monolith.png` reference (superseded by `_v2`).
