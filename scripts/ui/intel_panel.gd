@@ -15,6 +15,7 @@ var _header_label: Label
 var _unit_icons_row: HBoxContainer
 var _categories_label: Label
 var _boss_label: Label
+var _brink_label: Label
 var _stars_banner: Label
 var _next_faction_banner: Label
 var _bounty_label: Label
@@ -76,6 +77,16 @@ func _build_ui() -> void:
 	_boss_label.add_theme_color_override("font_color", Color(1.0, 0.55, 0.55))
 	_boss_label.visible = false
 	vbox.add_child(_boss_label)
+
+	# The Reckoning PRE-warning, parked in the panel the player reads while deciding the wave.
+	# Persistent (not a fleeting banner) so "starting this wave wakes the Rogues" is on screen
+	# for the whole build phase, next to the cost of the two ways out.
+	_brink_label = Label.new()
+	_brink_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_brink_label.add_theme_font_size_override("font_size", 13)
+	_brink_label.add_theme_color_override("font_color", Color(1.0, 0.32, 0.34))
+	_brink_label.visible = false
+	vbox.add_child(_brink_label)
 
 	_stars_banner = Label.new()
 	_stars_banner.text = "* THE STARS ARE RIGHT (+20% Revealed Tower Damage) *"
@@ -144,6 +155,12 @@ func _connect_signals() -> void:
 	)
 	gs.connect("wave_started", _on_wave_started)
 	gs.connect("state_changed", _on_state_changed)
+	if gs.has_signal("corruption_changed"):
+		gs.connect("corruption_changed", func(_c: int) -> void: _refresh_brink_only())
+	if gs.has_signal("rites_changed"):
+		gs.connect("rites_changed", func(_r: int, _a: int) -> void: _refresh_brink_only())
+	if gs.has_signal("penance_performed"):
+		gs.connect("penance_performed", func(_c: int) -> void: _refresh_brink_only())
 
 
 func _on_wave_started(_wave_num: int) -> void:
@@ -153,6 +170,37 @@ func _on_wave_started(_wave_num: int) -> void:
 func _on_state_changed(_old_state: int, new_state: int) -> void:
 	if new_state == 0:
 		clear_boss_and_next_faction_banner()
+	_refresh_brink_only()
+
+
+## Updates ONLY the Reckoning brink warning. Called on every Corruption/Rite change (which fire
+## constantly mid-wave), so it must not rebuild the unit-icon row the way refresh() does.
+## Deliberately compact: this is the one detailed channel (a docked panel, not a screen banner),
+## so it stays terse rather than shouting.
+func _refresh_brink_only() -> void:
+	if _brink_label == null:
+		return
+	var gs: Node = get_node_or_null("/root/GameState")
+	var tsys: TowerSystem = gs.get("tower_system") as TowerSystem if gs != null else null
+	if tsys == null:
+		_brink_label.visible = false
+		return
+	var penance: int = tsys.balance.penance_offerings_cost if tsys.balance != null else 40
+	if tsys.is_at_reckoning_brink():
+		var count: int = tsys.get_next_reckoning_rogue_count()
+		var leak: int = tsys.get_next_reckoning_leak_cost()
+		var noun: String = "Rogue" if count == 1 else "Rogues"
+		_brink_label.text = (
+			"At the line: starting this wave wakes %d %s - %d lives a breach.\n"
+			% [count, noun, leak]
+			+ "Get under it first: Draw Rites, or Penance (%d Off)." % penance
+		)
+		_brink_label.visible = true
+	elif tsys.is_near_reckoning_brink():
+		_brink_label.text = "Corruption near the line (%d to go)." % tsys.get_corruption_to_reckoning()
+		_brink_label.visible = true
+	else:
+		_brink_label.visible = false
 
 
 func clear_boss_and_next_faction_banner() -> void:
@@ -189,6 +237,7 @@ func refresh() -> void:
 	var gs: Node = get_node_or_null("/root/GameState")
 	if gs == null or _header_label == null:
 		return
+	_refresh_brink_only()
 	var roster: WaveRoster = gs.get("locked_roster") as WaveRoster
 	var pgen: PathGenerator = gs.get("path_generator") as PathGenerator
 

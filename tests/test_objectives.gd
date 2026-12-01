@@ -714,3 +714,75 @@ func test_05_objective_effects_are_region_auras() -> void:
 		is_equal_approx(ts.get_objective_revealed_bonus_at(Vector2i(50, 50)), 0.05),
 		"Without an ObjectiveSystem the pushed aggregate must be the fallback"
 	)
+
+
+# --- Test 07: Reservoir global effects are CAPPED, not stacked ------------------
+#
+# A Reservoir's Corruption headroom (and the Rogue threshold it raises in lockstep) and its Rite
+# discount are once-off safety valves, not stacking ones. Several Reservoirs must NOT let the cult
+# park Corruption arbitrarily high or make Rites free -- the run's flagship danger must not be
+# defusable by how many Reservoirs the map happened to roll.
+func test_07_reservoir_global_effects_are_capped_not_stacked() -> void:
+	var catalog: Array[ObjectiveData] = _ObjectiveLibrary.load_all()
+	var by_id: Dictionary = {}
+	for d: ObjectiveData in catalog:
+		by_id[d.id] = d
+	var res_data: ObjectiveData = by_id["corruption_reservoir"]
+
+	var sys := _make_objective_system(99)
+	# Up to three claimed Reservoirs (max_sites is 8, so this is a legal world state).
+	for i in range(3):
+		sys.objectives.append(_ObjectiveInstance.new(res_data, Vector2i(9 + i, 9), 10))
+
+	# Middle ground: 1 site grants its full +25/-4; a SECOND grants the rest up to the cap; a third
+	# is redundant. The cap is what stops the map from rolling the Rogue line out of reach.
+	var per_cap: int = res_data.corruption_cap_bonus
+	var per_dis: int = res_data.rite_cost_discount
+
+	sys.objectives[0].set_state(_ObjectiveInstance.State.CLAIMED, 11)
+	assert(
+		sys.get_corruption_cap_bonus() == per_cap,
+		"One claimed Reservoir must grant its full +%d headroom" % per_cap
+	)
+	assert(
+		sys.get_rite_cost_discount() == per_dis,
+		"One claimed Reservoir must grant its full -%d Rite discount" % per_dis
+	)
+
+	sys.objectives[1].set_state(_ObjectiveInstance.State.CLAIMED, 11)
+	assert(
+		sys.get_corruption_cap_bonus() == sys.balance.max_corruption_cap_bonus,
+		"A SECOND claimed Reservoir must raise the headroom to the cap %d (got %d)"
+			% [sys.balance.max_corruption_cap_bonus, sys.get_corruption_cap_bonus()]
+	)
+	assert(
+		sys.get_rite_cost_discount() == sys.balance.max_rite_cost_discount,
+		"A SECOND claimed Reservoir must raise the Rite discount to the cap %d (got %d)"
+			% [sys.balance.max_rite_cost_discount, sys.get_rite_cost_discount()]
+	)
+	# Two sites must beat one (the "middle ground"), but the cap is small enough that the Rogue
+	# line stays within reach of the base 100.
+	assert(
+		sys.get_corruption_cap_bonus() > per_cap and sys.get_corruption_cap_bonus() <= 50,
+		"Two Reservoirs must beat one yet keep the Rogue line close to the base (got %d)"
+			% sys.get_corruption_cap_bonus()
+	)
+
+	# A THIRD Reservoir must NOT raise either global further (that was the bug).
+	sys.objectives[2].set_state(_ObjectiveInstance.State.CLAIMED, 11)
+	assert(
+		sys.get_corruption_cap_bonus() == sys.balance.max_corruption_cap_bonus,
+		"A THIRD claimed Reservoir must NOT stack past the cap (got %d, summing would give %d)"
+			% [sys.get_corruption_cap_bonus(), per_cap * 3]
+	)
+	assert(
+		sys.get_rite_cost_discount() == sys.balance.max_rite_cost_discount,
+		"A THIRD claimed Reservoir must NOT stack past the cap (got %d, summing would give %d)"
+			% [sys.get_rite_cost_discount(), per_dis * 3]
+	)
+
+	# Losing every Reservoir drops the headroom back to nothing (the CLAIM rule still bites).
+	for inst: ObjectiveInstance in sys.objectives:
+		inst.set_state(_ObjectiveInstance.State.UNCLAIMED, 12)
+	assert(sys.get_corruption_cap_bonus() == 0, "No claimed Reservoir means no headroom")
+	assert(sys.get_rite_cost_discount() == 0, "No claimed Reservoir means no Rite discount")

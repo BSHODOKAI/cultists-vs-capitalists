@@ -11,3 +11,5 @@ capture_waves_required = 2
 aura_radius_hexes = 2
 first_objective_wave = 10
 max_sites = 8
+max_corruption_cap_bonus = 50
+max_rite_cost_discount = 6

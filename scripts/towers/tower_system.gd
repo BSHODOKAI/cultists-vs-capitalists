@@ -484,6 +484,62 @@ func get_rogue_entity_threshold() -> int:
 	return balance.corruption_rogue_entity_threshold + maxi(0, corruption_cap_bonus)
 
 
+## Corruption points below the threshold counted as "near the line".
+func get_reckoning_brink_margin() -> int:
+	return maxi(1, balance.reckoning_brink_margin)
+
+
+## How far Corruption still has to climb before Rogues wake. <= 0 means the meter is AT
+## or OVER the line: starting the next wave WILL wake a RECKONING.
+func get_corruption_to_reckoning() -> int:
+	return get_rogue_entity_threshold() - corruption
+
+
+## True when the Corruption held RIGHT NOW will wake Rogues at the next wave start.
+func is_at_reckoning_brink() -> bool:
+	return corruption >= get_rogue_entity_threshold()
+
+
+## True when the meter is inside the "near the line" band but has not yet reached it.
+func is_near_reckoning_brink() -> bool:
+	return (
+		not is_at_reckoning_brink()
+		and corruption >= (get_rogue_entity_threshold() - get_reckoning_brink_margin())
+	)
+
+
+## True while the run has never yet faced a reckoning. The FIRST one is a warning shot (see
+## balance.first_reckoning_max_rogues / _max_severity); later ones are full strength.
+func is_first_reckoning() -> bool:
+	return rogue_reckonings == 0
+
+
+## Rite-debt severity ACTUALLY applied to the next reckoning: the full debt severity, but
+## clamped for the first reckoning so the run's first brush with Rogues teaches rather than
+## kills. Every consumer (spawn count, levels, leak cost, and the HUD pre-warning) reads
+## through here, so the announced numbers can never drift from what spawns.
+func get_effective_reckoning_severity() -> int:
+	var s: int = get_rite_debt_severity()
+	if is_first_reckoning():
+		s = mini(s, maxi(0, balance.first_reckoning_max_severity))
+	return s
+
+
+## Rogues the NEXT wave start would wake at the CURRENT Corruption and Rite debt, honouring
+## the first-reckoning grace so the pre-warning matches what actually spawns.
+func get_next_reckoning_rogue_count() -> int:
+	return compute_rogue_entity_spawn_count(get_effective_reckoning_severity())
+
+
+## Per-leak life cost the NEXT Rogues would carry at the effective reckoning severity.
+func get_next_reckoning_leak_cost() -> int:
+	var r_lvl: int = leveling.get_rogue_entity_level() if leveling != null else 0
+	var eff_lvl: int = maxi(0, r_lvl + maxi(0, get_effective_reckoning_severity()))
+	return balance.rogue_entity_leak_lives + floori(
+		float(eff_lvl) / float(maxi(1, balance.rogue_entity_leak_lives_per_levels))
+	)
+
+
 func can_draw_rites(count: int = 1) -> bool:
 	var n: int = maxi(1, count)
 	return corruption >= get_rite_cost() * n
@@ -1481,9 +1537,11 @@ func start_wave(
 	#    come, which is what stops a single spending spree snowballing forever.
 	var rogue_entity: CombatUnit = null
 	var rogue_entities: Array[CombatUnit] = []
-	# Severity the NEXT reckoning would send. Computed even when Corruption is under
-	# the threshold, so the HUD can warn the player before it happens.
-	var severity: int = get_rite_debt_severity()
+	# Severity the NEXT reckoning would send, softened for the FIRST reckoning so a run's first
+	# brush with Rogues teaches rather than kills. Computed even when Corruption is under the
+	# threshold, so the HUD can warn the player before it happens -- and the HUD reads this SAME
+	# effective value, so its promise (count + per-leak cost) always matches what spawns.
+	var severity: int = get_effective_reckoning_severity()
 	if corruption >= get_rogue_entity_threshold():
 		var rogue_count: int = compute_rogue_entity_spawn_count(severity)
 		var base_spawn_idx: float = get_spawn_path_index()
@@ -1578,6 +1636,10 @@ func compute_rogue_entity_spawn_count(severity: int = 0) -> int:
 		float(maxi(0, current_wave - balance.rogue_entity_wave_extra_start_wave)) / float(period)
 	)
 	var cap: int = maxi(1, balance.max_rogue_entity_spawn_count)
+	# The FIRST reckoning is a warning shot: hard-cap its pack regardless of level/wave extras,
+	# so a run's first contact with Rogues can be survived and learned from.
+	if is_first_reckoning():
+		cap = mini(cap, maxi(1, balance.first_reckoning_max_rogues))
 	return clampi(
 		maxi(1, balance.rogue_entity_spawn_base_count) + extras + wave_extra + maxi(0, severity), 1, cap
 	)
@@ -3062,10 +3124,17 @@ func _step_congregation_tower(tower: TowerInstance, delta: float) -> void:
 		if engaged_uid >= 0 and _step_unit_by_id.has(engaged_uid):
 			var cand_eu: CombatUnit = _step_unit_by_id[engaged_uid] as CombatUnit
 			if cand_eu != null and cand_eu.is_alive() and cand_eu.is_ground() and cand_eu.engaged_blocker_id == bid:
-				engaged_unit = cand_eu
+				if cand_eu.is_blocker_immune():
+					# Bosses / Breakthrough are never HELD -- release any stale engagement.
+					cand_eu.engaged_blocker_id = -1
+				else:
+					engaged_unit = cand_eu
 		if engaged_unit == null:
 			for u: CombatUnit in _step_ground_units:
 				if u.is_alive() and u.engaged_blocker_id == bid:
+					if u.is_blocker_immune():
+						u.engaged_blocker_id = -1
+						continue
 					engaged_unit = u
 					blocker["engaged_unit_id"] = u.unit_id
 					break
@@ -3100,6 +3169,10 @@ func _step_congregation_tower(tower: TowerInstance, delta: float) -> void:
 						_kill_congregation_blocker(tower, b_idx, u_hex, u)
 						engaged_unit = null
 						break
+					if u.is_blocker_immune():
+						# A boss walks through the wall rather than being held by it (see
+						# CombatUnit.is_blocker_immune) -- never stall an elite unit forever.
+						continue
 					u.engaged_blocker_id = bid
 					if u.speed > 0.0 and on_blocker_hex and u.lane_id == b_lane_id:
 						u.path_position = float(b_path_idx)

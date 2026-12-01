@@ -460,22 +460,27 @@ func _in_aura(inst: ObjectiveInstance, hex: Vector2i) -> bool:
 ## Corruption ceiling is a meter-wide number, so a Reservoir's headroom cannot be
 ## local. What keeps it honest is the CLAIM rule: hold a tower near the site or
 ## the Reservoir (and its headroom) is lost.
+##
+## The total is CAPPED (balance.max_corruption_cap_bonus) so stacking Reservoirs cannot push the
+## ceiling -- and the Rogue threshold that rises with it -- arbitrarily high: a global danger must
+## not be defusable by how many Reservoirs the map happened to roll.
 func get_corruption_cap_bonus() -> int:
 	var total: int = 0
 	for o: ObjectiveInstance in objectives:
 		if o.is_claimed() and o.data != null:
 			total += o.data.corruption_cap_bonus
-	return total
+	return mini(total, maxi(0, balance.max_corruption_cap_bonus))
 
 
-## Corruption shaved off each Rite drawn, summed across held Reservoir sites. A BONUS, not a
-## gate: Rites are drawable from Corruption alone; holding a Reservoir just makes them cheaper.
+## Corruption shaved off each Rite drawn, summed across held Reservoir sites and CAPPED
+## (balance.max_rite_cost_discount). A BONUS, not a gate: Rites are drawable from Corruption
+## alone; holding a Reservoir just makes them cheaper -- but not free, however many you hold.
 func get_rite_cost_discount() -> int:
 	var total: int = 0
 	for o: ObjectiveInstance in objectives:
 		if o.is_claimed() and o.data != null:
 			total += o.data.rite_cost_discount
-	return total
+	return mini(total, maxi(0, balance.max_rite_cost_discount))
 
 
 ## Run-summary totals. These are aggregates for reporting, NOT what the live game

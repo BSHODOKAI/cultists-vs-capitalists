@@ -1739,3 +1739,55 @@ func test_19_the_grid_forecloses_hardens_along_the_chain() -> void:
 	)
 
 
+# --- Test 20: a Boss is never held forever by a Congregation blocker wall -------
+#
+# Bosses are immune to root/immobilise by design (see the CC immunity tests above). The
+# Congregation "hold" is an immobilise, so a ground boss must WALK THROUGH the wall rather than
+# be softlocked behind it -- a slow boss's flat anti-blocker damage cannot out-clear an upgraded
+# wall's 10 s respawn, which used to stall its wave forever with no way forward.
+func test_20_boss_walks_through_congregation_blockers() -> void:
+	# Part 1: a ground BOSS walks THROUGH the wall (fresh system, boss only). Kept slow so it
+	# cannot reach the base (which would end the sim) within the test's step budget.
+	var sys := _make_test_system()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var cong: TowerInstance = sys.place_tower(Vector2i(5, 1), "the_congregation")
+	assert(cong != null and cong.active_blockers.size() == 2, "Congregation must spawn 2 blockers")
+
+	var boss: CombatUnit = sys.spawn_unit(100000.0, [_C.UnitTag.GROUND, _C.UnitTag.BOSS], 0.5, 8.0)
+	assert(boss.is_boss() and boss.is_blocker_immune(), "Setup: unit must be a blocker-immune boss")
+	for _i in range(20):
+		sys.step(0.25, rng)
+	assert(boss.engaged_blocker_id == -1, "A boss must never be held by a blocker")
+	assert(
+		boss.path_position > 5.0,
+		"A boss must not be snapped back to the station (got %.2f)" % boss.path_position
+	)
+	for _i in range(6):
+		sys.step(0.25, rng)
+	assert(boss.engaged_blocker_id == -1, "A boss must stay unheld as it passes the station")
+	assert(
+		boss.path_position < 5.0,
+		"A boss must move PAST the blocker station (got %.2f)" % boss.path_position
+	)
+	assert(
+		cong.active_blockers.size() == 2,
+		"A boss passes WITHOUT clearing/crushing the blockers (it is not Breakthrough)"
+	)
+
+	# Part 2: a NORMAL unit is STILL held -- the tower keeps doing its job (fresh system so no
+	# leaking boss can end the sim).
+	var sys2 := _make_test_system()
+	var rng2 := RandomNumberGenerator.new()
+	rng2.seed = 7
+	sys2.place_tower(Vector2i(5, 1), "the_congregation")
+	var mob: CombatUnit = sys2.spawn_unit(500.0, [_C.UnitTag.GROUND], 2.0, 8.0)
+	for _i in range(8):
+		sys2.step(0.25, rng2)
+	assert(mob.engaged_blocker_id >= 0, "A normal (non-boss) unit must still be held by the wall")
+	assert(
+		is_equal_approx(mob.path_position, 5.0),
+		"A held unit must stop at the station hex (got %.2f)" % mob.path_position
+	)
+
+

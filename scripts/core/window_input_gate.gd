@@ -22,7 +22,13 @@ func _ready() -> void:
 
 
 func _process(_delta: float) -> void:
-	# Window mode is also checked independently of focus (e.g. on minimize).
+	# Self-heal: re-derive focus from the LIVE window state every frame. A missed
+	# `focus_entered` -- which the editor can swallow for an embedded game after a
+	# minimize/maximize -- used to leave the gate wedged OFF, making the game ignore ALL input
+	# with no way to recover. Polling the real focus state means a dropped signal self-corrects
+	# on the next frame instead.
+	if not _headless and _window != null:
+		_focused = _window.has_focus()
 	_sync_viewport_input()
 
 

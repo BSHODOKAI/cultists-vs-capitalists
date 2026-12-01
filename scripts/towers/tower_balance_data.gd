@@ -89,6 +89,18 @@ const RITE_DEBT_PER_RITE: int = 10
 const RITE_DEBT_PER_ROGUE_LEVEL: int = 25
 ## Hard ceiling on how many Rogues one reckoning can send.
 const MAX_ROGUE_ENTITY_SPAWN_COUNT: int = 8
+## How many Corruption points below the Rogue threshold count as "near the line".
+## The HUD warns as the meter enters this band, so the player learns where the cliff is
+## while there is still time to spend Corruption down (draw Rites / pay Penance) --
+## instead of only finding out when the Rogues are already at the gate.
+const RECKONING_BRINK_MARGIN: int = 10
+## The FIRST reckoning a run ever faces is a WARNING SHOT, not the killing blow: it sends at
+## most this many Rogues regardless of Rite debt, and caps the Rite-debt severity they carry.
+## Mirrors how the Corruption ladder and the wave-10 boss are deliberately gentle on first
+## contact -- the design teaches the mechanic before it can kill you with it. Later reckonings
+## are full strength, so the grace softens FIRST CONTACT only, never the threat curve.
+const FIRST_RECKONING_MAX_ROGUES: int = 2
+const FIRST_RECKONING_MAX_SEVERITY: int = 1
 
 # --- Staged Corruption ladder -------------------------------------------------
 ## The danger meter as a GRADUATED LADDER rather than a 0-to-death cliff. Each entry is a step,
@@ -179,6 +191,13 @@ const CC_DR_STEP_3_MULT: float = 0.25
 @export var rite_debt_per_rite: int = RITE_DEBT_PER_RITE
 @export var rite_debt_per_rogue_level: int = RITE_DEBT_PER_ROGUE_LEVEL
 @export var max_rogue_entity_spawn_count: int = MAX_ROGUE_ENTITY_SPAWN_COUNT
+## Corruption band below the threshold counted as "near the line" (see RECKONING_BRINK_MARGIN).
+@export var reckoning_brink_margin: int = RECKONING_BRINK_MARGIN
+## First-reckoning grace: hard cap on Rogues the FIRST reckoning may send (see
+## FIRST_RECKONING_MAX_ROGUES).
+@export var first_reckoning_max_rogues: int = FIRST_RECKONING_MAX_ROGUES
+## First-reckoning grace: cap on Rite-debt severity applied to the FIRST reckoning.
+@export var first_reckoning_max_severity: int = FIRST_RECKONING_MAX_SEVERITY
 ## Graduated Corruption ladder (see DEFAULT_CORRUPTION_STAGES). Data-driven so the stages and
 ## the ramp they carry can be retuned without touching logic.
 @export var corruption_stages: Array[Dictionary] = [

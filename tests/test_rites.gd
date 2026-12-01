@@ -85,7 +85,8 @@ func test_03_draining_corruption_into_rites_backs_you_off_the_brink() -> void:
 	)
 
 
-# --- Test 4: the reckoning scales with debt, then RESETS (no snowball) --------
+# --- Test 4: the reckoning's FIRST contact is a warning shot, then it scales with debt
+# --- and RESETS (no snowball) ----------------------------------------------------
 
 func test_04_reckoning_scales_with_debt_then_resets_so_it_cannot_snowball() -> void:
 	var ts: TowerSystem = _make_system()
@@ -97,31 +98,67 @@ func test_04_reckoning_scales_with_debt_then_resets_so_it_cannot_snowball() -> v
 	var severity: int = ts.get_rite_debt_severity()
 	assert(severity > 0, "Drawing Rites must build Rite-debt severity, got %d" % severity)
 
+	# The FIRST reckoning is a WARNING SHOT: the pack and its severity are capped, so a run's
+	# first brush with Rogues teaches rather than kills.
+	assert(ts.is_first_reckoning(), "A fresh run has not faced a reckoning yet")
+	assert(
+		ts.get_effective_reckoning_severity() <= ts.balance.first_reckoning_max_severity,
+		"The first reckoning must clamp severity to the grace cap"
+	)
 	ts.set_corruption(ts.get_rogue_entity_threshold())
 	var info: Dictionary = ts.start_wave(20, RandomNumberGenerator.new())
 	var rogues: Array = info.get("rogue_entities", [])
 	assert(not rogues.is_empty(), "At the threshold the Rogues must wake")
 	var first: CombatUnit = rogues[0] as CombatUnit
 	assert(
-		first.spawn_level >= severity,
-		"The reckoning must carry the debt severity it was earned with (%d >= %d)"
-			% [first.spawn_level, severity]
+		rogues.size() <= ts.balance.first_reckoning_max_rogues,
+		"The FIRST reckoning must be capped to a warning shot (%d <= %d)"
+			% [rogues.size(), ts.balance.first_reckoning_max_rogues]
+	)
+	assert(
+		first.spawn_level <= ts.balance.first_reckoning_max_severity,
+		"The FIRST reckoning must not carry the full banked severity (%d <= %d)"
+			% [first.spawn_level, ts.balance.first_reckoning_max_severity]
 	)
 
 	# THE RESET: the reckoning consumes the debt, so it cannot compound.
 	assert(ts.rite_debt == 0, "The reckoning must reset Rite debt, got %d" % ts.rite_debt)
 	assert(ts.get_rite_debt_severity() == 0, "Severity must be 0 after the reckoning")
 	assert(ts.rogue_reckonings == 1, "The reckoning must be counted")
+	assert(not ts.is_first_reckoning(), "After one reckoning the grace no longer applies")
 
-	# Staying over the threshold means they keep coming -- but milder.
+	# The SECOND reckoning is FULL STRENGTH: rebuild debt and climb the line again.
+	ts.set_corruption(ts.balance.corruption_max)
+	while ts.can_draw_rites(1):
+		ts.draw_rites(1)
+	var severity2: int = ts.get_rite_debt_severity()
+	assert(severity2 > 0, "Rites drawn after the first reckoning must build severity again")
+	ts.set_corruption(ts.get_rogue_entity_threshold())
 	var info2: Dictionary = ts.start_wave(21, RandomNumberGenerator.new())
 	var rogues2: Array = info2.get("rogue_entities", [])
 	assert(not rogues2.is_empty(), "Staying at the threshold means Rogues keep coming")
 	var second: CombatUnit = rogues2[0] as CombatUnit
 	assert(
-		second.spawn_level < first.spawn_level,
-		"The next reckoning must be MILDER -- no snowball (%d < %d)"
+		second.spawn_level >= severity2,
+		"From the SECOND reckoning on, the full banked debt severity applies (%d >= %d)"
+			% [second.spawn_level, severity2]
+	)
+	assert(
+		second.spawn_level > first.spawn_level,
+		"A later reckoning must be able to be harder than the warning shot (%d > %d)"
 			% [second.spawn_level, first.spawn_level]
+	)
+	assert(ts.rite_debt == 0, "A reckoning must reset Rite debt")
+
+	# No new debt => the next one is milder: the reset is what stops a snowball.
+	ts.set_corruption(ts.get_rogue_entity_threshold())
+	var info3: Dictionary = ts.start_wave(22, RandomNumberGenerator.new())
+	var rogues3: Array = info3.get("rogue_entities", [])
+	var third: CombatUnit = rogues3[0] as CombatUnit
+	assert(
+		third.spawn_level < second.spawn_level,
+		"With no new debt the reckoning must be milder -- no snowball (%d < %d)"
+			% [third.spawn_level, second.spawn_level]
 	)
 
 
@@ -211,3 +248,58 @@ func test_09_rites_drawable_from_corruption_alone_through_game_state() -> void:
 	)
 	assert(gs.request_draw_rites(1), "Drawing a Rite without a Reservoir must succeed")
 	assert(gs.tower_system.rites == 1, "Drawing must bank a Rite")
+
+
+# --- Test 10: the brink readout tracks the Rogue line --------------------------
+
+func test_10_brink_readout_tracks_the_rogue_line() -> void:
+	var ts: TowerSystem = _make_system()
+	var threshold: int = ts.get_rogue_entity_threshold()
+	var margin: int = ts.get_reckoning_brink_margin()
+	assert(margin >= 1, "The brink band must be at least one point wide")
+
+	ts.set_corruption(0)
+	assert(not ts.is_at_reckoning_brink(), "0 Corruption is not the brink")
+	assert(not ts.is_near_reckoning_brink(), "0 Corruption is not near the brink")
+	assert(
+		ts.get_corruption_to_reckoning() == threshold,
+		"At 0 the readout must report the full distance to the line"
+	)
+
+	# One point below the band: still quiet.
+	ts.set_corruption(threshold - margin - 1)
+	assert(not ts.is_near_reckoning_brink(), "A point below the band must not warn")
+	assert(not ts.is_at_reckoning_brink(), "A point below the band is not the brink")
+
+	# First point inside the band: warn, but not yet the brink.
+	ts.set_corruption(threshold - margin)
+	assert(ts.is_near_reckoning_brink(), "Entering the band must count as near the line")
+	assert(not ts.is_at_reckoning_brink(), "The band is not the line itself")
+
+	# On the line: the brink, not merely "near".
+	ts.set_corruption(threshold)
+	assert(ts.is_at_reckoning_brink(), "The threshold must read as the brink")
+	assert(not ts.is_near_reckoning_brink(), "At the line it is the brink, not merely near")
+	assert(ts.get_corruption_to_reckoning() == 0, "At the line nothing is left to climb")
+
+	# The pre-warning must name the SAME consequence the reckoning would deliver.
+	var count: int = ts.get_next_reckoning_rogue_count()
+	var leak: int = ts.get_next_reckoning_leak_cost()
+	assert(count >= 1, "The next reckoning must promise at least one Rogue, got %d" % count)
+	assert(
+		leak >= ts.balance.rogue_entity_leak_lives,
+		"A Rogue leak is the danger: the readout must report >= base leak lives"
+	)
+	var info: Dictionary = ts.start_wave(12, RandomNumberGenerator.new())
+	var rogues: Array = info.get("rogue_entities", [])
+	assert(
+		rogues.size() == count,
+		"The promised Rogue count must match what actually spawns (%d vs %d)"
+			% [count, rogues.size()]
+	)
+	var first: CombatUnit = rogues[0] as CombatUnit
+	assert(
+		first.leak_cost == leak,
+		"The promised per-leak cost must match the spawned Rogues (%d vs %d)"
+			% [leak, first.leak_cost]
+	)

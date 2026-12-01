@@ -242,6 +242,14 @@ func _on_reckoning_started(
 	]
 	if severity > 0:
 		lines.append("Reckoning +%d - these ones are stronger." % severity)
+	# The FIRST reckoning is a softened warning shot (see TowerSystem.get_effective_reckoning_severity):
+	# one short line, so the player reads the survivable pack as a lesson, not as luck.
+	var tsys: TowerSystem = null
+	var gs_node: Node = get_node_or_null("/root/GameState")
+	if gs_node != null:
+		tsys = gs_node.get("tower_system") as TowerSystem
+	if tsys != null and tsys.rogue_reckonings == 1:
+		lines.append("First reckoning - softened. Get Corruption under the line before the next.")
 	show_banner("\n".join(lines), 6.5, col, true)
 	_flash_danger()
 

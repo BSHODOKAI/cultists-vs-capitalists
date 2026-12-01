@@ -85,7 +85,10 @@ const CORRUPTION_TOOLTIP := (
 	+ "The meter is a LADDER: Taint (safe) -> Omens (25) -> Whispers (50, a tower may misfire) -> "
 	+ "Withering (75, worse misfires).\n"
 	+ "At the Rogue threshold, Rogue Entities wake and attack the Sanctum.\n"
-	+ "Penance pays 40 Offerings to lower Corruption by 5."
+	+ "While the meter is AT the line, the NEXT wave you start wakes the Rogues (the Reckoning "
+	+ "readout turns into a ROGUES NEXT WAVE warning).\n"
+	+ "Get under the line first: DRAW RITES (Corruption -> a Rite) or pay Penance. "
+	+ "A held Corruption Reservoir raises the line (+25) as well as the cap."
 )
 
 ## One label color per Corruption stage (Taint -> Withering), so the meter's COLOR telegraphs
@@ -504,12 +507,21 @@ func refresh() -> void:
 		)
 		var severity: int = tsys2.get_rite_debt_severity() if tsys2 != null else 0
 		_rites_label.text = "%d" % rites_n
-		# "Reckoning +N" is how much the next Rogue wave is amplified by debt drawn
-		# since the last one. Shown hot once Corruption is actually at the line.
-		_attention_label.text = "Reckoning: +%d" % severity
-		_attention_label.add_theme_color_override(
-			"font_color", ATTENTION_HOT_COLOR if corr >= rogue_threshold else ATTENTION_COLOR
-		)
+		# "Reckoning +N" is how much the next Rogue wave is amplified by debt drawn since the
+		# last one. Kept deliberately quiet: it states the consequence outright ONLY while the
+		# meter sits AT the line (pressing "start wave" will wake Rogues), and is otherwise just
+		# the number. Everything louder lives in the Intel Panel, not on the screen.
+		var at_brink: bool = corr >= rogue_threshold
+		if _attention_label != null:
+			_attention_label.text = (
+				"ROGUES NEXT WAVE (%d)" % tsys2.get_next_reckoning_rogue_count()
+				if at_brink and tsys2 != null
+				else "Reckoning: +%d" % severity
+			)
+			_attention_label.add_theme_color_override(
+				"font_color", ATTENTION_HOT_COLOR if at_brink else ATTENTION_COLOR
+			)
+			_attention_label.tooltip_text = RECKONING_TOOLTIP
 		var rite_cost: int = tsys2.get_rite_cost() if tsys2 != null else 10
 		_draw_rite_button.text = "Draw Rite (%d Corruption)" % rite_cost
 		_draw_rite_button.tooltip_text = (

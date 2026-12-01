@@ -235,6 +235,15 @@ func is_ground() -> bool:
 	return (_tag_mask & (1 << _C.UnitTag.GROUND)) != 0
 
 
+## True when Congregation blockers cannot HOLD this unit. Breakthrough units additionally crush
+## any blocker they touch (resolved in TowerSystem); bosses are immune to root / immobilise by
+## design, and so simply walk THROUGH the cultist wall. Without this a ground boss whose damage
+## cannot out-clear an upgraded blocker wall (a 10 s respawn versus a slow clear) can be
+## softlocked forever behind it, stalling its wave with no way to progress.
+func is_blocker_immune() -> bool:
+	return has_breakthrough or is_boss()
+
+
 func is_cloaked() -> bool:
 	if tags.size() != _cached_tags_size:
 		_rebuild_tag_mask()
@@ -467,7 +476,7 @@ func get_effective_speed_multiplier() -> float:
 		return 0.0
 	if phase_immunity_timer > 0.0:
 		return 0.0
-	if root_timer > 0.0 or stun_timer > 0.0 or (engaged_blocker_id >= 0 and not has_breakthrough):
+	if root_timer > 0.0 or stun_timer > 0.0 or (engaged_blocker_id >= 0 and not is_blocker_immune()):
 		return 0.0
 	var boss_scale: float = _Balance.BOSS_SLOW_AND_DOT_STRENGTH if is_boss() else 1.0
 	var slow_res_scale: float = clampf(1.0 - slow_resist_pct, 0.0, 1.0)
