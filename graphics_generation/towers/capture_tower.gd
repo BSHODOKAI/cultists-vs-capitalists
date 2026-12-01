@@ -9,6 +9,10 @@ extends Node3D
 ## Each shot draws the hex outline and a 1.5-tall reference pole, so the HEIGHT BUDGET is visible in
 ## the plate rather than asserted only in a test.
 ##
+## REGISTRY-DRIVEN per tower: `TOWERS` lists each authored tower with its own upgrade state ladder, so
+## adding a tower to `AuthoredTowerModels` does not mean rewriting this file. One row per tower, each
+## row laid out along X and its own shots taken from its own row centre.
+##
 ## Bump BUILD_TAG on every rebuild: view_image caches by path, so a reused name shows the old shot.
 
 const _AuthoredTowerModels = preload("res://scripts/world/authored_tower_models.gd")
@@ -16,18 +20,52 @@ const _HexMath = preload("res://scripts/core/hex_math.gd")
 const _TowerView = preload("res://scripts/world/tower_view.gd")
 const _TowerInstance = preload("res://scripts/towers/tower_instance.gd")
 
-const BUILD_TAG := "tower_v5"
-## Draw +X (red), +Y (blue) and +Z (green) poles on the first tower, so an anchor can be read off the
-## render instead of guessed — the tower's local axes are not obvious from the GLB's numbers.
+const BUILD_TAG := "tower_v10"
+## Draw +X (red), +Y (blue) and +Z (green) poles on the first state of the first tower, so an anchor can
+## be read off the render instead of guessed — a tower's local axes are not obvious from the GLB's numbers.
 const SHOW_AXES := false
 const OUT_DIR := "res://graphics_generation/towers/captures/"
-const TOWER_ID := "hexed_nail_gun"
+
+## One entry per authored tower. `states` is the ladder: T1, the shared T2, then each branch taken all
+## the way to T4 (the exclusive fork means a real tower is ever only ONE of the three columns).
+## `aim` gates the aim-sweep plate: only a tower with a registered muzzle bearing has one.
+const TOWERS: Array = [
+	{
+		"id": "hexed_nail_gun",
+		"tag": "nail_gun",
+		"aim": true,
+		"states": [
+			["t1", []],
+			["t2", ["rapid_cycling"]],
+			["revT4", ["rapid_cycling", "whispering_nails", "nails_that_remember"]],
+			["rigT4", ["rapid_cycling", "drone_feeder", "pneumatic_belt_rig"]],
+			["riteT4", ["rapid_cycling", "nail_of_accounting", "the_audit_comes_due"]],
+		],
+	},
+	{
+		"id": "chanting_choir",
+		"tag": "choir",
+		"aim": false,
+		"states": [
+			["t1", []],
+			["t2", ["deeper_harmony"]],
+			["revT3", ["deeper_harmony", "dissonant_hymn"]],
+			["revT4", ["deeper_harmony", "dissonant_hymn", "the_unspoken_verse"]],
+			["rigT3", ["deeper_harmony", "bullhorn_array"]],
+			["rigT4", ["deeper_harmony", "bullhorn_array", "jammer_choir"]],
+			["riteT3", ["deeper_harmony", "the_song_is_billed"]],
+			["riteT4", ["deeper_harmony", "the_song_is_billed", "unspoken_receipts"]],
+		],
+	},
+]
 
 ## Camera offset along the game's fixed view axis (yaw 45 deg, pitch 35 deg).
 const VIEW_DIR := Vector3(0.5792, 0.5736, 0.5792)
 ## The height cap the base + every module state must stay under.
 const HEIGHT_CAP := 1.5
 const SPACING := 2.2
+## How far apart the per-tower rows sit, along Z.
+const ROW_SPACING := 4.0
 ## World bearings (degrees) the aim sweep trains the tower onto: +X, +Z, -X, -Z.
 const AIM_BEARINGS_DEG: Array = [0.0, 90.0, 180.0, 270.0]
 
@@ -44,74 +82,77 @@ func _ready() -> void:
 
 	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(OUT_DIR))
 
-	# T1, then each branch taken all the way to T4. The exclusive fork means a real tower is ever only
-	# ONE of the three columns.
-	var states: Array = [
-		["t1", []],
-		["t2", ["rapid_cycling"]],
-		["revT4", ["rapid_cycling", "whispering_nails", "nails_that_remember"]],
-		["rigT4", ["rapid_cycling", "drone_feeder", "pneumatic_belt_rig"]],
-		["riteT4", ["rapid_cycling", "nail_of_accounting", "the_audit_comes_due"]],
-	]
+	for r: int in range(TOWERS.size()):
+		var cfg: Dictionary = TOWERS[r] as Dictionary
+		await _capture_tower(cam, cfg, float(r) * ROW_SPACING)
+
+	get_tree().quit()
+
+
+func _capture_tower(cam: Camera3D, cfg: Dictionary, row_z: float) -> void:
+	var tower_id: String = String(cfg.get("id", ""))
+	var tag: String = String(cfg.get("tag", tower_id))
+	var states: Array = cfg.get("states", []) as Array
 
 	for i: int in range(states.size()):
-		var st: Array = states[i]
-		var at := Vector3(float(i) * SPACING, 0.0, 0.0)
-		var tower: Node3D = _make_tower(st[1] as Array)
+		var st: Array = states[i] as Array
+		var at := Vector3(float(i) * SPACING, 0.0, row_z)
+		var tower: Node3D = _make_tower(tower_id, st[1] as Array)
 		if tower == null:
-			push_error("capture_tower: no authored tower for '%s' -- rerun (first run after import)." % TOWER_ID)
-			get_tree().quit()
+			push_error("capture_tower: no authored tower for '%s' -- rerun (first run after import)." % tower_id)
 			return
 		tower.position = at
 		add_child(tower)
 		_add_hex(at)
 		if SHOW_AXES and i == 0:
 			_add_axes(at)
-		_print_state(String(st[0]), tower)
+		_print_state(tag, String(st[0]), tower)
 
-	var row_centre := Vector3(float(states.size() - 1) * SPACING * 0.5, 0.45, 0.0)
-	await _shoot(cam, "ladder", row_centre, 13.0, 30.0)
+	var row_centre := Vector3(float(states.size() - 1) * SPACING * 0.5, 0.45, row_z)
+	# The ladder widens with the row rather than assuming five columns.
+	await _shoot(cam, "%s_ladder" % tag, row_centre, maxf(13.0, float(states.size()) * 2.65), 34.0)
 	for i: int in range(states.size()):
-		await _shoot(cam, String(states[i][0]), Vector3(float(i) * SPACING, 0.5, 0.0), 2.3, 7.5)
+		await _shoot(cam, "%s_%s" % [tag, String(states[i][0])],
+			Vector3(float(i) * SPACING, 0.5, row_z), 1.9, 6.2)
 
+	if not bool(cfg.get("aim", false)):
+		return
 	# Aim sweep: the SAME T1 tower commanded onto four bearings, driven through the real TowerView aim
 	# path (not by rotating the node), so the plate proves the training, not just a transform.
-	_add_aim_sweep()
-	var aim_centre := Vector3(float(AIM_BEARINGS_DEG.size() - 1) * SPACING * 0.5, 0.45, 6.0)
-	await _shoot(cam, "aim_sweep", aim_centre, 11.0, 26.0)
-
-	get_tree().quit()
+	_add_aim_sweep(tower_id, row_z - 2.0)
+	var aim_centre := Vector3(float(AIM_BEARINGS_DEG.size() - 1) * SPACING * 0.5, 0.45, row_z - 2.0)
+	await _shoot(cam, "%s_aim_sweep" % tag, aim_centre, 11.0, 26.0)
 
 
 ## One T1 tower per bearing, aimed by the real [TowerView] API and snapped (a long step) so the plate
 ## shows the settled heading rather than a mid-turn frame.
-func _add_aim_sweep() -> void:
-	var td: TowerData = load("res://data/towers/%s.tres" % TOWER_ID) as TowerData
+func _add_aim_sweep(tower_id: String, row_z: float) -> void:
+	var td: TowerData = load("res://data/towers/%s.tres" % tower_id) as TowerData
 	if td == null:
-		push_error("capture_tower: could not load TowerData for '%s'" % TOWER_ID)
+		push_error("capture_tower: could not load TowerData for '%s'" % tower_id)
 		return
 	for i: int in range(AIM_BEARINGS_DEG.size()):
 		var inst: TowerInstance = _TowerInstance.new(i, td, Vector2i.ZERO) as TowerInstance
 		var view: TowerView = _TowerView.new()
 		add_child(view)
 		view.setup(inst, null)
-		var at := Vector3(float(i) * SPACING, 0.0, 6.0)
+		var at := Vector3(float(i) * SPACING, 0.0, row_z)
 		view.position = at
 		var deg: float = float(AIM_BEARINGS_DEG[i])
 		var dir := Vector3(cos(deg_to_rad(deg)), 0.0, sin(deg_to_rad(deg)))
 		view.set_aim_world_position(at + dir * 4.0)
 		view.update_combat_status(10.0)
 		_add_hex(at)
-		print("[%s] aim %.0f deg -> yaw %.1f deg" % [BUILD_TAG, deg, rad_to_deg(view.get_aim_yaw())])
+		print("[%s] %s aim %.0f deg -> yaw %.1f deg" % [BUILD_TAG, tower_id, deg, rad_to_deg(view.get_aim_yaw())])
 
 
 ## base + the modules the given node ids imply, exactly as [TowerView] assembles them.
-func _make_tower(module_ids: Array) -> Node3D:
-	var base: Dictionary = _AuthoredTowerModels.get_base(TOWER_ID)
+func _make_tower(tower_id: String, module_ids: Array) -> Node3D:
+	var base: Dictionary = _AuthoredTowerModels.get_base(tower_id)
 	if base.is_empty():
 		return null
 	var root := Node3D.new()
-	root.name = "Tower_%s" % TOWER_ID
+	root.name = "Tower_%s" % tower_id
 	var b := MeshInstance3D.new()
 	b.name = "Base"
 	b.mesh = base.get("mesh") as ArrayMesh
@@ -119,7 +160,7 @@ func _make_tower(module_ids: Array) -> Node3D:
 		b.material_override = base.get("material") as Material
 	root.add_child(b)
 	for node_id: String in module_ids:
-		var mod: Dictionary = _AuthoredTowerModels.get_module(TOWER_ID, node_id)
+		var mod: Dictionary = _AuthoredTowerModels.get_module(tower_id, node_id)
 		if mod.is_empty():
 			push_error("capture_tower: module '%s' missing." % node_id)
 			continue
@@ -177,7 +218,7 @@ func _axis_pole(at: Vector3, offset: Vector3, size: Vector3, col: Color) -> void
 	add_child(mi)
 
 
-func _print_state(tag: String, tower: Node3D) -> void:
+func _print_state(tag: String, state: String, tower: Node3D) -> void:
 	var top := 0.0
 	var box := AABB()
 	var first := true
@@ -190,8 +231,8 @@ func _print_state(tag: String, tower: Node3D) -> void:
 		box = a if first else box.merge(a)
 		first = false
 		top = maxf(top, a.position.y + a.size.y)
-	print("[%s] %s: top=%.3f (cap %.2f) half-diag=%.3f" % [
-		BUILD_TAG, tag, top, HEIGHT_CAP,
+	print("[%s] %s/%s: top=%.3f (cap %.2f) half-diag=%.3f" % [
+		BUILD_TAG, tag, state, top, HEIGHT_CAP,
 		0.5 * sqrt(box.size.x * box.size.x + box.size.z * box.size.z)])
 
 

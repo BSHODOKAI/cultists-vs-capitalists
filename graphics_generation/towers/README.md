@@ -1,7 +1,8 @@
 # towers/ — authored cult tower assets
 
 The **authored 3D cult towers**: the pipeline, the record, and the verification harnesses.
-Started with the **Hexed Nail Gun**; the remaining ten towers follow the same shape.
+Started with the **Hexed Nail Gun**, then the **Chanting Choir**; the remaining nine towers follow the
+same shape.
 
 **Entry point for authoring one: the `create-tower-asset` skill**
 (`.ziva/skills/create-tower-asset/SKILL.md`). It carries the budgets, the base+module contract, the
@@ -43,9 +44,11 @@ both what the design asks for (an upgrade *builds on* the model) and what the cu
 tier/branch arithmetic**, so the model cannot drift from what the player actually bought. The exclusive
 T3 fork makes that load-bearing: a Reached tower must never show a Rigged module.
 
-## Measured, for the Hexed Nail Gun (2026)
+## Measured (2026)
 
-Read off the boot/capture lines, not guessed:
+Read off the boot/capture lines, not guessed.
+
+**Hexed Nail Gun**
 
 | | |
 |---|---|
@@ -56,8 +59,36 @@ Read off the boot/capture lines, not guessed:
 | Render | mean RGB ≈ (0.24, 0.17, 0.14), **R/B ≈ 1.7** — warm, matching the concept's own 1.63 |
 | Lighting | read from `main.tscn`: key `(1, 0.95, 0.86)` @ 1.2, ambient `(0.62, 0.57, 0.50)` @ 0.62, linear tonemap |
 
+**Chanting Choir**
+
+| | |
+|---|---|
+| Base fit | scale **1.090** → height **1.000**, half-diag **0.503** (height-bound; a **compact** emplacement that uses about half its hex) |
+| Growth ladder | T1 **1.000** → T2 1.000 → Revealed T3/T4 **1.000** / Rigged T3 1.000, **T4 1.240** / Rite T3/T4 **1.000** |
+| Widest state | Rite T3/T4 half-diag **0.716** — inside the hex flat at 0.866 |
+| Triangles | 40k base, ~40k per module |
+| Render | T1 mean RGB ≈ (0.190, 0.153, 0.160), **R/B 1.19**, luminance **0.167** — a charcoal-robed subject, so markedly cooler and darker than the Nail Gun's rusted machinery. Not drift: the **flat-neutral reference** the model was built from measures **R/B 1.59**, while the concept take `b` measures **2.73** under its own golden key light. The albedo bakes the *reference's* light, so the model carries the material's own warmth rather than the concept's *lighting* — which the game's own warm key then re-applies. |
+| Lighting | same read out of `main.tscn` as the Nail Gun |
+
 The **scaling ladder** is deliberate: the base is built low (1.00 of the 1.5 budget) so the modules have
 room to grow the emplacement toward the cap. A T4 must read as a built-up T1, not a different tower.
+
+### The Choir's ladder grows sideways, not upward — measured, not sloppy
+
+Only the Choir's **Rigged** T4 rises (1.240, on its whip antenna). The Revealed and Rite T4s sit at the
+base's **1.000**, for two structural reasons worth not re-litigating:
+
+- **A hanging bell needs a support ABOVE it**, and the mast's top *is* its horn cluster — there is nothing
+  above ~1.0 to hang from. So the bells hang **beside** the horns with their bracket arms reaching the
+  mast (the arm is what makes the attachment read), adding mass and drama at the horn line rather than
+  height. The first pass anchored by where the *bell* looked right (`at.y` ≈ 0.86) and floated a bell
+  0.32 above the mast top — plainly visible in `captures/tower_v6_choir_revT4.png`.
+- The **Rite modules stand on the ground**: each is a machine *plus a chorister whose feet are the
+  module's own bottom*, so raising one would levitate a cultist.
+
+What a player reads on those branches is added **mass** — a bigger cracked bell with wraiths, a chained
+ledger heap with receipt tape — and, for the Choir, the member figures the nodes add to the model. Judge
+it on `capture_tower`'s per-state plates, not on the top number alone.
 
 ## Facing — it trains onto what it fires at
 
@@ -73,6 +104,11 @@ the branch marker stay put — toward the bearing of the last enemy that tower d
 rate-limited (`AIM_TURN_RATE_DEG = 220.0`, short way round). A tower with no such key never rotates,
 which is right for the roster that has no barrel to point.
 
+**The Chanting Choir deliberately has no `aim_forward_deg`.** Its emitter is a *cluster* of horns aimed
+at several bearings at once and its base is a *ring* of cultists, so there is no single muzzle to train —
+and turning the emplacement would read as the crowd sliding around the hex. A tower of this shape is
+exactly why the key is opt-in rather than universal.
+
 The **whole emplacement** turns rather than just a mount, because the authored base is ONE baked mesh —
 there is no separate turret. That is why `test_10` asserts every state's bounding circle stays inside
 the hex apothem **at any heading**: worst reach measured 0.650 against the 0.866 apothem, so the margin
@@ -87,6 +123,13 @@ confirm the value converges:
 | Tower | Measured muzzle (`atan2(z, x)`) | `aim_forward_deg` |
 |---|---|---|
 | Hexed Nail Gun | 141.8° | **141.8** |
+| Chanting Choir | — (a multi-horn ring: no muzzle) | **none — it never rotates** |
+
+**The same measurement mounts a module, not just a barrel.** A module's *mounting* bearing is measured the
+same way — the mean XZ direction of its **top 15% of vertices** relative to its own bbox centre (the top of
+a hanging bell is its bracket; the top of a shelf is its arm) — added back to the yaw it was baked with to
+recover its **local** bearing, then solved as `yaw = local_bearing − bearing_to_the_mast`. That is what
+aims each Choir module's bracket at the mast; guessing it by eye cost a render pass on every module.
 
 141.8° is exactly what a Blender −Y front (→ Godot +Z, raw 90°) presented at `yaw = PI * 0.25` should
 give (90° + 45° = 135–142°), which cross-checks the fit as well as the measurement. The transform is
@@ -101,7 +144,7 @@ Turning is driven off `_process` wall-clock (scaled by `SimClock.speed_multiplie
 
 | File | What it does |
 |---|---|
-| `capture_tower.gd` / `.tscn` | Renders T1 and each branch taken to T4 from the game camera under **game lighting read out of `main.tscn`**, each shot drawing the hex outline and a 1.5-tall reference pole so the budget is visible in the plate. Also shoots an **aim sweep** — four real `TowerView`s trained to 0/90/180/270° through the real `set_aim_world_position` API. `BUILD_TAG`-versioned (`captures/`). |
+| `capture_tower.gd` / `.tscn` | Renders each authored tower's upgrade ladder from the game camera under **game lighting read out of `main.tscn`**, each shot drawing the hex outline and a 1.5-tall reference pole so the budget is visible in the plate. **Registry-driven**: a `TOWERS` table gives each tower its own state ladder, so a newly authored tower is capturable without editing the harness. Shoots an auto-width ladder plate plus a **close plate per state** (the Choir's row is T1, T2, and every branch's T3 *and* T4), and an **aim sweep** only for a tower that has a bearing — four real `TowerView`s trained to 0/90/180/270° through the real `set_aim_world_position` API. `BUILD_TAG`-versioned (`captures/`). |
 | `render_icons.gd` / `.tscn` | Renders each registered tower's T1 base into the build-palette icon (`assets/generated/icons/`). Re-run it whenever a base is re-taken. |
 | `sources/derive_tower_maps.gd` | Registry-driven batch derivation of the normal + ORM maps. |
 
@@ -132,9 +175,43 @@ Turning is driven off `_process` wall-clock (scaled by `SimClock.speed_multiplie
    (`_on_tower_damaged_enemy`, which already holds both the tower and the enemy), never from the view
    re-selecting a target.
 
+### Traps the Chanting Choir hit (all real)
+
+10. **A hanging object's module TOP is its bracket.** Anchoring a bell by where the *bell* should sit
+    floats it: the module's bottom is the bell's mouth, so `at.y + height` is the bracket. Set `at.y` from
+    where the **bracket** has to be. A number cannot catch this — the plate can.
+11. **A module with no bracket still has a FRONT that matters.** A pair of figures, a shelf, an antenna
+    each have a side that must face the mast. Guessing the yaw by eye cost a render pass per module; the
+    fix is to measure the mounting bearing (see the Facing section — the `top_band` of vertices, not the
+    `top` of the mesh).
+12. **The generator appends `_2` rather than overwriting.** A retaken model leaves BOTH takes on disk, so
+    the registry must name the one it means. Four Choir modules are `*_2` takes.
+13. **A prop can arrive in the wrong ATTITUDE.** The first T3 bell baked in lying on its side, mouth
+    horizontal; a bell must hang mouth-down. The registry has a `yaw` and no pitch, so this is not an
+    anchor fix — it is a **retake** (`tower_mod_ref_chanting_choir_dissonant_hymn_v2.png`).
+14. **Ask the reference for the count and the colour you need.** Two Rite modules shipped the ledger alone
+    with no chorister, silently dropping the branch's "+1 member" tell from the model, and the first
+    `deeper_harmony` arrived in **cream** robes on a charcoal-robed tower — two choirs on one hex. Both
+    retakes name the figure explicitly *and* pass the base take as `reference_images` so the robes match.
+15. **A crowded 1-hex composition needs the anchors measured, not eyeballed.** The Choir is a mast, three
+    figures, a lectern, a bottle and (at T4) three to four more modules inside a 0.866 apothem. Every
+    anchor here was set from a render with `SHOW_AXES := true`, and the widest state still only reaches
+    **0.716**.
+
 ## Status
 
 - **Hexed Nail Gun — authored.** Base + all 7 module GLBs, derived maps, rendered icon, **13 guard
   tests**, and an opt-in aim (trains onto its target).
-- **The other 10 towers** still render procedurally (`PlaceholderModels`). They are unchanged by design:
+- **Chanting Choir — authored.** Base + all 7 module GLBs, derived maps, rendered icon, covered by the
+  same 13 guard tests (they iterate the registry, so a newly registered tower is covered on registration).
+  **No aim** — a multi-horn ring of choristers has no muzzle. Its **chorister count is the model's own
+  readout of the tower's data**: three in the base (`starting_members = 3`), +2 on `deeper_harmony`, +1 on
+  each Rite node, so the choir a player can count is the choir the damage is computed from.
+- **Superseded takes are REMOVED, not archived in place.** Once the `_2` takes were verified, the four
+  first `tower_chanting_choir_{deeper_harmony,dissonant_hymn,the_song_is_billed,unspoken_receipts}.glb`
+  takes, their `_texture_20250901.png`, their `tower_mod_ref_*` inputs and the working `choir_*` concept
+  copies were deleted (16 files + 19 `.import` sidecars, ~160 MB). Everything under
+  `res://assets/generated/` ships in an export, so a superseded take left on disk is build weight, not an
+  archive — the RECORD is the concepts README's Retakes table and traps 12–14 above.
+- **The other 9 towers** still render procedurally (`PlaceholderModels`). They are unchanged by design:
   `TowerView` falls back to the procedural stack, loudly, when a tower is not registered.

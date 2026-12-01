@@ -94,6 +94,80 @@ const TOWERS: Dictionary = {
 			},
 		},
 	},
+	"chanting_choir": {
+		"glb": "res://assets/generated/models/tower_chanting_choir.glb",
+		"albedo": "res://assets/generated/models/tower_chanting_choir_texture_20250901.png",
+		"normal": "res://assets/generated/models/tower_chanting_choir_normal.png",
+		"orm": "res://assets/generated/models/tower_chanting_choir_orm.png",
+		"target_height": 1.00,
+		"fit_radius": 0.83,
+		"yaw": 0.7853981634,
+		## NO `aim_forward_deg`: the choir never rotates. Its emitter is a CLUSTER of horns aimed at
+		## several bearings at once and the base is a RING of choristers, so there is no single muzzle to
+		## train onto a target -- and turning a ring of figures would read as the crowd sliding around
+		## the hex. Same reason the tithe box and the ritual circle have none.
+		##
+		## The member figures are the model's own readout of the tower's data: the base ships THREE
+		## choristers (`chanting_choir.tres` `starting_members = 3`) and the nodes that add members ship
+		## their own, so the choir a player can count is the choir the damage is computed from
+		## (3 -> 5 on `deeper_harmony`, 6 -> 7 across the Rite branch).
+		##
+		## Four of these module takes are the `*_2` retakes (the first takes were wrong: cream robes on
+		## the two extra choristers, a bell baked lying on its side, and two Rite modules that shipped
+		## the ledger alone with no chorister). The unsuffixed originals were superseded and REMOVED --
+		## see `graphics_generation/towers/README.md`.
+		"modules": {
+			"deeper_harmony": {
+				"glb": "res://assets/generated/models/tower_chanting_choir_deeper_harmony_2.glb",
+				"albedo": "res://assets/generated/models/tower_chanting_choir_deeper_harmony_2_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_chanting_choir_deeper_harmony_2_normal.png",
+				"orm": "res://assets/generated/models/tower_chanting_choir_deeper_harmony_2_orm.png",
+				"height": 0.58, "at": Vector3(0.30, 0.0, 0.30), "yaw": 0.7853981634,
+			},
+			"dissonant_hymn": {
+				"glb": "res://assets/generated/models/tower_chanting_choir_dissonant_hymn_2.glb",
+				"albedo": "res://assets/generated/models/tower_chanting_choir_dissonant_hymn_2_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_chanting_choir_dissonant_hymn_2_normal.png",
+				"orm": "res://assets/generated/models/tower_chanting_choir_dissonant_hymn_2_orm.png",
+				"height": 0.38, "at": Vector3(0.23, 0.40, -0.08), "yaw": 1.6455896931,
+			},
+			"the_unspoken_verse": {
+				"glb": "res://assets/generated/models/tower_chanting_choir_the_unspoken_verse.glb",
+				"albedo": "res://assets/generated/models/tower_chanting_choir_the_unspoken_verse_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_chanting_choir_the_unspoken_verse_normal.png",
+				"orm": "res://assets/generated/models/tower_chanting_choir_the_unspoken_verse_orm.png",
+				"height": 0.46, "at": Vector3(-0.28, 0.54, 0.06), "yaw": 4.7298422729,
+			},
+			"bullhorn_array": {
+				"glb": "res://assets/generated/models/tower_chanting_choir_bullhorn_array.glb",
+				"albedo": "res://assets/generated/models/tower_chanting_choir_bullhorn_array_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_chanting_choir_bullhorn_array_normal.png",
+				"orm": "res://assets/generated/models/tower_chanting_choir_bullhorn_array_orm.png",
+				"height": 0.40, "at": Vector3(-0.26, 0.50, -0.22), "yaw": 3.0543261909,
+			},
+			"jammer_choir": {
+				"glb": "res://assets/generated/models/tower_chanting_choir_jammer_choir.glb",
+				"albedo": "res://assets/generated/models/tower_chanting_choir_jammer_choir_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_chanting_choir_jammer_choir_normal.png",
+				"orm": "res://assets/generated/models/tower_chanting_choir_jammer_choir_orm.png",
+				"height": 0.52, "at": Vector3(0.26, 0.72, -0.16), "yaw": 1.3788101091,
+			},
+			"the_song_is_billed": {
+				"glb": "res://assets/generated/models/tower_chanting_choir_the_song_is_billed_2.glb",
+				"albedo": "res://assets/generated/models/tower_chanting_choir_the_song_is_billed_2_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_chanting_choir_the_song_is_billed_2_normal.png",
+				"orm": "res://assets/generated/models/tower_chanting_choir_the_song_is_billed_2_orm.png",
+				"height": 0.55, "at": Vector3(-0.32, 0.0, 0.26), "yaw": 3.9793506945,
+			},
+			"unspoken_receipts": {
+				"glb": "res://assets/generated/models/tower_chanting_choir_unspoken_receipts_2.glb",
+				"albedo": "res://assets/generated/models/tower_chanting_choir_unspoken_receipts_2_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_chanting_choir_unspoken_receipts_2_normal.png",
+				"orm": "res://assets/generated/models/tower_chanting_choir_unspoken_receipts_2_orm.png",
+				"height": 0.55, "at": Vector3(0.34, 0.0, 0.24), "yaw": 5.7168147086,
+			},
+		},
+	},
 }
 
 static var _base_cache: Dictionary = {}
