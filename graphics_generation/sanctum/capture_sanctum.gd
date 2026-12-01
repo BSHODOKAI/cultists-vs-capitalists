@@ -1,45 +1,29 @@
 class_name SpikeSanctumCapture
 extends Node3D
 
-## Renders the Sanctum assets in isolation for the graphics spike, lit the way the game
-## lights them (warm key + cool fill over a modest ambient) so a capture shows the asset's
-## real form instead of a flat scan.
+## Renders the shipped Cult Sanctum -- the single-hex, tall, occupied skyscraper -- in isolation, lit
+## the way the game lights it, so a capture shows the asset's real form AND facing.
 ##
-## Bump BUILD_TAG each time the model changes so captures never overwrite — and never get
-## confused with — an earlier revision. (view_image caches by path.)
-
-const BUILD_TAG := "v64"
-
-## Per-variant framing. The generated model is authored at about a fifth of the game's scale and
-## PathView mounts it rotated, so its entry carries the size and the mount the game actually uses:
-## judging a model at a size or facing the game never applies is exactly how a backwards Sanctum
-## survived a whole pass (RESULTS.md, "Composition pass -- the model was showing the player its back").
-## The mount is READ from PathView rather than repeated, so the capture cannot drift from the game.
+## Bump BUILD_TAG on every rebuild: `view_image` caches by path, so a reused name shows the previous
+## picture.
 ##
-## Lighting is read out of the shipping scene (main.tscn) rather than hardcoded. An earlier revision
-## of this harness used a warm amber key at 1.7 and ACES tonemapping, which made every capture read
-## amber, and nearly sent me off re-authoring textures to fix a bug that only existed in the harness.
-## The asset has to be judged under the light the game uses.
-func _variants() -> Dictionary:
-	return {
-		"sanctum_compound": {
-			"path": "res://graphics_generation/sanctum/assets/sanctum_compound.glb",
-			"scale": 1.0,
-			"mount_rad": 0.0,
-		},
-		"sanctum_ai": {
-			"path": PathView.SANCTUM_GLB_PATH,
-			"scale": PathView.SANCTUM_MODEL_SCALE,
-			"mount_rad": PathView.get_sanctum_mount_rotation(),
-			"surface": true,
-			"normalize": true,
-		},
-	}
+## Lighting is READ out of `main.tscn` rather than hardcoded. An earlier revision used a warm amber key
+## at 1.7 with ACES, which made every capture read amber and nearly sent a whole asset pass off
+## repainting textures to fix a bug that existed only in the harness. Judge the asset under the light
+## the game uses.
+##
+## The ANGLE SWEEP is the measurement. The camera sits level at the model's mid-height looking at it,
+## so the face pointing at world +Z is the one it sees; a shot at `angle_XXX` rotates the model by XXX
+## degrees, and the entrance faces the camera when `entrance_azimuth - angle == 90`. Read the entrance
+## off that sweep, set `PathView.SANCTUM_GATE_MODEL_DEG` to it, then confirm on the `ingame` shot.
+const BUILD_TAG := "v66"
+
+const MODEL_PATH := PathView.SANCTUM_GLB_PATH
 
 
 func _ready() -> void:
-	# Pull the real Environment and DirectionalLight3D out of main.tscn. Instantiating
-	# without adding to the tree means no _ready runs, so nothing gameplay-side starts.
+	# Pull the real Environment and DirectionalLight3D out of main.tscn. Instantiating WITHOUT adding
+	# to the tree means no gameplay _ready fires.
 	var game_root: Node = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	var ref_env: Environment = (game_root.find_child("WorldEnvironment", true, false) as WorldEnvironment).environment
 	var ref_light: DirectionalLight3D = game_root.find_child("DirectionalLight3D", true, false) as DirectionalLight3D
@@ -57,7 +41,7 @@ func _ready() -> void:
 	key.light_color = ref_light.light_color
 	key.light_energy = ref_light.light_energy
 	key.shadow_enabled = true
-	key.directional_shadow_max_distance = 24.0
+	key.directional_shadow_max_distance = 40.0
 	print("key light: color=%s energy=%.2f | ambient=%s energy=%.2f | tonemap=%d" % [
 		ref_light.light_color, ref_light.light_energy,
 		env.ambient_light_color, env.ambient_light_energy, env.tonemap_mode])
@@ -70,73 +54,86 @@ func _ready() -> void:
 	var dir: String = ProjectSettings.globalize_path("res://graphics_generation/sanctum/captures")
 	DirAccess.make_dir_recursive_absolute(dir)
 
-	var variants: Dictionary = _variants()
-	for variant: String in variants.keys():
-		var cfg: Dictionary = variants[variant]
-		var mount_rad: float = float(cfg["mount_rad"])
-		print("%s: scale=%.2f mount=%.1f deg" % [variant, float(cfg["scale"]), rad_to_deg(mount_rad)])
-		var packed: PackedScene = load(String(cfg["path"])) as PackedScene
-		if packed == null:
-			push_error("capture: could not load %s" % String(cfg["path"]))
-			continue
-		var model: Node3D = packed.instantiate() as Node3D
-		add_child(model)
-		model.scale = Vector3.ONE * float(cfg["scale"])
-		if bool(cfg.get("normalize", false)):
-			# The game warps the generated model onto the 7-hex union before it draws it, so a capture
-			# of the raw GLB is a capture of an asset that never ships -- and it would show the
-			# generator's oval plan rather than the hexagon the player sees. Same rule as the surface
-			# below, and the same rule as the mount: judge what the game actually draws.
-			if not SanctumModel.normalize_footprint(model):
-				push_error("capture: normalize_footprint refused %s" % String(cfg["path"]))
-			print("  normalized the footprint onto the 7-hex union (%d tris)"
-				% (model.find_child("SanctumFootprint", true, false) as MeshInstance3D).mesh.get_surface_count())
-		if bool(cfg.get("surface", false)):
-			# The game does not draw the raw GLB: PathView tints it and hangs its derived normal/ORM
-			# on it. Judging the untinted, map-less model here would be judging an asset that never
-			# ships -- the same trap as capturing an asset at a facing the game never uses.
-			print("  applied the shipped surface to %d material(s)"
-				% PathView.apply_sanctum_surface(model))
-		camera.position = Vector3(3.3, 4.4, 5.2)
-		camera.look_at(Vector3(0, 0.43, 0))
-		# The multi-hex blockouts and the compounds need a wider frame than the single-hex asset.
-		var wide: bool = variant != "cult_sanctum" and variant != "sanctum_subway"
-		var zooms: Array = [7.0, 18.0] if wide else [2.8, 18.0]
-		for zi: int in zooms.size():
-			camera.size = zooms[zi]
-			await _shoot(dir, "%s_%s_%s" % [variant, BUILD_TAG, "close" if zi == 0 else "game_scale"])
-		if variant != "cult_sanctum":
-			var f: float = 3.2 if wide else 1.0
-			camera.position = Vector3(0.0, 8.0 * f, 0.02)
-			camera.look_at(Vector3(0, 0, 0))
-			camera.size = 2.2 * f
-			await _shoot(dir, "%s_%s_top_down" % [variant, BUILD_TAG])
-			camera.position = Vector3(0, 1.2 * f, 6.0 * f)
-			camera.look_at(Vector3(0, 0.5 * f, 0))
-			camera.size = 2.4 * f
-			await _shoot(dir, "%s_%s_front" % [variant, BUILD_TAG])
-			camera.position = Vector3(3.3 * f, 4.4 * f, 5.2 * f)
-			camera.look_at(Vector3(0, 0.43 * f, 0))
-			camera.size = 4.0 * f
-			for angle: int in range(0, 360, 45):
-				model.rotation_degrees.y = angle
-				await _shoot(dir, "%s_%s_angle_%03d" % [variant, BUILD_TAG, angle])
-			# The view the player actually gets: CameraRig's default yaw 45 / pitch 35, with the
-			# model rotated exactly as path_view.gd mounts it -- read from PathView, so the capture
-			# and the game cannot disagree about which way the gate ends up facing.
-			model.rotation.y = mount_rad
-			var yaw: float = deg_to_rad(45.0)
-			var pitch: float = deg_to_rad(35.0)
-			var dist: float = 10.0 * f
-			camera.rotation_degrees = Vector3(-35.0, 45.0, 0.0)
-			camera.position = Vector3(
-				dist * cos(pitch) * sin(yaw), dist * sin(pitch), dist * cos(pitch) * cos(yaw))
-			var ingame_zooms: Array = [7.0, 12.0] if wide else [2.6, 6.0]
-			for zi: int in ingame_zooms.size():
-				camera.size = ingame_zooms[zi]
-				await _shoot(dir, "%s_ingame_%s_%s" % [variant, BUILD_TAG, "close" if zi == 0 else "mid"])
-		remove_child(model)
-		model.queue_free()
+	var packed: PackedScene = load(MODEL_PATH) as PackedScene
+	assert(packed != null, "capture: could not load %s" % MODEL_PATH)
+	var model: Node3D = packed.instantiate() as Node3D
+	add_child(model)
+
+	# Judge what the game DRAWS: normalized into one hex, with the shipped tint + normal/ORM.
+	if not SanctumModel.normalize_footprint(model):
+		push_error("capture: normalize_footprint refused %s" % MODEL_PATH)
+	print("  applied the shipped surface to %d material(s)" % PathView.apply_sanctum_surface(model))
+
+	var box: AABB = _world_aabb(model)
+	var cy: float = box.get_center().y
+	var w: float = maxf(box.size.x, box.size.z)
+	var h: float = box.size.y
+	print("  model AABB size=%s  height=%.2f  width=%.2f" % [str(box.size), h, w])
+
+	# 1) Gameplay distance / close, from the game's own fixed camera: yaw 45, pitch 35.
+	var dist: float = 10.0
+	camera.rotation_degrees = Vector3(-35.0, 45.0, 0.0)
+	camera.position = Vector3(dist * cos(deg_to_rad(35.0)) * sin(deg_to_rad(45.0)),
+		cy + dist * sin(deg_to_rad(35.0)), dist * cos(deg_to_rad(35.0)) * cos(deg_to_rad(45.0)))
+	camera.look_at(Vector3(0.0, cy, 0.0))
+	for zi: int in 2:
+		camera.size = [h * 1.6, h * 3.4][zi]
+		await _shoot(dir, "%s_ingame_%s" % [BUILD_TAG, "close" if zi == 0 else "mid"])
+
+	# 2) Straight down: the plan, and whether the base stays inside its hex.
+	camera.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	camera.position = Vector3(0.0, h * 2.0, 0.001)
+	camera.look_at(Vector3.ZERO)
+	camera.size = w * 1.7
+	await _shoot(dir, "%s_top_down" % BUILD_TAG)
+
+	# 3) The ANGLE SWEEP: level camera at mid-height, model rotated in 45-degree steps.
+	camera.rotation_degrees = Vector3(0.0, 0.0, 0.0)
+	camera.position = Vector3(0.0, cy, w * 2.2)
+	camera.look_at(Vector3(0.0, cy, 0.0))
+	camera.size = maxf(h, w) * 1.35
+	for angle: int in range(0, 360, 45):
+		model.rotation_degrees.y = angle
+		await _shoot(dir, "%s_angle_%03d" % [BUILD_TAG, angle])
+
+	# 4) The view the player actually gets: the mount the game applies (read from PathView, so this
+	# and the game cannot disagree about which way the entrance ends up facing).
+	model.rotation.y = PathView.get_sanctum_mount_rotation()
+	camera.rotation_degrees = Vector3(-35.0, 45.0, 0.0)
+	camera.position = Vector3(
+		dist * cos(deg_to_rad(35.0)) * sin(deg_to_rad(45.0)),
+		cy + dist * sin(deg_to_rad(35.0)),
+		dist * cos(deg_to_rad(35.0)) * cos(deg_to_rad(45.0)))
+	camera.look_at(Vector3(0.0, cy, 0.0))
+	camera.size = h * 1.6
+	await _shoot(dir, "%s_mounted_ingame" % BUILD_TAG)
+	print("  GATE_MODEL_DEG=%.1f  mount=%.1f deg" % [
+		PathView.SANCTUM_GATE_MODEL_DEG, rad_to_deg(PathView.get_sanctum_mount_rotation())])
+
+
+func _world_aabb(root: Node) -> AABB:
+	var aabb := AABB()
+	var first := true
+	var stack: Array = [root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh != null and (n as Node3D).visible:
+			var mi := n as MeshInstance3D
+			var w: AABB = _chain(mi) * mi.mesh.get_aabb()
+			aabb = w if first else aabb.merge(w)
+			first = false
+		for c: Node in n.get_children():
+			stack.append(c)
+	return aabb
+
+
+func _chain(n: Node3D) -> Transform3D:
+	var t: Transform3D = n.transform
+	var cur: Node = n.get_parent()
+	while cur != null and cur is Node3D:
+		t = (cur as Node3D).transform * t
+		cur = cur.get_parent()
+	return t
 
 
 func _shoot(dir: String, filename: String) -> void:

@@ -974,25 +974,21 @@ func test_13_base_footprint_reserved_off_path_and_unbuildable() -> void:
 	var base: Vector2i = path[0]
 	var footprint: Array[Vector2i] = grid.get_base_hexes()
 	assert(
-		footprint.size() == 6,
-		"Base footprint must be exactly 6 hexes (radius-1 disc minus the path exit), got %d: %s" % [footprint.size(), str(footprint)]
+		footprint.size() == 1,
+		"The Sanctum occupies a SINGLE hex now (a seized tower), got %d: %s" % [footprint.size(), str(footprint)]
 	)
 	assert(
-		not footprint.has(path[1]),
-		"The hex the path exits through must NOT be reserved, or the path cannot leave the base"
+		footprint.has(base),
+		"The base hex must be the Sanctum's whole footprint"
 	)
 
-	# Every footprint hex is a neighbour of the base (or the base itself) and reads as reserved, so
-	# every existing guard covers it without having been taught about the footprint.
+	# The one footprint hex reads as reserved, so every existing guard covers it without having been
+	# taught about the footprint.
 	for h: Vector2i in footprint:
-		assert(
-			_HexMath.distance(base, h) <= 1,
-			"Footprint hex %s must be the base or adjacent to it" % str(h)
-		)
 		assert(grid.is_reserved(h), "Footprint hex %s must read as reserved" % str(h))
 
 	# The path starts ON the base hex (it is the leak point) and must never otherwise enter the
-	# footprint -- the exit hex is excluded precisely so the path can leave.
+	# footprint.
 	for h: Vector2i in path:
 		if h == base:
 			continue
@@ -1001,15 +997,11 @@ func test_13_base_footprint_reserved_off_path_and_unbuildable() -> void:
 			"Path hex %s must not be inside the base footprint" % str(h)
 		)
 
-	# And the player cannot build on it, with a reason that names the cause.
-	var build_target: Vector2i = base
-	for h: Vector2i in footprint:
-		if h != base and not grid.is_path_hex(h):
-			build_target = h
-			break
-	var r_base: Dictionary = gs.validate_placement(build_target, "hexed_nail_gun")
+	# And the player cannot build on it. The base hex is also the path's first hex, so the placement
+	# guard may report "path_hex" -- either way the build is REFUSED, which is the point.
+	var r_base: Dictionary = gs.validate_placement(base, "hexed_nail_gun")
 	assert(
-		not bool(r_base["ok"]) and String(r_base["reason"]) == "base_hex",
-		"Footprint hex %s must be rejected with 'base_hex', got %s" % [str(build_target), str(r_base)]
+		not bool(r_base["ok"]) and String(r_base["reason"]) in ["base_hex", "path_hex", "reserved_hex"],
+		"the base hex must be rejected as the Sanctum footprint / path start, got %s" % str(r_base)
 	)
 

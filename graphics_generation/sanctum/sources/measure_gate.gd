@@ -33,7 +33,13 @@ extends RefCounted
 
 ## The model to measure. Keep it the same path PathView ships, so the tool cannot measure a retired
 ## take and bless the wrong angle.
-const GLB_PATH := "res://assets/generated/models/sanctum_compound_v2.glb"
+##
+## NOTE (Rebuild 3): the Sanctum is now a single-hex TOWER, and this tool's "gap in the kerb" band
+## does not suit it -- a tower's entrance is a lit lobby doorway, not a break in a low kerb. The
+## bearing for the tower was read off the capture harness's ANGLE SWEEP instead (the sigil-and-doorway
+## front is the face at `angle_090`, model azimuth 180). This tool is kept pointed at the shipped GLB
+## for reference, but do not trust its "FRONT" on a tower.
+const GLB_PATH := "res://assets/generated/models/sanctum_skyscraper_v2.glb"
 
 ## Slice width in degrees. 5 is fine enough to place a gate to within a couple of degrees on a six-hex
 ## model and coarse enough that one stray vertex cannot invent an opening.

@@ -307,3 +307,113 @@ bottom-centre-right with a plank ramp leading down — world azimuth 60, which i
 4. **`generate_3d_model` needs an already-imported reference PNG**, and `generate_image` references are
    capped at **1.5 MB base64**, so the concept PNGs had to be filed alongside as compressed
    `_refs/*.jpg`.
+
+---
+
+# Rebuild 3 — the single-hex OCCUPIED SKYSCRAPER
+
+Rebuilds 1 and 2 were both **low, wide, 7-hex compounds** — a fenced yard over a dug shaft. The user
+came back with a different lens: *"instead of the more discrete underground ... maybe something more
+ostentatious, the cult has taken over a skyscraper as a means of showing their defiance to the corp
+overlords."* And, decisively: the multi-hex footprint was itself the problem — *"the adding of multiple
+hexes ... has led to scaling problems where the other hexes, and towers end up looking mismatched
+against the sanctum."*
+
+So the design turned over completely:
+
+- **ONE hex** (like the `uc_skyscraper_*` block tiles), not seven.
+- **The height rules are waived.** The Sanctum is the centrepiece the player defends, so it takes the
+  majority of its hex and stands as tall as it needs to. It is a landmark, not a buildable tower.
+- **On-theme because the cult does not BUILD it — it takes it.** A corporate glass tower, seized and
+  defaced: the enemy's own symbol of power worn as defiance (Pillar A salvage-made-sacred, using
+  Pillar B's artifact). Clean glass + steel stays; warm sodium lamps, violet sigils, red banners, tarps
+  and candles are painted over it.
+- **A "taken over" landmark per biome** (the Sanctum is the district's starting zone): Urban Center =
+  the skyscraper; Write-Off Belt / Greenbelt / Cooling Basin / Floodplain have concepts only.
+
+Concepts, prompts and the pick: `graphics_generation/concepts/sanctum_occupations/README.md`
+(`urban_center/uc_skyscraper_a_defaced_crown.png` was chosen).
+
+## The model
+
+`res://assets/generated/models/sanctum_skyscraper_v2.glb` — **39,304 tris**, one `MeshInstance3D`, one
+4096² baked albedo, plus a derived normal + ORM (`biome_tiles/sources/derive_tile_maps.gd`, same
+`NORMAL_STRENGTH`; metallic 0). The reference was
+`res://assets/generated/sanctum_skyscraper_ref2.png` — take A re-shot as ONE tall slender tower on a
+plain background.
+
+**Two takes were rejected, and WHY matters:** the estimator **squares a model up whenever its base is
+wide.** `sanctum_skyscraper.glb` (from the raw concept, wide candle-ring base) measured
+0.65 x 0.99 x 0.62; `sanctum_skyscraper_v3.glb` (a deliberate wide podium under the tower) measured
+0.85 x 0.85 x 0.84 — a cube. Fitting either into the hex would make a Sanctum barely 1.8 u tall,
+shorter than the 2.25-u skyscraper tiles. Only a reference that is **narrow, with no wide base** keeps
+the tower's proportions (`v2` measured 0.27 x 1.15 x 0.29, ~5.8x tall-for-its-half-diagonal). A wide
+base is simply not something this estimator will give you.
+
+## The fit — one rule, shared with the tiles
+
+`SanctumModel` no longer reproportions onto a 7-hex union. It now calls
+`AuthoredTileModels.fit_into_hex()` — **the same** uniform-scale-to-target-height-with-a-hex-width-cap
+every terrain tile uses — so "fits in one hex" has exactly one definition in the project. Then
+`AuthoredTileModels.bake_parts()` bakes it into a fresh `ArrayMesh` under `SanctumFootprint`.
+
+| | |
+|---|---|
+| `TARGET_HEIGHT` | **4.0** u (over the 1.5 tower cap on purpose; over the 2.35 tallest tile) |
+| `FIT_RADIUS` | **0.82** (the 0.866 apothem minus a hair) |
+| measured result | scale 3.475, height **4.000**, half-diag **0.693** |
+| uniform? | yes — x3.472 / y3.475 / z3.471. **Never stretch it:** a vertical stretch turns the circular spray sigil on the glass into an ellipse, which `test_04` now guards. |
+
+## The base footprint is ONE hex now
+
+`GameState._sync_base_footprint()` reserves `[path_hexes[0]]` — the base hex only (was a radius-1 disc
+of 6). The base hex still draws its street lot; its six neighbours are ordinary ground again, so
+towers may now be built beside the Sanctum. The path already starts on the base hex, and H3 still
+stops a later path hex touching it.
+
+## The entrance, measured
+
+`SANCTUM_GATE_MODEL_DEG = 180.0`, read off the capture harness's **angle sweep** rather than the old
+kerb-profile tool (a tower's entrance is a lit lobby doorway, not a gap in a kerb). The sweep camera
+sits level at the model's mid-height looking at it, so the face pointing at world +Z is the one it
+sees; the **sigil-and-doorway front is the face at `angle_090`**, which puts it at model azimuth 180.
+The mount stays derived (`PathView.get_sanctum_mount_rotation()` = 180 - 60 = 120), so the road runs
+into the doorway at +60, confirmed on `v66_mounted_ingame` and in the live board.
+
+`graphics_generation/sanctum/sources/measure_gate.gd` is repointed at the shipped GLB, but its
+kerb-profile band does not suit a tower — the sweep is the measurement for this asset.
+
+## The lights
+
+Three `OmniLight3D`s, parented to the model (so they inherit the mount), on the palette's warm-vs-
+eldritch split: `SanctumEntranceLight` (warm, at the doorway), `SanctumFacadeLight` (warm, mid-height),
+`SanctumCrownLight` (the one violet light, in the crown — what makes the Sanctum legible as the
+player's from the far end of the board). `SANCTUM_ALBEDO_TINT` is now near-white (0.94, 0.95, 0.99):
+the tower's glass is already cool, so it earns its prominence from height and light, not from a tint.
+
+## Verification
+
+- `tests/test_sanctum_footprint.gd` **5/5** — in-hex containment, centred & grounded, at target height
+  and over the tower cap, uniform scale, and the raw model is not already the target.
+- `tests/test_base_gate_alignment.gd` **3/3**; `tests/test_integration.gd::test_13` **1/1**
+  (footprint is one hex); `tests/test_biome_authored_tiles.gd` **6/6** (the shared fit still serves the
+  tiles); `tests/test_path_generation.gd` **12/12**; `tests/test_sanctum_glb.gd` **3/3** (the retained
+  Blender fallback).
+- Capture harness `capture_sanctum.tscn` (tag `v66`): gameplay-distance, top-down, an 8-azimuth sweep
+  and the mounted in-game view, all under `main.tscn`'s real light.
+- Live board: the Sanctum towers over the city tiles on one hex, and the road's lane markings run up
+  into its doorway.
+
+## Traps, rebuild 3
+
+1. **The estimator squares up a wide base** (see above) — a reference with a wide podium gives a cube.
+2. **`generate_3d_model` reported "could not download or save it (TimeoutError)" once — billed, no
+   file.** Re-run the same call; the second attempt landed.
+3. **Superseded takes were left in `assets/generated/models/`, and are now REMOVED (2026-12).** Each
+   was ~40k tris + a 4096 texture, and together they were **~119 MB** of nothing the game loads:
+   `sanctum_skyscraper.glb` and `sanctum_skyscraper_v3.glb` with their textures, the earlier compounds
+   `sanctum_compound_v2/v3/v4.glb` with their albedo/normal/ORM maps, and the superseded references
+   `sanctum_skyscraper_ref.png`, `sanctum_skyscraper_ref3.png` and `sanctum_compound_ref_v1.png`. What
+   remains is `sanctum_skyscraper_v2.glb` (what ships), its reference `sanctum_skyscraper_ref2.png`,
+   and its derived normal + ORM. **The take measurements above are kept deliberately** — they are the
+   reason the shipped reference is a narrow, base-less tower, so do not re-generate from a wide podium.

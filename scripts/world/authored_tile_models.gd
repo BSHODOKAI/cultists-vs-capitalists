@@ -110,21 +110,13 @@ const TILES: Dictionary = {
 		"foundation": "street_foundation",
 	},
 	# --- Ground tiles -------------------------------------------------------------------------
-	# These four are SURFACES, not objects: their footprint is what matters, so the width cap sets
-	# their scale and target_height is only an unreachable upper bound (the boot line names them
-	# WIDTH-CAPPED). A road plate is ~4:1, so it lands centimetres thick — a surface, which is right.
-	"road_tile": {
-		"glb": "res://assets/generated/models/tile_road_tile.glb",
-		"albedo": "res://assets/generated/models/tile_road_tile_texture_20250901.png",
-		"normal": "res://assets/generated/models/tile_road_tile_normal.png",
-		"orm": "res://assets/generated/models/tile_road_tile_orm.png",
-		"target_height": 0.20,
-		"yaw": PI * 0.25,
-		"flat_normals": true,
-		# Wet asphalt reads dark; fully lit it must be trimmed back or it out-shines the city.
-		"albedo_tint": Color(0.60, 0.62, 0.66),
-		"foundation": "road_foundation",
-	},
+	# NOTE: the roadway is NOT authored any more. The old `road_tile` GLB was a narrow Z-aligned band
+	# whose baked cyan lane markings were the loudest thing on the board, and path hexes are never
+	# rotated, so its band never followed the road. A path hex now draws the procedural `road_tile`
+	# (BiomeTileModels._build_road_tile), which is its PAVEMENT, and PathView lays the shaped
+	# carriageway over it (RoadTileModels). These three lots are SURFACES, not objects: their footprint is what matters, so the width
+	# cap sets their scale and target_height is only an unreachable upper bound (the boot line names
+	# them WIDTH-CAPPED).
 	"street_lot_crosswalk": {
 		"glb": "res://assets/generated/models/tile_street_lot_crosswalk.glb",
 		"albedo": "res://assets/generated/models/tile_street_lot_crosswalk_texture_20250901.png",
@@ -212,41 +204,56 @@ static func _build_entry(archetype_id: String) -> Dictionary:
 		return {}
 
 	var target_h: float = float(cfg.get("target_height", 2.0))
-	var s: float = target_h / bounds.size.y
-	# Width cap. A tile is ONE hex, so a model that is WIDE for its height (a roadway, a plaza pad,
-	# a fenced lot) must be sized by its FOOTPRINT, not by its height — otherwise "scale to 0.9 tall"
-	# turns a 3:1 slab into a barge across three neighbours. The cap uses the XZ bounding CIRCLE so
-	# the yaw below cannot rotate a corner out past it. A tower is unaffected: its height term is the
-	# smaller of the two, so `capped` stays false.
 	var fit_r: float = float(cfg.get("fit_radius", FIT_RADIUS))
-	var half_diag: float = 0.5 * sqrt(bounds.size.x * bounds.size.x + bounds.size.z * bounds.size.z)
-	var capped := false
-	if fit_r > 0.0 and half_diag > 0.0001:
-		var s_fit: float = fit_r / half_diag
-		if s_fit < s:
-			s = s_fit
-			capped = true
-	var yaw: float = float(cfg.get("yaw", 0.0))
-	var basis: Basis = Basis(Vector3.UP, yaw).scaled(Vector3.ONE * s)
-	# Map the model's ground-center (x/z center, y bottom) onto the origin: recenters the hex and
-	# drops the base onto Y = 0.
-	var pivot := Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z)
-	var norm := Transform3D(basis, -(basis * pivot))
+	var fit: Dictionary = fit_into_hex(parts, target_h, fit_r, float(cfg.get("yaw", 0.0)))
 
 	var material: Material = _build_material(cfg, archetype_id)
 
-	var mesh: ArrayMesh = _bake(parts, norm, material, bool(cfg.get("flat_normals", false)))
+	var mesh: ArrayMesh = bake_parts(parts, fit["xform"], material, bool(cfg.get("flat_normals", false)))
 	probe.free()
 
 	print("[AuthoredTileModels] '%s': %.0f tris, source size %s -> scaled x%.3f to h=%.2f (target %.2f%s)" % [
-		archetype_id, _tri_count(mesh), str(bounds.size), s, mesh.get_aabb().size.y, target_h,
-		", WIDTH-CAPPED" if capped else ""])
+		archetype_id, _tri_count(mesh), str(bounds.size), float(fit["scale"]), mesh.get_aabb().size.y, target_h,
+		", WIDTH-CAPPED" if bool(fit["capped"]) else ""])
 
 	return {
 		"mesh": mesh,
 		"material": material,
 		"foundation": String(cfg.get("foundation", "")),
 		"target_height": target_h,
+		"capped": bool(fit["capped"]),
+	}
+
+
+## The shared hex-fit: a uniform scale that makes the model fit inside ONE hex, then a recentre on the
+## hex and a grounding of the base at Y = 0. Two terms, and the SMALLER wins:
+##   * the HEIGHT target (`target_height / bounds.size.y`), and
+##   * the WIDTH cap, the model's XZ bounding CIRCLE against `fit_radius` (the hex inradius, 0.866,
+##     minus a hair). The circle, not the AABB, so the `yaw` cannot rotate a corner out past it.
+## `capped` reports which term bound. A tower is sized by its height; a WIDE, FLAT tile (a roadway, a
+## plaza pad, a fenced lot) is sized by its footprint, so "scale to 0.9 tall" cannot turn a 3:1 slab
+## into a barge across three neighbours.
+##
+## `AuthoredTileModels._build_entry` uses this for every terrain tile and `SanctumModel` uses it for
+## the single-hex Sanctum, so "fits in one hex" has exactly one definition in this project. Returns
+## { xform, scale, capped }.
+static func fit_into_hex(parts: Array, target_height: float, fit_radius: float, yaw: float) -> Dictionary:
+	var bounds: AABB = _bounds_of(parts)
+	var s: float = target_height / maxf(bounds.size.y, 0.0001)
+	var half_diag: float = 0.5 * sqrt(bounds.size.x * bounds.size.x + bounds.size.z * bounds.size.z)
+	var capped := false
+	if fit_radius > 0.0 and half_diag > 0.0001:
+		var s_fit: float = fit_radius / half_diag
+		if s_fit < s:
+			s = s_fit
+			capped = true
+	var basis: Basis = Basis(Vector3.UP, yaw).scaled(Vector3.ONE * s)
+	# Map the model's ground-center (x/z center, y bottom) onto the origin: recenters the hex and
+	# drops the base onto Y = 0.
+	var pivot := Vector3(bounds.get_center().x, bounds.position.y, bounds.get_center().z)
+	return {
+		"xform": Transform3D(basis, -(basis * pivot)),
+		"scale": s,
 		"capped": capped,
 	}
 
@@ -281,9 +288,11 @@ static func _build_material(cfg: Dictionary, archetype_id: String) -> Material:
 	return mat
 
 
-## Bakes [param norm] into every mesh instance's vertices/normals/tangents, producing one
-## normalized [ArrayMesh] (one surface per source surface) ready for the MultiMesh path.
-static func _bake(parts: Array, norm: Transform3D, material: Material, flat_normals: bool = false) -> ArrayMesh:
+## Bakes [param norm] into every mesh instance's vertices/normals/tangents, producing one normalized
+## [ArrayMesh] (one surface per source surface) ready for the MultiMesh path. A null [param material]
+## keeps each surface's OWN material (the Sanctum's single baked albedo), which is what a one-off
+## landmark wants; the tile registry passes a rebuilt material instead.
+static func bake_parts(parts: Array, norm: Transform3D, material: Material, flat_normals: bool = false) -> ArrayMesh:
 	var out := ArrayMesh.new()
 	var basis: Basis = norm.basis
 	for e: Dictionary in parts:

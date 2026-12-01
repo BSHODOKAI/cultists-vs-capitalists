@@ -78,8 +78,9 @@ func test_02_the_gate_still_faces_the_camera() -> void:
 		% [gate_world, off, CAMERA_AZIMUTH_DEG])
 
 
-## The exit hex is the base's neighbour, and it is the one hex of the 7-hex footprint left
-## un-reserved so the path can step out. If these ever disagree the path cannot leave at all.
+## The exit hex is the base's neighbour. The Sanctum is a SINGLE hex now (a seized tower), so the base
+## hex itself is the only reserved one and the path leaves by stepping to this neighbour. If these
+## ever disagree the path cannot leave the base at all.
 func test_03_the_exit_is_an_unreserved_neighbour_of_the_base() -> void:
 	var exit_hex: Vector2i = _C.BASE_EXIT_DIR
 	assert(_HexMath.distance(Vector2i.ZERO, exit_hex) == 1,

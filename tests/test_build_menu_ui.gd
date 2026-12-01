@@ -204,12 +204,27 @@ func test_03_urban_center_biome_skyscrapers_districts_and_cleared_street_under_t
 	var arch_blocked: String = terrain_view.get_hex_tile_archetype(blocked_hex, gs.hex_grid, gs.path_generator)
 	assert(arch_blocked.begins_with("skyscraper_"), "Unbuildable blocked tile must resolve to a skyscraper, got %s" % arch_blocked)
 
-	# Verify PathView renders continuous highway connectors between all path hexes
+	# Verify PathView lays a shaped roadway piece on EVERY committed path hex. There is no longer a
+	# connector per path SEGMENT: the carriageway is built from each hex's connection edges, so it runs
+	# continuously through the shared edge by construction and needs no bridging piece. The Sanctum's
+	# own hex is excluded -- the road stops there and the hex draws its street lot.
 	var path_view: PathView = main_inst.get_node("GameWorld/PathView") as PathView
-	assert(path_view != null and path_view._connector_multimesh_instance != null, "PathView must have PathConnectorsMultiMesh")
+	assert(path_view != null and not path_view._road_surface_nodes.is_empty(), "PathView must build road pieces")
+	var road_instances: int = 0
+	for key_var: Variant in path_view._road_surface_nodes.keys():
+		var mmi: MultiMeshInstance3D = path_view._road_surface_nodes[key_var] as MultiMeshInstance3D
+		if mmi != null and mmi.multimesh != null:
+			road_instances += mmi.multimesh.instance_count
+	var expected_road_hexes: Dictionary = {}
+	for lane_var: Variant in gs.path_generator.lanes:
+		for h_var: Variant in (lane_var as Array):
+			var lane_hex: Vector2i = h_var as Vector2i
+			if not gs.hex_grid.is_base_hex(lane_hex):
+				expected_road_hexes[lane_hex] = true
 	assert(
-		path_view._connector_multimesh_instance.multimesh != null and path_view._connector_multimesh_instance.multimesh.instance_count == gs.path_generator.path_hexes.size() - 1,
-		"PathConnectorsMultiMesh must span every consecutive path segment"
+		road_instances == expected_road_hexes.size(),
+		"PathView must lay exactly one road piece per committed path hex (the Sanctum's excluded), got %d pieces for %d hexes"
+		% [road_instances, expected_road_hexes.size()]
 	)
 
 	# Verify build-mode lowers tileset opacity, highlights buildable/unbuildable zone hexes, and differentiates buff tower aura color

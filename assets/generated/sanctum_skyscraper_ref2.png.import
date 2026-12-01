@@ -2,24 +2,20 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cefvr2jxl5uvy"
-path.s3tc="res://.godot/imported/sanctum_compound_v2_texture_20250901.png-37a0aac55eea26ed95564f2526bbd43e.s3tc.ctex"
+uid="uid://c7rv6h0m2mbtm"
+path="res://.godot/imported/sanctum_skyscraper_ref2.png-50439c59bb30e85cee9c3bb912a9404b.ctex"
 metadata={
-"imported_formats": ["s3tc_bptc"],
-"vram_texture": true
-}
-generator_parameters={
-"md5": "6a03f05fd132d2db0e72e78c1bd709f6"
+"vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/generated/models/sanctum_compound_v2_texture_20250901.png"
-dest_files=["res://.godot/imported/sanctum_compound_v2_texture_20250901.png-37a0aac55eea26ed95564f2526bbd43e.s3tc.ctex"]
+source_file="res://assets/generated/sanctum_skyscraper_ref2.png"
+dest_files=["res://.godot/imported/sanctum_skyscraper_ref2.png-50439c59bb30e85cee9c3bb912a9404b.ctex"]
 
 [params]
 
-compress/mode=2
+compress/mode=0
 compress/high_quality=false
 compress/lossy_quality=0.7
 compress/uastc_level=0
@@ -27,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""
@@ -41,4 +37,4 @@ process/normal_map_invert_y=false
 process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
-detect_3d/compress_to=0
+detect_3d/compress_to=1

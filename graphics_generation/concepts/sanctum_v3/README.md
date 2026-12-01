@@ -1,7 +1,9 @@
 # Sanctum v3 — the compound re-concept at true scale
 
 Four new concepts for the cult's Sanctum base, made to replace the **walled-castle** reading of the
-shipped `res://assets/generated/models/sanctum_compound_v2.glb`.
+then-shipped `res://assets/generated/models/sanctum_compound_v2.glb` (that model was removed in
+2026-12 along with the rest of the superseded compound takes; the base is now a single-hex AI-built
+skyscraper — see [`../../sanctum/AI_REBUILD.md`](../../sanctum/AI_REBUILD.md)).
 
 Generated 2026 · `generate_image` (kind `sprite`, finish `smooth`, **768×768**, `medium`).
 

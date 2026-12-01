@@ -109,9 +109,6 @@ static func get_tile_mesh(biome: BiomeData, archetype_id: String, is_build_zone:
 			# Ground-only street tile for a BUILDABLE hex (district) or a tower-occupied one
 			# (street lot) whose buildings/furniture are an authored GLB.
 			_build_street_foundation(acc, b, is_build_zone)
-		"road_foundation":
-			# Ground-only roadway for a path hex whose markings/furniture are an authored GLB.
-			_build_road_foundation(acc, b)
 		_:
 			_build_commercial_district(acc, b, is_build_zone)
 
@@ -336,10 +333,16 @@ static func _build_street_lot_utility(acc: _PlaceholderModels.MeshAccumulator, b
 ## Geometry stays inside r = 0.99 (the hex is 1.0 to the corner) so neighbouring tiles still abut
 ## with no gap, and nothing rises above Y = 0.20.
 static func _build_block_foundation(acc: _PlaceholderModels.MeshAccumulator, _b: BiomeData, _in_zone: bool) -> void:
-	var paving := Color(0.96, 0.96, 0.98)
-	var kerb_band := Color(1.0, 1.0, 1.0)
-	var plaza_band := Color(0.80, 0.80, 0.84)
-	var plinth := Color(0.52, 0.53, 0.58)
+	# WARNING — VALUE: these tints MULTIPLY the shared plaza paving texture, and they used to sit near
+	# WHITE so the paving read "at its own value". That made every BLOCKED (skyscraper) hex roughly
+	# TWICE as bright as a street hex, so the board read as though the light were confined to the
+	# skyscraper tiles. The lighting must be uniform across the ground, so these tints now sit at the
+	# street foundation's value (see _build_street_foundation); the plaza's kerb band and rim planters
+	# are what make it read as a plaza, not brightness.
+	var paving := Color(0.53, 0.54, 0.58)
+	var kerb_band := Color(0.58, 0.59, 0.62)
+	var plaza_band := Color(0.47, 0.48, 0.52)
+	var plinth := Color(0.44, 0.45, 0.50)
 	var soil := Color(0.42, 0.34, 0.28)
 	var leaf := Color(0.30, 0.52, 0.33)
 
@@ -397,27 +400,23 @@ static func _build_street_foundation(
 
 
 # ==============================================================================
-# AUTHORED-TILE GROUND: ROADWAY
+# ROAD / PATH TILE: THE GROUND THE CARRIAGEWAY IS CUT INTO
 # ==============================================================================
 
-## Ground-only roadbed under an authored (GLB) avenue. The markings, gutter strip, manhole and kerb
-## live in the authored model; this is just the surface the enemies walk on, so a hex whose model is
-## missing still has road under it rather than a hole.
-static func _build_road_foundation(acc: _PlaceholderModels.MeshAccumulator, _b: BiomeData) -> void:
-	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.97, 0.14, -0.16, Color(0.72, 0.76, 0.84))
-
-
-# ==============================================================================
-# ROAD / PATH TILE: URBAN AVENUE
-# ==============================================================================
-
-static func _build_road_tile(acc: _PlaceholderModels.MeshAccumulator, b: BiomeData) -> void:
-	# Deep obsidian asphalt roadbed for strong contrast against grey city blocks
-	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.97, 0.14, -0.16, Color(0.72, 0.76, 0.84))
-	# High-visibility hazard curb ring + inner neon gutter strip
-	_add_hex_ring(acc, _HexMath.HEX_SIZE * 0.96, _HexMath.HEX_SIZE * 0.84, 0.012, Color(0.92, 0.62, 0.16))
-	_add_hex_ring(acc, _HexMath.HEX_SIZE * 0.84, _HexMath.HEX_SIZE * 0.78, 0.015, Color(0.25, 0.88, 1.0))
-	# Central manhole + bright yellow avenue markings
-	acc.add_cyl(0.12, 0.12, 0.012, Vector3(0.0, -0.008, 0.0), Color(0.28, 0.32, 0.38), Vector3.ZERO, 8)
-	acc.add_box(Vector3(0.12, 0.012, 0.26), Vector3(0.0, -0.006, -0.32), b.road_marking_color)
-	acc.add_box(Vector3(0.12, 0.012, 0.26), Vector3(0.0, -0.006, 0.32), b.road_marking_color)
+static func _build_road_tile(acc: _PlaceholderModels.MeshAccumulator, _b: BiomeData) -> void:
+	# The GROUND of a path hex: the PAVEMENT the carriageway is cut into -- NOT the carriageway. The
+	# carriageway is laid per hex by PathView/RoadTileModels, because its shape depends on which EDGES
+	# the road runs through that hex, and a fixed tile cannot know that. What shows here is the
+	# sidewalk either side of the tarmac (so the tarmac has a gutter instead of floating in asphalt)
+	# and the paved corner of the hex.
+	#
+	# VALUE: the tint sits at the district foundations' value (see _build_street_foundation), so a road
+	# hex is not a bright plate on the ground -- the carriageway's own darker asphalt is what reads as
+	# the road, exactly as it does on a real street. The old tile was asphalt over the WHOLE hex and
+	# had to be, because nothing else drew the carriageway.
+	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.96, 0.16, -0.16, Color(0.50, 0.51, 0.55))
+	# A paving band inside the hex -- NOT a rim ring. A ring at the rim would reach past the hex's
+	# apothem (0.866) towards its corners and so poke into the neighbouring hex, drawing a pale seam
+	# across the carriageway at every hex boundary, because the road band stops just past the edge.
+	# Kept inside the apothem it is instead a band the carriageway simply covers where it crosses.
+	_add_hex_ring(acc, _HexMath.HEX_SIZE * 0.82, _HexMath.HEX_SIZE * 0.74, 0.006, Color(0.63, 0.64, 0.67))

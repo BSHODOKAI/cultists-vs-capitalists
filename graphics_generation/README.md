@@ -30,10 +30,18 @@ Loaded at runtime — **do not delete, do not move without updating the reader**
 
 | File | Read by |
 |---|---|
-| `sanctum/assets/sanctum_compound.glb` | `scripts/world/path_view.gd` (`SANCTUM_GLB_PATH`) and `scripts/world/terrain_view.gd` |
-| `sanctum/assets/avenue.gdshader` | `scripts/world/path_view.gd` |
+| `assets/generated/models/sanctum_skyscraper_v2.glb` | `scripts/world/path_view.gd` (`SANCTUM_GLB_PATH`) — the Sanctum that ships |
 | `sanctum/assets/spike_cult_seal.res` | `scripts/world/tower_view.gd` |
 | `sanctum/assets/spike_iron_board.res` | `scripts/world/enemy_mover_view.gd` |
+
+`sanctum/assets/sanctum_compound.glb` is **not** loaded by the game any more — the base is the
+single-hex AI-built skyscraper above — but it is still deliberately shipped: `tests/test_sanctum_glb.gd`
+guards it and `.github/workflows/release.yml` fails the release if it is missing from the PCK. It is the
+retained Blender-pipeline record; see [`sanctum/BUILD.md`](sanctum/BUILD.md).
+
+`sanctum/assets/avenue.gdshader` was **removed (2026-12)**: nothing had read it since the road stopped
+running through an unshaded shader. The roadway is now built as shaded geometry by
+`scripts/world/road_tile_models.gd`.
 
 The `spike_*` files date from the original spike and are named like leftovers, but two of them
 are **load-bearing runtime textures**. Grep before deleting anything here.

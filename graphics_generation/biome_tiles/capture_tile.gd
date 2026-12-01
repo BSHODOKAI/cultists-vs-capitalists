@@ -24,7 +24,7 @@ const FOUNDATION_PAVING_TEX := "res://assets/generated/uc_plaza_paving.png"
 ## models was found — a uniform bright material still rendered near-black on the pad while the
 ## benches shaded normally. Off by default; flip it on to re-check a suspicious tile.
 const RUN_PROBES := false
-const PROBE_IDS: Array = ["road_tile", "street_lot_crosswalk", "street_lot_plaza", "street_lot_utility"]
+const PROBE_IDS: Array = ["street_lot_crosswalk", "street_lot_plaza", "street_lot_utility"]
 
 const BUILD_TAG := "kit_v14"
 const OUT_DIR := "res://graphics_generation/biome_tiles/captures/"
@@ -115,8 +115,6 @@ func _ready() -> void:
 			continue
 		var at := Vector3(6.0, 0.0, 10.0 + float(i) * 3.0)
 		var pair: Array = ["own"]
-		if id == "road_tile":
-			pair.append("plain")
 		for variant: String in pair:
 			var mi := MeshInstance3D.new()
 			mi.mesh = pe.get("mesh") as ArrayMesh
@@ -147,26 +145,13 @@ func _shoot(cam: Camera3D, tag: String, look: Vector3, size: float, dist: float)
 	print("[%s] %s -> %s" % [BUILD_TAG, tag, _stats(img)])
 
 
-## Mirrors TerrainView's routing exactly, so a capture shows what the game draws: the two authored
-## ground bases are painted with the triplanar paving, the roadbed with the road material, and
-## anything else falls back to the untextured chunk material.
+## Mirrors TerrainView's routing exactly, so a capture shows what the game draws: the authored ground
+## bases are painted with the triplanar paving, and anything else falls back to the untextured chunk
+## material.
 func _material_for(found_id: String, chunk_mat: StandardMaterial3D, found_mat: StandardMaterial3D) -> StandardMaterial3D:
-	if found_id == "road_foundation":
-		return _road_material()
 	if found_id == "block_foundation" or found_id == "street_foundation":
 		return found_mat
 	return chunk_mat
-
-
-func _road_material() -> StandardMaterial3D:
-	var m := StandardMaterial3D.new()
-	m.vertex_color_use_as_albedo = true
-	m.roughness = 0.88
-	m.albedo_texture = load("res://assets/generated/urban_repaired_asphalt.png") as Texture2D
-	m.uv1_triplanar = true
-	m.uv1_world_triplanar = true
-	m.uv1_scale = Vector3.ONE * 0.8
-	return m
 
 
 func _foundation_material() -> StandardMaterial3D:

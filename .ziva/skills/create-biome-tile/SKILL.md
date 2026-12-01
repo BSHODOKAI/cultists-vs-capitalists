@@ -152,7 +152,6 @@ The authored model is the *content*; the hex's **ground** still comes from a pro
 - `street_foundation` — the ground-only street slab for a buildable (district) or tower-occupied
   (lot) hex. It **must keep the untextured chunk material** so it keeps the build-zone tint that
   tells the player the ground is buildable.
-- `road_foundation` — the roadway slab alone; the markings belong to the authored avenue.
 
 Name the one you want in the entry's `"foundation"`.
 

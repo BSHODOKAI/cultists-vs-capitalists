@@ -984,27 +984,26 @@ func _record_spend(currency: int, amount: int, reason: String, ok: bool) -> void
 
 # --- Placement & Player Actions (Routed through GameState.spend) -------------
 
-## Reserves the Cult Sanctum's footprint: a radius-1 disc around the base hex (7 hexes, "3 hexes
-## wide") minus the hex the path exits through, which leaves exactly 6.
+## Reserves the Cult Sanctum's footprint: the SINGLE base hex (`path_hexes[0]`).
 ##
-## The base hex is `path_hexes[0]` -- and it is also the leak point -- and the path has to be able
-## to step out of it, so the exit hex cannot be reserved. Every other hex in the disc is, which is
-## what keeps the path from running through the Sanctum and stops the player building on it. The
-## hard path constraints already forbid the path from wandering back in: H3 rejects any path hex
-## adjacent to a non-consecutive one, so a later path hex cannot touch the base.
+## The Sanctum was once a 7-hex compound ("a radius-1 disc minus the exit hex", leaving 6). It is now
+## a ONE-hex landmark -- a tall tower the cult seized and defaced -- which is both the design ("bound
+## to a single hex like the skyscraper tiles", so it can no longer make the 1-hex towers and tiles
+## beside it read undersized) and a simplification: its six neighbours are ordinary ground again.
+##
+## The base hex is `path_hexes[0]` -- and it is also the leak point -- so the path STARTS on it by
+## construction rather than stepping into it. Reserving it is what stops terrain drawing a district
+## under the Sanctum (TerrainView draws the cleared street lot instead), and every guard already
+## covers it via `is_reserved()` without having been taught about the footprint. Later path hexes
+## still cannot reach it: H3 rejects any path hex adjacent to a non-consecutive one.
 ##
 ## Called from start_new_run, so live runs and replays both get it.
 func _sync_base_footprint() -> void:
 	if hex_grid == null or path_generator == null:
 		return
-	var path_hexes: Array[Vector2i] = path_generator.path_hexes
 	var footprint: Array[Vector2i] = []
-	if not path_hexes.is_empty():
-		var base: Vector2i = path_hexes[0]
-		var exit_hex: Vector2i = path_hexes[1] if path_hexes.size() > 1 else base
-		for h: Vector2i in _HexMath.disk(base, 1):
-			if h != exit_hex:
-				footprint.append(h)
+	if not path_generator.path_hexes.is_empty():
+		footprint.append(path_generator.path_hexes[0])
 	hex_grid.set_base_hexes(footprint)
 
 

@@ -11,7 +11,7 @@ are the target **at their own value** — do not darken a model to suit the tile
 |---|---|
 | Registry | [`scripts/world/authored_tile_models.gd`](../../scripts/world/authored_tile_models.gd) — `TILES` |
 | Mounted by | [`scripts/world/terrain_view.gd`](../../scripts/world/terrain_view.gd) — authored model + a procedural **foundation** for ground |
-| Ground meshes | [`scripts/world/biome_tile_models.gd`](../../scripts/world/biome_tile_models.gd) — `block_foundation`, `street_foundation`, `road_foundation` |
+| Ground meshes | [`scripts/world/biome_tile_models.gd`](../../scripts/world/biome_tile_models.gd) — `block_foundation`, `street_foundation`, `road_tile` |
 | Guard test | [`tests/test_biome_authored_tiles.gd`](../../tests/test_biome_authored_tiles.gd) — registry-driven, 6 tests |
 | Capture harness | `capture_tile.{gd,tscn}` — the whole kit in one hex block, under the game's real light |
 
@@ -34,7 +34,16 @@ starting a new chat** — a chat's tool surface is fixed when the chat begins.
 | `street_lot_crosswalk` | `tile_street_lot_crosswalk` | **0.20** (width-capped) | `street_foundation` |
 | `street_lot_plaza` | `tile_street_lot_plaza` | **0.80** (width-capped) | `street_foundation` |
 | `street_lot_utility` | `tile_street_lot_utility` | **0.15** (width-capped) | `street_foundation` |
-| `road_tile` | `tile_road_tile` | **0.05** (width-capped) | `road_foundation` |
+| ~~`road_tile`~~ | *(retired — see "The roadway" below)* | — | — |
+
+> **The roadway is neither authored nor a slab any more (2026-12).** The old `road_tile` GLB was a
+> narrow Z-aligned band whose baked cyan lane markings were the loudest thing on the board — and path
+> hexes are never rotated, so its band never followed the road. The procedural `road_tile`
+> (`BiomeTileModels._build_road_tile`) is now the **pavement** a path hex is floored with, sitting at
+> the districts' ground value; the **carriageway** is laid over it per hex by
+> `PathView` + `RoadTileModels`, shaped by the hex's own road edges (straight / bend / terminus apron
+> / open junction) with **3 deterministic surface variants**. `AuthoredTileModels.TILES` no longer
+> contains `road_tile`, and the other **11** archetypes remain authored.
 
 Every model is ~38–40k triangles, one textured surface, 4096² baked albedo, plus a derived 2048
 normal + ORM. #### A tile is a BUILDING plus GROUND
@@ -49,7 +58,9 @@ a procedural `BiomeTileModels` archetype named in the entry's `"foundation"`.
 - `street_foundation` — ground-only street slab for a buildable (district) or tower-occupied (lot)
   hex. **Deliberately keeps `_chunk_material`** so it keeps the build-zone tint that marks buildable
   ground.
-- `road_foundation` — the roadway slab alone; the markings live in the authored avenue.
+- `road_tile` — the GROUND of a path hex: the pavement (sidewalk) the carriageway is cut into. The
+  carriageway itself is not a tile — `PathView`/`RoadTileModels` lays it per hex, shaped by that hex's
+  road edges (straight, bend, terminus, junction), so it can follow the road at all.
 
 ## Provenance (prompts recorded — `create-3d-asset` skill §7)
 
@@ -81,7 +92,7 @@ The recurring template, verbatim, with the per-tile subject dropped into `‹…
 | `industrial_district` | `one group of buildings` — the industrial block: low corrugated warehouses and loading bays with roller doors, stacked shipping containers, chain-link security fencing, warm sodium work-lamps, and a parked flatbed truck |
 | `residential_district` | `one group of buildings` — the residential block: stacked tenement apartments with balconies and fire escapes, laundry lines, satellite dishes and air-conditioning boxes, warm lit windows, and a small ground-floor shop with a glowing sign |
 | `plaza_district` | `one small group of plaza furniture` — benches, planters, a dry stone fountain, a tall advertising totem carrying a glowing holographic billboard, and a few low steps. *Remove the open paving.* |
-| `road_tile` | `one stretch of roadway ONLY` — the wet dark asphalt roadway with its glowing cyan-white lane markings, a painted bus lane, two round cast-iron manhole covers, and the raised concrete kerb edges along both sides. *Remove the lamp post too: it would repeat on every path hex.* |
+| ~~`road_tile`~~ | *retired 2026-12, model and reference deleted* — the recorded prompt was `one stretch of roadway ONLY` (wet dark asphalt, glowing cyan-white lane markings, a painted bus lane, two round cast-iron manhole covers, raised concrete kerbs). The roadway is no longer an authored tile at all: see "The roadway" above. |
 | `street_lot_utility` | `one cleared street-level utility lot` — the flat paved lot surface with exposed utility covers and ducting, the grey transformer box, the wooden cable spools, and the orange safety barriers |
 
 Two lots have **no concept art**, so their references were drawn from the procedural builders'
@@ -164,8 +175,7 @@ normal.
 
 A `flat_normals` tile is fully lit *by construction*, so a surface whose concept is **dark wet
 asphalt** bounces pale and out-shines the buildings. `"albedo_tint"` trims it back to its own value
-without touching any other tile: `road_tile` and `street_lot_crosswalk` carry
-`Color(0.60, 0.62, 0.66)` / `Color(0.74, 0.76, 0.80)`.
+without touching any other tile: `street_lot_crosswalk` carries `Color(0.74, 0.76, 0.80)`.
 
 ## The width cap: a flat tile is sized by its FOOTPRINT
 
@@ -218,16 +228,21 @@ showed up in game as a flat grey hex ringing each block (only the skyscraper bas
 
 | Foundation | Used by | Painted with |
 |---|---|---|
-| `block_foundation` | BLOCKED landmarks | triplanar `uc_plaza_paving`, near-white tints |
+| `block_foundation` | BLOCKED landmarks | triplanar `uc_plaza_paving`, **street-value tints** (see note) |
 | `street_foundation` | districts and street lots | the same paving, but **street-value** tints |
-| `road_foundation` | the path | `urban_repaired_asphalt` |
+| `road_tile` | the path hex GROUND (the sidewalk) | the same paving, **street-value** tints |
 
-`street_foundation` is deliberately much darker than `block_foundation`: a district hex is *street*,
-and the near-white plaza tints made the whole map read as one washed-out paved sheet. It also carries
-the **buildable-ground cue** in those tints — very slightly green inside the 2-hex build band, very
-slightly cool outside it, with a clearly green kerb ring at the rim. **All three sets of tints must
-stay near white where the texture should read at its own value** (see the trap above): reuse the
-procedural street palette and the paving multiplies down to near-black.
+**The two paved foundations must sit at the SAME value (2026-12).** `block_foundation` used to carry
+**near-white** tints so the paving read "at its own value" — which made every BLOCKED (skyscraper)
+hex roughly **twice** as bright as a district hex, so the board read as though the light were
+confined to the skyscraper tiles. The user's report: *"the skyscrapers have much more well lit hexes,
+the lighting should be organic and not limited to the hexes."* `block_foundation`'s tints are now at
+the street foundation's value, and what distinguishes a plaza is its **kerb band, paving band and rim
+planters** — *shape, not brightness*. **Never re-raise one foundation's tints above the other's.**
+`street_foundation` still carries the **buildable-ground cue** in its tints — very slightly green
+inside the 2-hex build band, very slightly cool outside it, with a clearly green kerb ring at the rim.
+**Every foundation's tints multiply the paving texture, so reusing the procedural street palette
+instead makes the paving multiply down to near-black** — pick the tint by target VALUE, not by feel.
 
 ## Tile spread — a PAIR is allowed, a run of three is not
 

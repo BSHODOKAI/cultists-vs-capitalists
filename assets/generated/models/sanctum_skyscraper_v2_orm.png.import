@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bratfpam6ae0e"
-path="res://.godot/imported/sanctum_compound_v2_texture_20250901_orm.png-a55773d6bb165fa79720a1825daa2000.ctex"
+uid="uid://cpb00nqrbcdes"
+path="res://.godot/imported/sanctum_skyscraper_v2_orm.png-164ed42b048edac3136dcac4366c7c03.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/generated/models/sanctum_compound_v2_texture_20250901_orm.png"
-dest_files=["res://.godot/imported/sanctum_compound_v2_texture_20250901_orm.png-a55773d6bb165fa79720a1825daa2000.ctex"]
+source_file="res://assets/generated/models/sanctum_skyscraper_v2_orm.png"
+dest_files=["res://.godot/imported/sanctum_skyscraper_v2_orm.png-164ed42b048edac3136dcac4366c7c03.ctex"]
 
 [params]
 

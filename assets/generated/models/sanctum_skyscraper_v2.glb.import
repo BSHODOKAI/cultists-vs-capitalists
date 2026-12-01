@@ -3,13 +3,13 @@
 importer="scene"
 importer_version=1
 type="PackedScene"
-uid="uid://yn5a2qq582vr"
-path="res://.godot/imported/tile_road_tile.glb-0e8bc9829e97dedbc75ad0086203d334.scn"
+uid="uid://d0ga0urubd10v"
+path="res://.godot/imported/sanctum_skyscraper_v2.glb-9087b9540ca53aeaef2c775e47f7a216.scn"
 
 [deps]
 
-source_file="res://assets/generated/models/tile_road_tile.glb"
-dest_files=["res://.godot/imported/tile_road_tile.glb-0e8bc9829e97dedbc75ad0086203d334.scn"]
+source_file="res://assets/generated/models/sanctum_skyscraper_v2.glb"
+dest_files=["res://.godot/imported/sanctum_skyscraper_v2.glb-9087b9540ca53aeaef2c775e47f7a216.scn"]
 
 [params]
 

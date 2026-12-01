@@ -26,7 +26,6 @@ const FOUNDATION_PAVING_TEX := "res://assets/generated/uc_plaza_paving.png"
 ## Maps chunk_coord (Vector2i) -> Node3D container holding MultiMeshInstance3D layers
 var _chunk_nodes: Dictionary = {}
 var _chunk_material: StandardMaterial3D
-var _road_material: StandardMaterial3D
 var _foundation_material: StandardMaterial3D
 var _last_center_chunk: Vector2i = Vector2i(999999, 999999)
 var is_build_mode_dimmed: bool = false
@@ -44,16 +43,6 @@ func _ready() -> void:
 	_chunk_material = StandardMaterial3D.new()
 	_chunk_material.vertex_color_use_as_albedo = true
 	_chunk_material.roughness = 0.72
-
-	_road_material = StandardMaterial3D.new()
-	_road_material.vertex_color_use_as_albedo = true
-	_road_material.roughness = 0.88
-	# load() rather than preload(): a missing/un-imported texture must degrade to an untextured
-	# road, not turn into a parse error that takes the entire terrain view out of the scene.
-	_road_material.albedo_texture = load("res://assets/generated/urban_repaired_asphalt.png") as Texture2D
-	_road_material.uv1_triplanar = true
-	_road_material.uv1_world_triplanar = true
-	_road_material.uv1_scale = Vector3.ONE * 0.8
 
 	# The authored tiles' plaza base: same triplanar trick as the road (these meshes carry no UVs),
 	# and the same degrade-don't-crash load rule.
@@ -135,7 +124,7 @@ func get_active_biome() -> BiomeData:
 
 
 ## Resolves the exact tile archetype ID for [param hex] given current grid/path/tower state:
-##   • Path hex -> "road_tile"
+##   • Path hex -> "road_tile" (the pavement the carriageway is cut into; PathView lays the road)
 ##   • Blocked (unbuildable) hex -> skyscraper variant ("skyscraper_*")
 ##   • Tower-occupied hex -> cleared street lot ("street_lot_*", buildings removed)
 ##   • Open buildable/urban hex -> urban district ("*_district")
@@ -292,13 +281,12 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 				continue   # GLB vanished between bucketing and build; the foundation still stands
 		else:
 			mesh = _BiomeTileModels.get_tile_mesh(b, arch_id, in_z)
-			if arch_id == "road_tile" or arch_id == "road_foundation":
-				mat = _road_material
-			elif (arch_id == "block_foundation" or arch_id == "street_foundation") \
-					and _foundation_material != null:
-				# Both authored ground bases are painted with the triplanar paving. Their vertex
-				# colours are TINTS near white, never final albedos — see
-				# BiomeTileModels._build_block_foundation for why that matters.
+			if (arch_id == "road_tile" or arch_id == "block_foundation" \
+					or arch_id == "street_foundation") and _foundation_material != null:
+				# Paved ground: the authored tiles' plaza base, and the path hex's pavement (the
+				# sidewalk the carriageway is cut into -- PathView lays the tarmac on top). Both are
+				# painted with the triplanar paving. Their vertex colours are TINTS near white, never
+				# final albedos — see BiomeTileModels._build_block_foundation for why that matters.
 				# `street_foundation` carries the build-zone cue in those tints (a green kerb ring
 				# inside the 2-hex band), so buildable ground still reads as buildable.
 				mat = _foundation_material
