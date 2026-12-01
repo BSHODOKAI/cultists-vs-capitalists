@@ -7,8 +7,13 @@ terrain tiles then shipped through Ziva's AI image-to-3D generator (`generate_3d
 back with surface detail that a Blender build of that size cannot pay for. The Sanctum has now taken
 the same route.
 
-**Shipped:** `res://assets/generated/models/sanctum_compound_v2.glb` — 39,716 tris, one mesh, 4096²
-baked albedo — mounted by `PathView` at `SANCTUM_MODEL_SCALE = 5.30`.
+**Shipped (rebuild 2 — see the last section):**
+`res://assets/generated/models/sanctum_compound_v4.glb` — 39,958 tris, one mesh, a baked albedo plus
+derived normal/ORM — **reproportioned onto the 7-hex union at load** by
+`SanctumModel.normalize_footprint`, so `PathView` mounts it at `SANCTUM_MODEL_SCALE = 1.00` in world
+units.
+
+**Superseded:** `sanctum_compound_v2.glb` (rebuild 1), the walled compound that rebuild 2 replaced.
 
 The Blender compound (`graphics_generation/sanctum/assets/sanctum_compound.glb`) is deliberately
 **kept**: the capture harness still shoots it as the before/after pair, and it is the fallback if
@@ -205,8 +210,100 @@ carries coursed masonry and textured paving, and the road's lane markings run up
 ## Verification
 
 - `tests/test_base_gate_alignment.gd` 3/3 — the gate, the road and the mount agree.
-- Capture harness: `graphics_generation/sanctum/capture_sanctum.tscn`, tag `v62`, which shoots both
+- `tests/test_sanctum_footprint.gd` 6/6 — the mounted model's outline IS the hex union, the raw model
+  fails that same check, nothing overhangs, the height budget holds, it is centred and grounded, and
+  the union profile's own values are sane.
+- Capture harness: `graphics_generation/sanctum/capture_sanctum.tscn`, tag `v64`, which shoots both
   models at the game's light, from eight azimuths, plus the exact in-game camera
-  (`*_ingame_*`). The pair `sanctum_compound_*` vs `sanctum_ai_*` is the before/after.
+  (`*_ingame_*`). The pair `sanctum_compound_*` vs `sanctum_ai_*` is the before/after, and the
+  `sanctum_ai` variant normalizes and surfaces the model first, so it judges what ships.
 - Live board: the compound reads as a landmark at the gameplay zoom, the road meets it, and there is
   no hole under it.
+
+---
+
+# Rebuild 2 — the concept pass, and the constraint the estimator cannot hold
+
+Rebuild 1 was rejected on two counts, both from the player: the compound read as **walled masonry** —
+the single banned form in the cult's vocabulary (`concepts/README.md`: *"the cult does not build walls
+— it occupies infrastructure and ropes it off with a knee-high kerb and a pipe railing"*) — and there
+was **no entrance to align the road to**, so the path left through whatever happened to face it.
+
+## The concepts
+
+Six new concepts were generated at the true 7-hex footprint and filed in
+`graphics_generation/concepts/sanctum_v3/` (prompts verbatim in its `README.md`). Two were taken to
+model: `a_sigil_totem` -> `v3` (a tarpaulin over the dug shaft, no wall) and `sanctum_v3_f_hex_slab`
+-> `v4`, the same vocabulary with the hexagon explicit. **v4 is what ships.**
+
+## What the generator cannot do, measured twice
+
+Both models were measured against the union of the seven base hexes. Neither has a hex plan:
+
+| take | shortest : longest radial reach |
+|---|---|
+| `v3` | **1.96x** |
+| `v4` | **1.91x** |
+| the 7-hex union itself | 1.14x |
+
+An image-to-3D estimator rebuilds an organic silhouette from one three-quarter painting: it does not
+preserve a plan, and no amount of prompting in the reference changes that. There is also no scale that
+fits — matched at its widest the model leaves a crescent of its own plot bare, and filled to its
+narrowest it overhangs a full unit onto the neighbouring hexes. It arrives 2.13 u tall against the
+1.45 budget, too.
+
+## So the plan is IMPOSED
+
+`scripts/world/sanctum_model.gd` (`class_name SanctumModel`) reproportions the model at load, before
+anything reads it:
+
+1. **Radially** about the plan centre: every vertex's radius is scaled by `union_r(theta) /
+   model_r(theta)`, so the outline becomes the union's own scalloped shape and nothing overhangs.
+   Azimuths survive the warp, which is what keeps a bearing measured on the raw model meaningful
+   afterwards — and therefore keeps the gate mount meaningful.
+2. **Vertically** by one uniform factor to `TARGET_HEIGHT = 1.45`. Squashing was the player's call,
+   against raising `TOWER_MAX_HEIGHT`: the cap binds because `path_hexes[0]` is the leak point, so
+   enemies arrive *at* the base and a tall landmark would hide them.
+3. **Grounded** at Y = 0 and centred on the base hex, baked into a fresh `ArrayMesh` hung as a
+   `MeshInstance3D` named `SanctumFootprint`. The GLB's own nodes are **hidden, not freed**, so the
+   original geometry is still there to measure against.
+
+`FOOTPRINT_FILL = 0.97` keeps a hairline inside the plot so no neighbouring tile can be touched by a
+rounding error. The union's own profile, for the record: **2.646 u** at its outer corners, **1.96 u**
+at the notches where two outer hexes meet — a 1.35x ratio. The 7-hex plot is a **scalloped outline,
+not a clean hexagon**, and the compound's kerb now follows it.
+
+## The entrance, measured
+
+The gate on a low compound is a **gap in its kerb**, not a recess in a rampart, so the tool that finds
+it slices the model in a band only the kerb occupies and counts vertices per azimuth:
+
+| azimuth | vertices in the kerb band |
+|---|---|
+| 85 deg | **11** |
+| 90 deg | 88 |
+| every other azimuth | 200-900 |
+
+`SANCTUM_GATE_MODEL_DEG = 86.0`. The mount stays **derived** (`PathView.get_sanctum_mount_rotation()`),
+so the gate lands on `BASE_EXIT_DIR` (+60 deg) exactly and `tests/test_base_gate_alignment.gd` passes
+3/3. Confirmed visually in the game-camera capture: the kerb breaks at the compound's
+bottom-centre-right with a plank ramp leading down — world azimuth 60, which is where the road leaves.
+(A +Y rotation of +26 deg moves a bearing *down* by 26 deg, so model 86 deg -> world 60 deg.)
+
+## Traps, rebuild 2
+
+1. **A geometry bug can express itself as a HANG, not an error.** The first union profile was a
+   hand-written ray/polygon clip that returned **0 for every azimuth**. Nothing failed: the profile
+   still had 360 entries, so every size check passed. The damage was downstream — `k` became 0, every
+   normal became NaN, and `add_surface_from_arrays` on that geometry *never returned*. The symptom was
+   a headless run that timed out with **no output at all**, which reads like an infrastructure problem.
+   `test_06` now asserts the profile's own values (a 2.646-u peak, a ~1.96-u notch), which is the
+   check that would have named it in milliseconds.
+2. **The editor's file writes are asynchronous.** An `edit_file` batched into the same response as a
+   run does not take effect for that run. Edit, then run in a later response.
+3. **The capture harness has to normalize too.** A capture of the raw GLB judges a plan the game never
+   draws — the same trap as shooting an asset at a facing the game never uses. The `sanctum_ai`
+   variant now normalizes and surfaces the model before its first frame.
+4. **`generate_3d_model` needs an already-imported reference PNG**, and `generate_image` references are
+   capped at **1.5 MB base64**, so the concept PNGs had to be filed alongside as compressed
+   `_refs/*.jpg`.

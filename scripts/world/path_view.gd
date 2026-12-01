@@ -11,36 +11,36 @@ const _Theme = preload("res://scripts/core/visual_theme_data.gd")
 const _PathConstants = preload("res://scripts/path/path_constants.gd")
 ## The Sanctum compound model -- the AI-authored (image-to-3D) rebuild, out of the same pipeline the
 ## terrain tiles ship from. Prompts, measurements and the traps: `graphics_generation/sanctum/
-## AI_REBUILD.md`.
+## AI_REBUILD.md` and `graphics_generation/concepts/sanctum_v3/README.md`.
 ##
 ## Shared with TerrainView, which must know whether it is importable before deciding the base hexes'
 ## ground tile. Unlike the Blender compound this replaced, whose platform WAS the exact 7-hex outline,
-## the generated model's outline is irregular -- its narrowest radial reach is a third of its widest --
-## so it can no longer stand in for the ground. The base hexes draw their own street-lot tiles now and
-## the model stands on them; see TerrainView.get_hex_tile_archetype.
-const SANCTUM_GLB_PATH = "res://assets/generated/models/sanctum_compound_v2.glb"
+## the generated model arrives with an irregular, oval plan -- measured at 1.91x between its shortest
+## and longest radial reach -- so it can neither stand in for the ground nor simply be scaled onto it:
+## matched at its widest it leaves a crescent of its own plot bare, and filled to its narrowest it
+## overhangs a full unit onto the neighbouring hexes. `SanctumModel.normalize_footprint` REPROPORTIONS
+## it onto the union instead. The base hexes still draw their own street-lot tiles; see
+## TerrainView.get_hex_tile_archetype.
+const SANCTUM_GLB_PATH = "res://assets/generated/models/sanctum_compound_v4.glb"
 
-## The generated model measures 0.993 x 0.868 across and 0.274 tall, already grounded at Y = 0 and
-## centred on its origin. This scale puts its tallest point at 1.45 -- just under
-## `HexMath.TOWER_MAX_HEIGHT = 1.5`, which binds here because the base hex is where enemies arrive and
-## a tall landmark would hide them -- and its footprint at 5.26 x 4.60 against the 5.5-wide reserved
-## footprint, so it fills the court without overhanging the ground it stands on.
-const SANCTUM_MODEL_SCALE := 5.30
+## The model is normalized into WORLD units at load -- footprint on the 7-hex union, height at 1.45,
+## grounded at Y = 0 and centred on the base hex -- so the mount scale is 1. This constant survives as
+## a taste knob and because the capture harness reads it; it is no longer a measurement.
+const SANCTUM_MODEL_SCALE := 1.00
 
 ## Which way the model's DOORWAY faces, in Godot XZ degrees, BEFORE the mount rotation below.
 ##
-## MEASURED, and the measurement is subtler than it looks. `measure_gate.gd` finds the compound's
-## recessed FRONT: a 55-degree shallow arc running 65..120 deg. That arc is a low rampart with an
-## apron, NOT the doorway, and the doorway sits at the arc's TRAILING edge, at 120 deg. Aiming the road
-## at the arc's centre (92.5) put the road BESIDE the arch instead of through it -- which is exactly
-## what the player reported: "the gate lines up with the opening of the road, otherwise it looks off".
-## Confirmed by eye from the in-game view at a 30 deg mount: the arch reads at the lower-left of the
-## compound while the road exits from the bottom, a gap of about 30 deg.
+## MEASURED off the asset, and re-measured for EVERY rebuild: a regenerated compound puts its gate
+## wherever the generator felt like it, and nothing in the test suite can catch a stale value here.
+## tests/test_base_gate_alignment.gd reads this constant and checks it against the road, so it proves
+## the SET agrees, never that the number is right. Re-run
+## `graphics_generation/sanctum/sources/measure_gate.gd` -- whose band is tuned per model, since a low
+## compound's opening is a gap in its kerb, not a recess in a rampart -- and then look at the
+## harness's `*_ingame_*` capture, which is the measurement that counts.
 ##
-## Nothing in the test suite can catch a stale value here: tests/test_base_gate_alignment.gd reads this
-## constant and checks it against the road, so it verifies that the SET agrees, never that the number
-## is right. Re-run the measurement tool AND look at the harness's `*_ingame_*` capture.
-const SANCTUM_GATE_MODEL_DEG := 120.0
+## The footprint normalization does NOT move it: `SanctumModel` warps RADIALLY about the plan centre,
+## so every azimuth is preserved and a bearing read off the raw model still holds after the warp.
+const SANCTUM_GATE_MODEL_DEG := 86.0
 
 ## Surface maps for the model, derived from its own albedo with the TILE pipeline's tool
 ## (`graphics_generation/biome_tiles/sources/derive_tile_maps.gd`, same NORMAL_STRENGTH and roughness
@@ -48,8 +48,8 @@ const SANCTUM_GATE_MODEL_DEG := 120.0
 ## the "the walls are very plain, there's no depth to the texture" report: with no normal map a wall is
 ## a flat slab. It is also half of why the compound read bright -- a surface with no relief takes the
 ## key light uniformly.
-const SANCTUM_NORMAL_MAP := "res://assets/generated/models/sanctum_compound_v2_texture_20250901_normal.png"
-const SANCTUM_ORM_MAP := "res://assets/generated/models/sanctum_compound_v2_texture_20250901_orm.png"
+const SANCTUM_NORMAL_MAP := "res://assets/generated/models/sanctum_compound_v4_texture_20250901_normal.png"
+const SANCTUM_ORM_MAP := "res://assets/generated/models/sanctum_compound_v4_texture_20250901_orm.png"
 
 ## Pushed above the tiles' 1.0 (they set `normal_scale = 1.0`): this model's walls carry far less
 ## painted detail for the Sobel to bite on than a district tile does, so the derived relief needs the
@@ -182,6 +182,14 @@ func _build_markers() -> void:
 			# best angle -- 15 deg off its 45 deg axis, against 30 deg for a mount ignoring the path --
 			# so aligning with the path costs the read nothing. `SANCTUM_GATE_MODEL_DEG` above holds
 			# the half that comes from the asset; tests/test_base_gate_alignment.gd asserts the set.
+			# The plan is IMPOSED before anything reads the model. The image-to-3D estimator rebuilds
+			# an organic silhouette from one 3/4 painting and does not preserve a plan -- two takes
+			# measured 1.91x and 1.96x between shortest and longest radial reach against the 7-hex
+			# union's 1.14x -- so the compound is warped onto the union and squashed into the height
+			# budget here. Azimuths survive the warp, which is what keeps the mount below meaningful:
+			# it still aims the gate the generator cut at the direction the road leaves through.
+			if not SanctumModel.normalize_footprint(sanctum):
+				push_error("Sanctum footprint normalization failed for %s." % sanctum_path)
 			sanctum.scale = Vector3.ONE * SANCTUM_MODEL_SCALE
 			sanctum.rotation.y = get_sanctum_mount_rotation()
 			apply_sanctum_surface(sanctum)
@@ -200,15 +208,25 @@ func _build_markers() -> void:
 			# not a wash over the compound. Shadows stay off: three shadow-casting omnis cost far more
 			# than they earn here.
 			var inv_scale: float = 1.0 / SANCTUM_MODEL_SCALE
+			# Positioned in POLAR coordinates off the plan centre, relative to the gate bearing, so a
+			# re-measured gate drags its lantern with it instead of leaving it in the middle of the
+			# court -- which is exactly what three hand-typed offsets did once already.
+			var gate_rad: float = deg_to_rad(SANCTUM_GATE_MODEL_DEG)
+			var gate_dir := Vector3(cos(gate_rad), 0.0, sin(gate_rad))
+			var back_rad: float = gate_rad + deg_to_rad(150.0)
+			var back_dir := Vector3(cos(back_rad), 0.0, sin(back_rad))
 			# The gate lantern, on the pier beside the opening the road runs in through.
 			_add_sanctum_light(sanctum, "SanctumGateLight",
-				Vector3(-1.19, 0.95, 2.27) * inv_scale, 1.9, 2.4, 1.7)
-			# A ring lantern over the left of the court.
+				(gate_dir * 1.75 + Vector3(0.0, 0.95, 0.0)) * inv_scale, 1.9, 2.4, 1.7)
+			# A ring lantern inside the court, under the tarpaulin.
 			_add_sanctum_light(sanctum, "SanctumCourtLight",
-				Vector3(-2.19, 0.95, 1.15) * inv_scale, 1.2, 2.6, 1.5)
-			# Under the lean-to, over the stair shrine.
-			_add_sanctum_light(sanctum, "SanctumShrineLight",
-				Vector3(-1.60, 0.95, -1.40) * inv_scale, 1.7, 2.2, 1.7)
+				(back_dir * 1.25 + Vector3(0.0, 0.95, 0.0)) * inv_scale, 1.2, 2.6, 1.5)
+			# The one light in the game that is NOT warm: the shaft the cult dug down to, throwing the
+			# cult's own eldritch violet (DESIGN_BIBLE §6 -- Revealed purple, Void violet) up out of
+			# the dark. The concept has the glow rising from the shaft floor, and it is what makes the
+			# compound legible as the player's from the far end of the board.
+			_add_sanctum_light(sanctum, "SanctumShaftLight",
+				Vector3(0.0, 0.30, 0.0) * inv_scale, 1.5, 2.2, 1.4, Color(0.62, 0.38, 1.0))
 			base_pedestal.hide()
 
 	var base_lbl := Label3D.new()
@@ -248,11 +266,13 @@ func _build_markers() -> void:
 	_spawn_marker.add_child(spawn_lbl)
 
 
+## Adds one of the compound's lanterns. Warm by default -- the compound is lit by sodium lamps and
+## votive candles -- and the only caller that passes another tint is the shaft's eldritch violet.
 func _add_sanctum_light(parent: Node3D, light_name: String, pos: Vector3, energy: float,
-		omni_range: float, attenuation: float) -> void:
+		omni_range: float, attenuation: float, tint: Color = Color(1.0, 0.62, 0.28)) -> void:
 	var light := OmniLight3D.new()
 	light.name = light_name
-	light.light_color = Color(1.0, 0.62, 0.28)
+	light.light_color = tint
 	light.light_energy = energy
 	light.omni_range = omni_range
 	light.omni_attenuation = attenuation

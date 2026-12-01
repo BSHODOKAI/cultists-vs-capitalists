@@ -8,7 +8,7 @@ extends Node3D
 ## Bump BUILD_TAG each time the model changes so captures never overwrite — and never get
 ## confused with — an earlier revision. (view_image caches by path.)
 
-const BUILD_TAG := "v63"
+const BUILD_TAG := "v64"
 
 ## Per-variant framing. The generated model is authored at about a fifth of the game's scale and
 ## PathView mounts it rotated, so its entry carries the size and the mount the game actually uses:
@@ -32,6 +32,7 @@ func _variants() -> Dictionary:
 			"scale": PathView.SANCTUM_MODEL_SCALE,
 			"mount_rad": PathView.get_sanctum_mount_rotation(),
 			"surface": true,
+			"normalize": true,
 		},
 	}
 
@@ -81,6 +82,15 @@ func _ready() -> void:
 		var model: Node3D = packed.instantiate() as Node3D
 		add_child(model)
 		model.scale = Vector3.ONE * float(cfg["scale"])
+		if bool(cfg.get("normalize", false)):
+			# The game warps the generated model onto the 7-hex union before it draws it, so a capture
+			# of the raw GLB is a capture of an asset that never ships -- and it would show the
+			# generator's oval plan rather than the hexagon the player sees. Same rule as the surface
+			# below, and the same rule as the mount: judge what the game actually draws.
+			if not SanctumModel.normalize_footprint(model):
+				push_error("capture: normalize_footprint refused %s" % String(cfg["path"]))
+			print("  normalized the footprint onto the 7-hex union (%d tris)"
+				% (model.find_child("SanctumFootprint", true, false) as MeshInstance3D).mesh.get_surface_count())
 		if bool(cfg.get("surface", false)):
 			# The game does not draw the raw GLB: PathView tints it and hangs its derived normal/ORM
 			# on it. Judging the untinted, map-less model here would be judging an asset that never
