@@ -20,7 +20,7 @@ const _HexMath = preload("res://scripts/core/hex_math.gd")
 const _TowerView = preload("res://scripts/world/tower_view.gd")
 const _TowerInstance = preload("res://scripts/towers/tower_instance.gd")
 
-const BUILD_TAG := "tower_v11"
+const BUILD_TAG := "tower_v17"
 ## Draw +X (red), +Y (blue) and +Z (green) poles on the first state of the first tower, so an anchor can
 ## be read off the render instead of guessed — a tower's local axes are not obvious from the GLB's numbers.
 const SHOW_AXES := false
@@ -55,6 +55,21 @@ const TOWERS: Array = [
 			["rigT4", ["deeper_harmony", "bullhorn_array", "jammer_choir"]],
 			["riteT3", ["deeper_harmony", "the_song_is_billed"]],
 			["riteT4", ["deeper_harmony", "the_song_is_billed", "unspoken_receipts"]],
+		],
+	},
+	{
+		"id": "the_congregation",
+		"tag": "congregation",
+		"aim": false,
+		"states": [
+			["t1", []],
+			["t2", ["bigger_flock"]],
+			["revT3", ["bigger_flock", "devoted"]],
+			["revT4", ["bigger_flock", "devoted", "martyrs_chorus"]],
+			["rigT3", ["bigger_flock", "picket_line"]],
+			["rigT4", ["bigger_flock", "picket_line", "union_strike"]],
+			["riteT3", ["bigger_flock", "paid_in_flesh"]],
+			["riteT4", ["bigger_flock", "paid_in_flesh", "audit_of_the_flock"]],
 		],
 	},
 ]

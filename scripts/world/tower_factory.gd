@@ -56,7 +56,9 @@ func remove_tower_view(tower_id: int) -> void:
 		views.erase(tower_id)
 
 
-func update_all_statuses(delta: float = 0.0) -> void:
+## [param delta] drives the aim; [param idle_delta] drives the ambient idle motion, which is
+## pause-aware but not speed-scaled. Omit [param idle_delta] and the aim clock is used for both.
+func update_all_statuses(delta: float = 0.0, idle_delta: float = -1.0) -> void:
 	for tv: TowerView in views.values():
 		if is_instance_valid(tv):
-			tv.update_combat_status(delta)
+			tv.update_combat_status(delta, idle_delta)

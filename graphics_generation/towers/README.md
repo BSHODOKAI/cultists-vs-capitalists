@@ -1,13 +1,18 @@
 # towers/ — authored cult tower assets
 
 The **authored 3D cult towers**: the pipeline, the record, and the verification harnesses.
-Started with the **Hexed Nail Gun**, then the **Chanting Choir**; the remaining nine towers follow the
-same shape.
+Started with the **Hexed Nail Gun**, then the **Chanting Choir**, then **The Congregation**; the
+remaining eight towers follow the same shape.
 
 **Entry point for authoring one: the `create-tower-asset` skill**
 (`.ziva/skills/create-tower-asset/SKILL.md`). It carries the budgets, the base+module contract, the
 pipeline and the traps. The general per-asset skill is `create-3d-asset`; the identical pipeline for
 terrain is `create-biome-tile`.
+
+**Idle animation is a separate, view-layer feature on top of these assets** — the base sway, the bell
+swings, the siren turning, and the Hexed Nail Gun's sweep: `scripts/world/tower_idle_animation.gd`,
+recorded in [`../idle/README.md`](../idle/README.md). A new tower needs one row in that table (and a
+module's `at` anchor doubles as the hinge it swings about).
 
 ## What ships for one tower
 
@@ -89,6 +94,37 @@ base's **1.000**, for two structural reasons worth not re-litigating:
 What a player reads on those branches is added **mass** — a bigger cracked bell with wraiths, a chained
 ledger heap with receipt tape — and, for the Choir, the member figures the nodes add to the model. Judge
 it on `capture_tower`'s per-state plates, not on the top number alone.
+
+**The Congregation**
+
+| | |
+|---|---|
+| Base fit | scale **1.291** → height **0.795**, half-diag 0.887 on the AABB (**WIDTH-CAPPED**; the real verts reach **0.701**, well inside the 0.866 apothem) |
+| Growth ladder | T1/T2/T3 **0.795** → Revealed T4 **0.900** / Rigged T4 **1.000** / Rite T4 **0.795** |
+| Widest state | Rigged T4 half-diag 0.921 on the AABB; real reach 0.72 — inside the hex flat |
+| Triangles | 39,896 base; ~40k per module |
+| Render | mean RGB ≈ (0.246, 0.164, 0.145), **R/B ≈ 1.73** — the warmest of the three, matching a rust-red robed crowd |
+| Lighting | same read out of `main.tscn` as the other two |
+
+### The Congregation is the only WIDTH-CAPPED base — and its ladder therefore grows sideways
+
+A ring of seven figures plus a salvaged bus shelter is a **wide** model, so at `fit_radius` 0.83 the
+**width** binds and the base lands at **0.795** against a 1.00 target (the fit itself prints
+`WIDTH-CAPPED`). That is a design consequence, not a defect: the Congregation is the roster's only
+*crowd*, and a low wide mass is what a crowd looks like. But it means the ladder cannot grow the way
+the Nail Gun's and the Choir's do — the base already fills the hex, so a module at the perimeter has
+little height left to spend. Measured: **0.795 → 0.795 (T2, T3) → 0.900 / 1.000 / 0.795**.
+
+Two things follow, and both are worth doing for the next wide tower:
+
+- **Measure the base's azimuthal occupancy; do not eyeball it.** 24 sectors × the ground-band max
+  radius off the *fitted* mesh shows the kneeling ring occupies azimuth ~7–180° and the shelter
+  ~200–340°, leaving genuine empty gaps at **~37°, ~187° and ~352°**. Every one of the seven anchors
+  came from that table — then was checked on a plate.
+- **In the camera's NEAR half, a tall module occludes the pulpit.** The camera looks from azimuth 45,
+  so a 1.0-tall module near the front covered the preacher outright (measured on the v13 plate). The
+  tall module ends up on the far side; only the low ones stand near. `authored_tower_models.gd` records
+  which branch owns which slot and why.
 
 ### Surface maps: the shipped normal/ORM resolution is **512**
 
@@ -220,6 +256,22 @@ Turning is driven off `_process` wall-clock (scaled by `SimClock.speed_multiplie
     anchor here was set from a render with `SHOW_AXES := true`, and the widest state still only reaches
     **0.716**.
 
+### Traps The Congregation hit (all real)
+
+16. **A 768² take can be too big to pass as a `reference_images` INPUT.** The node concepts reference
+    the chosen base take, and that input is capped at **1,500,000 base64 chars**: the base take is
+    1,147,032 bytes → **1,529,376** chars, so all seven node calls failed at once while the sibling take
+    (1,448,697) passed. Fix by **downscaling the reference to 512²** (`Image.load_from_file` →
+    `resize(512, 512, INTERPOLATE_LANCZOS)` → `save_png`) and pointing every node call at that copy.
+    Also recorded in the `create-tower-asset` skill §3.
+17. **Re-running `render_icons` rewrites EVERY registered tower's icon**, so authoring one tower leaves
+    byte-churn on the others' tracked icons. Restore the untouched ones (`git checkout --`) rather than
+    committing churn — the render is deterministic, so nothing is lost.
+18. **A WIDTH-CAPPED base cannot be "made taller" by raising `target_height`.** When the width binds,
+    the scale is fixed by the width cap and the height is whatever falls out (0.795 here). The only
+    levers are a narrower model or a larger `fit_radius`; check the `WIDTH-CAPPED` flag in the boot line
+    before assuming the ladder has room.
+
 ## Status
 
 - **Hexed Nail Gun — authored.** Base + all 7 module GLBs, derived maps, rendered icon, **13 guard
@@ -229,6 +281,13 @@ Turning is driven off `_process` wall-clock (scaled by `SimClock.speed_multiplie
   **No aim** — a multi-horn ring of choristers has no muzzle. Its **chorister count is the model's own
   readout of the tower's data**: three in the base (`starting_members = 3`), +2 on `deeper_harmony`, +1 on
   each Rite node, so the choir a player can count is the choir the damage is computed from.
+- **The Congregation — authored.** Base + all 7 module GLBs, derived maps, rendered icon, covered by the
+  same 13 guard tests. **No aim** (there is no muzzle: the preacher's raised arms are not a barrel, and
+  rotating a ring of kneeling figures would read as the crowd sliding round the hex). Its **flock's
+  posture is the branch readout** — the Rigged module puts four cultists **on their feet** as a picket
+  line, which is why that module legitimately carries figures while no other node does. Base is the
+  pipeline's only **width-capped** one (0.795 tall); see the ladder note above. Concept record and
+  prompts: `concepts/towers/the_congregation/`.
 - **Superseded takes are REMOVED, not archived in place.** Once the `_2` takes were verified, the four
   first `tower_chanting_choir_{deeper_harmony,dissonant_hymn,the_song_is_billed,unspoken_receipts}.glb`
   takes, their `_texture_20250901.png`, their `tower_mod_ref_*` inputs and the working `choir_*` concept

@@ -13,6 +13,8 @@ const _UpgradeNode = preload("res://scripts/towers/upgrade_node.gd")
 const _Theme = preload("res://scripts/core/visual_theme_data.gd")
 const _PlaceholderModels = preload("res://scripts/world/placeholder_models.gd")
 const _AuthoredTowerModels = preload("res://scripts/world/authored_tower_models.gd")
+const _AuthoredBlockerModels = preload("res://scripts/world/authored_blocker_models.gd")
+const _TowerIdleAnimation = preload("res://scripts/world/tower_idle_animation.gd")
 
 const TOWER_LETTERS: Dictionary = {
 	"hexed_nail_gun": "N",
@@ -40,6 +42,12 @@ var _status_label: Label3D
 var _channel_ring: MeshInstance3D
 var _channel_ring_mat: StandardMaterial3D
 var _blocker_container: Node3D
+## Blocker HP text, deliberately OUTSIDE the tokens it labels: a token is scaled by its idle breath,
+## and a Label3D that inherited that scale would pulse in size every few seconds.
+var _blocker_label_container: Node3D
+## The Martyr's Chorus wraiths: one token per active ghost, so a branch effect that used to be
+## simulation-only (and therefore invisible) is legible on the board.
+var _ghost_container: Node3D
 var _last_status_text: String = ""
 
 ## Authored (image-to-3D) tower visuals, when the tower has a registered base GLB. The base is one
@@ -48,6 +56,9 @@ var _last_status_text: String = ""
 var _authored_base: MeshInstance3D
 var _module_container: Node3D
 var _module_nodes: Dictionary = {}      # upgrade node id -> MeshInstance3D
+## upgrade node id -> { pivot: Node3D, at: Vector3 }. A module's mesh is baked in the TOWER's local
+## space, so it needs a pivot at its own anchor to swing about its bracket rather than the hex centre.
+var _module_motion: Dictionary = {}
 ## Branch legibility, authored path: a small emissive ring at the tower's foot tinted with the
 ## branch colour. The procedural path says "branch" by tinting its whole accent mesh, which cannot be
 ## done here -- the authored material is SHARED by every instance of the type, so tinting it would
@@ -67,9 +78,26 @@ var _aim_forward_rad: float = 0.0
 ## False for a tower with no front to point; `set_aim_world_position` is then a no-op.
 var _aim_enabled: bool = false
 var _target_yaw: float = 0.0
+## The servo's own heading, radians; [_scan_yaw] rides on top of it. Kept separate from
+## [_model_root]'s rotation so the idle sweep can never be mistaken for -- or fight -- the aim.
+var _aim_yaw: float = 0.0
 
 ## Degrees per second the emplacement traverses. Heavy and deliberate, not a turret snap.
 const AIM_TURN_RATE_DEG: float = 220.0
+
+# --- Idle motion (see [TowerIdleAnimation]) ----------------------------------
+## Accumulated wall clock for the idle loops.
+var _idle_t: float = 0.0
+## Per-tower phase, from the hex, so no two towers on the board breathe in unison.
+var _idle_phase: float = 0.0
+## Wall clock since the tower last aimed at something: the sweep waits out this long before engaging,
+## so a tower that is actually shooting is never also scanning.
+var _since_aim: float = 0.0
+var _scan_phase: float = 0.0
+## 0..1 envelope that ramps the sweep in when the gun goes idle and out when it takes a target, so the
+## sweep never snaps on or off mid-swing.
+var _scan_env: float = 0.0
+var _scan_yaw: float = 0.0
 
 
 func setup(inst: TowerInstance, theme: VisualThemeData = null) -> void:
@@ -79,6 +107,7 @@ func setup(inst: TowerInstance, theme: VisualThemeData = null) -> void:
 		theme_data = _Theme.new()
 
 	global_position = _HexMath.hex_to_world(inst.hex, 0.0)
+	_idle_phase = _TowerIdleAnimation.phase_for_hex(inst.hex)
 	_build_visuals()
 	refresh_from_instance()
 
@@ -134,6 +163,14 @@ func _build_visuals() -> void:
 	_blocker_container = Node3D.new()
 	_blocker_container.name = "Blockers"
 	add_child(_blocker_container)
+
+	_ghost_container = Node3D.new()
+	_ghost_container.name = "Ghosts"
+	add_child(_ghost_container)
+
+	_blocker_label_container = Node3D.new()
+	_blocker_label_container.name = "BlockerLabels"
+	add_child(_blocker_label_container)
 
 	_authored_base = MeshInstance3D.new()
 	_authored_base.name = "AuthoredBase"
@@ -210,6 +247,7 @@ func refresh_from_instance() -> void:
 	if not _aim_enabled:
 		_model_root.rotation.y = 0.0
 		_target_yaw = 0.0
+		_aim_yaw = 0.0
 
 	if tower_instance.branch == _UpgradeNode.Branch.REVEALED:
 		_top_mat.albedo_color = theme_data.branch_revealed_color
@@ -245,8 +283,14 @@ func _sync_modules(tower_id: String) -> void:
 	for node_id: String in _module_nodes.keys():
 		if not registered.has(node_id):
 			var stale: MeshInstance3D = _module_nodes[node_id] as MeshInstance3D
+			var record: Dictionary = _module_motion.get(node_id, {}) as Dictionary
 			_module_nodes.erase(node_id)
-			if is_instance_valid(stale):
+			_module_motion.erase(node_id)
+			# The pivot owns the mesh, so freeing it frees the mesh with it.
+			var pivot: Node3D = record.get("pivot") as Node3D
+			if is_instance_valid(pivot):
+				pivot.queue_free()
+			elif is_instance_valid(stale):
 				stale.queue_free()
 	for node_id: String in ids:
 		var owned: bool = tower_instance.unlocked_upgrade_ids.has(node_id)
@@ -259,13 +303,24 @@ func _sync_modules(tower_id: String) -> void:
 			var mod: Dictionary = _AuthoredTowerModels.get_module(tower_id, node_id)
 			if mod.is_empty():
 				continue
+			var at: Vector3 = mod.get("at", Vector3.ZERO) as Vector3
+			# The mesh is baked at its anchor IN THE TOWER'S SPACE, so the module node itself sits at
+			# the origin and cannot be rotated about its own bracket. A pivot at `at` puts the hinge
+			# where the bracket is, and the mesh hangs off it at -at. Without this, rocking the choir's
+			# bell would swing the whole module around the middle of the hex.
+			var pivot := Node3D.new()
+			pivot.name = "pivot_%s" % node_id
+			pivot.position = at
+			_module_container.add_child(pivot)
 			mi = MeshInstance3D.new()
 			mi.name = "mod_%s" % node_id
+			mi.position = -at
 			mi.mesh = mod.get("mesh") as ArrayMesh
 			if mod.get("material") != null:
 				mi.material_override = mod.get("material") as Material
-			_module_container.add_child(mi)
+			pivot.add_child(mi)
 			_module_nodes[node_id] = mi
+			_module_motion[node_id] = {"pivot": pivot, "at": at}
 		mi.visible = true
 
 
@@ -300,6 +355,8 @@ func set_aim_world_position(world_pos: Vector3) -> void:
 	var dx: float = world_pos.x - global_position.x
 	if absf(dx) < 0.0001 and absf(dz) < 0.0001:
 		return
+	# A real target resets the idle clock, so the sweep only ever runs on a tower that is not shooting.
+	_since_aim = 0.0
 	# Rotating the model root by `yaw` carries its muzzle bearing `a` to `a - yaw`, so training on a
 	# target bearing `t` needs yaw = a - t.
 	_target_yaw = _aim_forward_rad - atan2(dz, dx)
@@ -307,23 +364,86 @@ func set_aim_world_position(world_pos: Vector3) -> void:
 
 ## Visual-only smoothing: consumes wall-clock time, never a simulation tick, and turns the SHORT way
 ## round. The simulation never reads this, so determinism and replays are untouched.
+##
+## Writes [_aim_yaw] rather than the node, and the node is then given [_aim_yaw] + [_scan_yaw]: the idle
+## sweep rides ON TOP of the trained heading, so it can never take the gun off a target.
 func _step_aim(delta: float) -> void:
-	if not _aim_enabled or _model_root == null or delta <= 0.0:
+	if not _aim_enabled or _model_root == null:
 		return
-	var diff: float = wrapf(_target_yaw - _model_root.rotation.y, -PI, PI)
-	var step: float = deg_to_rad(AIM_TURN_RATE_DEG) * delta
-	if absf(diff) <= step:
-		_model_root.rotation.y = _target_yaw
-	else:
-		_model_root.rotation.y += signf(diff) * step
+	if delta > 0.0:
+		var diff: float = wrapf(_target_yaw - _aim_yaw, -PI, PI)
+		var step: float = deg_to_rad(AIM_TURN_RATE_DEG) * delta
+		if absf(diff) <= step:
+			_aim_yaw = _target_yaw
+		else:
+			_aim_yaw += signf(diff) * step
+	_model_root.rotation.y = _aim_yaw + _scan_yaw
 
 
-## Current heading of the emplacement, radians. 0 = as placed.
+## Current heading of the emplacement AS TRAINED, radians. 0 = as placed. The idle sweep is not
+## included: this answers "where is it aiming", which is what the caller asked.
 func get_aim_yaw() -> float:
-	return _model_root.rotation.y if _model_root != null else 0.0
+	return _aim_yaw
 
 
-func update_combat_status(delta: float = 0.0) -> void:
+## Idle motion: the base emplacement, every mounted module and (for The Congregation) the summoned
+## mobs, each on its own period and every one of them offset by this tower's hex phase. Driven by wall
+## clock exactly like the aim is, so it freezes with the game and never touches the simulation.
+func _step_idle(delta: float) -> void:
+	if tower_instance == null:
+		return
+	var tid: String = tower_instance.get_type_id()
+	var animated: bool = _TowerIdleAnimation.is_animated(tid)
+	if not animated and not _TowerIdleAnimation.has_scan(tid):
+		return
+	if delta > 0.0:
+		_idle_t += delta
+		_since_aim += delta
+		_apply_pose(_authored_base, Vector3.ZERO, _TowerIdleAnimation.base_transform(tid, _idle_t, _idle_phase))
+		for node_id: String in _module_motion.keys():
+			var record: Dictionary = _module_motion[node_id] as Dictionary
+			_apply_pose(
+				record.get("pivot") as Node3D,
+				record.get("at", Vector3.ZERO) as Vector3,
+				_TowerIdleAnimation.module_transform(tid, node_id, _idle_t, _idle_phase))
+	_step_scan(tid, delta)
+
+
+## Sets one part's pose. [param at] is the part's rest position: the pose's offset is applied ON TOP of
+## it, so a part with no motion is left exactly where it was authored.
+func _apply_pose(node: Node3D, at: Vector3, pose: Dictionary) -> void:
+	if not is_instance_valid(node):
+		return
+	node.rotation = pose["rotation"] as Vector3
+	node.position = at + (pose["offset"] as Vector3)
+	node.scale = pose["scale"] as Vector3
+
+
+## The idle muzzle sweep: a slow drift across the gun's own front while it has nothing to shoot at,
+## ramped in and out so it never snaps. It writes ONLY [_scan_yaw], which the aim adds to its heading --
+## so a tower that takes a target simply stops scanning and keeps aiming.
+func _step_scan(tid: String, delta: float) -> void:
+	var spec: Dictionary = _TowerIdleAnimation.scan_spec(tid)
+	if spec.is_empty() or not _aim_enabled:
+		_scan_env = 0.0
+		_scan_yaw = 0.0
+		return
+	if delta > 0.0:
+		# Wrapped at the sweep's own period: identical motion, but the phase cannot grow without bound
+		# over a long run.
+		_scan_phase = fposmod(_scan_phase + delta, maxf(0.5, float(spec.get("period", 26.0))))
+		var want: float = 1.0 if _since_aim >= float(spec.get("delay", 2.5)) else 0.0
+		var ramp: float = float(spec.get("ramp_in", 2.5)) if want > _scan_env else float(spec.get("ramp_out", 1.2))
+		_scan_env = move_toward(_scan_env, want, delta / maxf(0.05, ramp))
+	_scan_yaw = _TowerIdleAnimation.scan_yaw(tid, _scan_phase, _scan_env)
+
+
+## [param delta] is the aim's clock (scaled by the game speed, so a tower at 3x trains 3x faster);
+## [param idle_delta] is the ambient clock, which is deliberately NOT speed-scaled -- a sway is
+## wallpaper, not gameplay, and a tower that fidgets three times as fast at 3x reads as a fault. Both
+## are zero while the game is paused. Omit [param idle_delta] and the aim's clock is used.
+func update_combat_status(delta: float = 0.0, idle_delta: float = -1.0) -> void:
+	_step_idle(idle_delta if idle_delta >= 0.0 else delta)
 	_step_aim(delta)
 	if tower_instance == null:
 		return
@@ -376,32 +496,53 @@ func update_combat_status(delta: float = 0.0) -> void:
 	# Sync Congregation blocker visual tokens
 	if tower_instance.get_type_id() == "the_congregation":
 		_sync_blocker_meshes()
+		_sync_ghost_meshes()
 
 
 func _sync_blocker_meshes() -> void:
 	var count: int = tower_instance.active_blockers.size()
-	var blocker_mesh: ArrayMesh = _PlaceholderModels.get_blocker_mesh(tower_instance.branch)
-	while _blocker_container.get_child_count() < count:
+	# Authored mobs first, one model per BRANCH; the procedural cultist token is the fallback the
+	# registry falls back to loudly, so a missing GLB degrades instead of vanishing.
+	var authored: Dictionary = _AuthoredBlockerModels.get_blocker(tower_instance.branch)
+	var blocker_mesh: ArrayMesh
+	var blocker_mat: Material = null
+	if not authored.is_empty():
+		blocker_mesh = authored["mesh"] as ArrayMesh
+		blocker_mat = authored.get("material") as Material
+	else:
+		blocker_mesh = _PlaceholderModels.get_blocker_mesh(tower_instance.branch)
+	while _blocker_container.get_child_count() < count or _blocker_label_container.get_child_count() < count:
 		var bm := MeshInstance3D.new()
 		bm.mesh = blocker_mesh
-		var mat := StandardMaterial3D.new()
-		mat.vertex_color_use_as_albedo = true
-		mat.roughness = 0.5
-		mat.albedo_color = Color.WHITE
-		bm.material_override = mat
+		if blocker_mat != null:
+			# One material shared by every blocker of this branch: it is never tinted per instance.
+			bm.material_override = blocker_mat
+		else:
+			var mat := StandardMaterial3D.new()
+			mat.vertex_color_use_as_albedo = true
+			mat.roughness = 0.5
+			mat.albedo_color = Color.WHITE
+			bm.material_override = mat
+		_blocker_container.add_child(bm)
+		# The HP text is a SIBLING of the token, not its child: the token is scaled by its idle breath,
+		# and a label that inherited that scale would visibly pulse in size every few seconds.
 		var hp_lbl := Label3D.new()
 		hp_lbl.name = "BlockerHpLabel"
 		hp_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		hp_lbl.font_size = 18
 		hp_lbl.pixel_size = 0.0065
-		hp_lbl.position = Vector3(0.0, 0.58, 0.0)
-		bm.add_child(hp_lbl)
-		_blocker_container.add_child(bm)
+		_blocker_label_container.add_child(hp_lbl)
 	while _blocker_container.get_child_count() > count:
 		var last_c: Node = _blocker_container.get_child(_blocker_container.get_child_count() - 1)
 		_blocker_container.remove_child(last_c)
 		last_c.queue_free()
+	while _blocker_label_container.get_child_count() > count:
+		var last_l: Node = _blocker_label_container.get_child(_blocker_label_container.get_child_count() - 1)
+		_blocker_label_container.remove_child(last_l)
+		last_l.queue_free()
 
+	var tid: String = tower_instance.get_type_id()
+	var branch: int = tower_instance.branch
 	var t_sec: float = float(Time.get_ticks_msec()) * 0.001
 	for i in range(count):
 		var b_info: Dictionary = tower_instance.active_blockers[i]
@@ -415,13 +556,23 @@ func _sync_blocker_meshes() -> void:
 		var offset := Vector3(cos(angle) * radius, 0.0, sin(angle) * radius)
 		var node: MeshInstance3D = _blocker_container.get_child(i) as MeshInstance3D
 		node.mesh = blocker_mesh
-		node.global_position = b_world + offset
+		if blocker_mat != null:
+			node.material_override = blocker_mat
+		# Idle: a mob breathes and sways, weighted by its branch, and lurches while it is actually
+		# body-checking something. The per-index phase offsets it from the rest of the ring -- a rank of
+		# mobs swaying in unison looks like one object, not like several cultists.
+		var mob_pose: Dictionary = _TowerIdleAnimation.blocker_transform(
+			tid, branch, is_engaged, _idle_t, _idle_phase + float(i) * 1.7)
+		node.global_position = b_world + offset + (mob_pose["offset"] as Vector3)
+		node.rotation = mob_pose["rotation"] as Vector3
+		node.scale = mob_pose["scale"] as Vector3
 
 		var cur_hp: float = float(b_info.get("hp", 60.0))
 		var max_hp: float = maxf(1.0, float(b_info.get("max_hp", 60.0)))
 		var hp_ratio: float = clampf(cur_hp / max_hp, 0.0, 1.0)
-		var lbl: Label3D = node.get_node_or_null("BlockerHpLabel") as Label3D
+		var lbl: Label3D = _blocker_label_container.get_child(i) as Label3D
 		if lbl != null:
+			lbl.global_position = b_world + offset + Vector3(0.0, 0.58, 0.0)
 			var next_hp_txt: String = "%d/%d" % [ceili(cur_hp), ceili(max_hp)]
 			if lbl.text != next_hp_txt:
 				lbl.text = next_hp_txt
@@ -429,3 +580,51 @@ func _sync_blocker_meshes() -> void:
 				lbl.modulate = Color(1.0, 0.35, 0.35, 1.0).lerp(Color(0.45, 1.0, 0.55, 1.0), hp_ratio)
 			else:
 				lbl.modulate = Color(0.85, 0.95, 0.88, 0.85)
+
+
+## Martyr's Chorus (Revealed T4): every fallen blocker rises as a ghost for 8 s at the hex where it
+## fell. The simulation has always tracked `active_ghosts`; this is the token that makes them visible,
+## drifting, swelling and fading as the timer runs out.
+func _sync_ghost_meshes() -> void:
+	var ghosts: Array = tower_instance.active_ghosts
+	var count: int = ghosts.size()
+	var ghost: Dictionary = _AuthoredBlockerModels.get_ghost()
+	if ghost.is_empty():
+		count = 0
+	while _ghost_container.get_child_count() < count:
+		var gm := MeshInstance3D.new()
+		gm.name = "Ghost"
+		gm.mesh = ghost["mesh"] as ArrayMesh
+		# A DUPLICATE of the template per token: the alpha is animated as it fades, and mutating the
+		# shared material would fade every ghost on the board with it.
+		var mat: StandardMaterial3D = (ghost["material"] as StandardMaterial3D).duplicate() as StandardMaterial3D
+		gm.material_override = mat
+		_ghost_container.add_child(gm)
+	while _ghost_container.get_child_count() > count:
+		var last_c: Node = _ghost_container.get_child(_ghost_container.get_child_count() - 1)
+		_ghost_container.remove_child(last_c)
+		last_c.queue_free()
+	if count == 0:
+		return
+
+	var duration: float = maxf(0.1, tower_instance.get_behavior_param("martyrs_chorus", "ghost_duration", 8.0))
+	var t_sec: float = float(Time.get_ticks_msec()) * 0.001
+	for i in range(count):
+		var g: Dictionary = ghosts[i]
+		var node: MeshInstance3D = _ghost_container.get_child(i) as MeshInstance3D
+		var hex: Vector2i = g.get("hex", tower_instance.hex) as Vector2i
+		var remain: float = clampf(float(g.get("remaining", 0.0)), 0.0, duration)
+		var frac: float = remain / duration
+		# They rise, drift apart a little and swell as they go: a rising shape, not a static prop.
+		var angle: float = float(i) * TAU / float(maxi(1, count))
+		var drift := Vector3(cos(angle) * 0.10, 0.0, sin(angle) * 0.10)
+		var bob: float = sin(t_sec * 2.2 + float(i) * 1.9) * 0.05
+		var rise: float = 0.10 + 0.10 * (1.0 - frac)
+		node.global_position = _HexMath.hex_to_world(hex, rise) + drift + Vector3(0.0, bob, 0.0)
+		node.scale = Vector3.ONE * (0.92 + 0.18 * (1.0 - frac))
+		var mat: StandardMaterial3D = node.material_override as StandardMaterial3D
+		if mat != null:
+			var col: Color = mat.albedo_color
+			col.a = 0.16 + 0.42 * frac
+			mat.albedo_color = col
+			mat.emission_energy_multiplier = 0.30 + 0.90 * frac

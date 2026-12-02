@@ -96,6 +96,13 @@ For each upgrade node, work out **what physical object carries the tell**. A nod
 an aura ("a faint violet underglow") still needs a *physical* carrier — a nail-charm bundle, a hoop —
 or it cannot be a module at all. The aura rides on top as emissive tint.
 
+⚠️ **A 768² concept can be too big to pass as a `reference_images` input.** The node concepts reference
+the chosen base take, and the tool caps a reference at **1,500,000 base64 chars** — a detailed 768² PNG
+runs ~1.0–1.15 MB → ~1.45–1.53 M chars, so it fails *intermittently*: one take passes, its neighbour
+fails with `reference_images[0] is 1529376 base64 chars; max 1500000`. Fix rather than re-roll:
+downscale the reference to 512² (`Image.load_from_file` → `resize(512, 512, INTERPOLATE_LANCZOS)` →
+`save_png`) and point every node call at that copy. It costs nothing visible and cannot fail.
+
 ⚠️ **Provenance is a hard rule.** Record every prompt verbatim next to the concept
 (`concepts/towers/<id>/README.md`), with the tool args. The original concept prompts for this project
 were lost and had to be reconstructed. Do not repeat that.
@@ -319,7 +326,11 @@ it — place the tower near the camera focus if you want a close look.
    capture to check the sweep.
 9. `render_icons.tscn` → the palette icon.
 10. `run_tests` on `tests/test_authored_tower_models.gd`; then `run_scene` and build one in the game.
-11. Update `graphics_generation/towers/README.md` (the record). This is **art, not data**: do not touch
+11. **Give it an idle entry.** One row in `scripts/world/tower_idle_animation.gd` (`base`, per-module,
+    and a `scan` only if it has a muzzle) — see `graphics_generation/idle/README.md` for the amplitude
+    budget and the capture rig. `tests/test_tower_idle_animation.gd` fails an authored tower with no
+    entry, so a new model cannot ship as the only still thing on the board.
+12. Update `graphics_generation/towers/README.md` (the record). This is **art, not data**: do not touch
     the `.tres` files or `TOWERS.md`.
 
 Registering a tower is **idempotent and additive**: the ten towers not yet authored keep rendering

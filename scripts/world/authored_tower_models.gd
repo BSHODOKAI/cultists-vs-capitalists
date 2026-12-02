@@ -168,6 +168,73 @@ const TOWERS: Dictionary = {
 			},
 		},
 	},
+	"the_congregation": {
+		"glb": "res://assets/generated/models/tower_the_congregation.glb",
+		"albedo": "res://assets/generated/models/tower_the_congregation_texture_20250901.png",
+		"normal": "res://assets/generated/models/tower_the_congregation_normal.png",
+		"orm": "res://assets/generated/models/tower_the_congregation_orm.png",
+		"target_height": 1.00,
+		"fit_radius": 0.83,
+		"yaw": 0.7853981634,
+		## NO `aim_forward_deg`: there is no muzzle. The tower has no weapon -- the preacher's raised
+		## arms are not a barrel, and rotating a ring of kneeling figures would read as the crowd sliding
+		## around the hex.
+		##
+		## The flock's POSTURE is the branch's readout: the RIGGED branch's module adds four cultists
+		## STANDING (a picket line is people on their feet), while Revealed and Rite keep the kneeling
+		## ring. See `graphics_generation/concepts/towers/the_congregation/README.md`.
+		"modules": {
+			"bigger_flock": {
+				"glb": "res://assets/generated/models/tower_the_congregation_bigger_flock.glb",
+				"albedo": "res://assets/generated/models/tower_the_congregation_bigger_flock_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_the_congregation_bigger_flock_normal.png",
+				"orm": "res://assets/generated/models/tower_the_congregation_bigger_flock_orm.png",
+				"height": 0.50, "at": Vector3(0.50, 0.0, -0.03), "yaw": 1.5708,
+			},
+			"devoted": {
+				"glb": "res://assets/generated/models/tower_the_congregation_devoted.glb",
+				"albedo": "res://assets/generated/models/tower_the_congregation_devoted_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_the_congregation_devoted_normal.png",
+				"orm": "res://assets/generated/models/tower_the_congregation_devoted_orm.png",
+				"height": 0.30, "at": Vector3(0.02, 0.40, -0.52), "yaw": 3.1416,
+			},
+			"martyrs_chorus": {
+				"glb": "res://assets/generated/models/tower_the_congregation_martyrs_chorus.glb",
+				"albedo": "res://assets/generated/models/tower_the_congregation_martyrs_chorus_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_the_congregation_martyrs_chorus_normal.png",
+				"orm": "res://assets/generated/models/tower_the_congregation_martyrs_chorus_orm.png",
+				"height": 0.90, "at": Vector3(-0.43, 0.0, 0.25), "yaw": 5.0,
+			},
+			"picket_line": {
+				"glb": "res://assets/generated/models/tower_the_congregation_picket_line.glb",
+				"albedo": "res://assets/generated/models/tower_the_congregation_picket_line_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_the_congregation_picket_line_normal.png",
+				"orm": "res://assets/generated/models/tower_the_congregation_picket_line_orm.png",
+				"height": 0.60, "at": Vector3(0.40, 0.0, 0.40), "yaw": 0.7854,
+			},
+			"union_strike": {
+				"glb": "res://assets/generated/models/tower_the_congregation_union_strike.glb",
+				"albedo": "res://assets/generated/models/tower_the_congregation_union_strike_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_the_congregation_union_strike_normal.png",
+				"orm": "res://assets/generated/models/tower_the_congregation_union_strike_orm.png",
+				"height": 1.00, "at": Vector3(-0.08, 0.0, 0.47), "yaw": 0.0,
+			},
+			"paid_in_flesh": {
+				"glb": "res://assets/generated/models/tower_the_congregation_paid_in_flesh.glb",
+				"albedo": "res://assets/generated/models/tower_the_congregation_paid_in_flesh_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_the_congregation_paid_in_flesh_normal.png",
+				"orm": "res://assets/generated/models/tower_the_congregation_paid_in_flesh_orm.png",
+				"height": 0.48, "at": Vector3(-0.26, 0.0, 0.45), "yaw": 0.7854,
+			},
+			"audit_of_the_flock": {
+				"glb": "res://assets/generated/models/tower_the_congregation_audit_of_the_flock.glb",
+				"albedo": "res://assets/generated/models/tower_the_congregation_audit_of_the_flock_texture_20250901.png",
+				"normal": "res://assets/generated/models/tower_the_congregation_audit_of_the_flock_normal.png",
+				"orm": "res://assets/generated/models/tower_the_congregation_audit_of_the_flock_orm.png",
+				"height": 0.52, "at": Vector3(0.36, 0.0, 0.27), "yaw": 0.7854,
+			},
+		},
+	},
 }
 
 static var _base_cache: Dictionary = {}

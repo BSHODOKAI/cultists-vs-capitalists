@@ -139,14 +139,19 @@ func _process(_delta: float) -> void:
 
 	# Aim animation is VISUAL ONLY, so it runs here rather than off SimClock.tick, and it is scaled so
 	# a tower at 3x trains 3x faster (and freezes with everything else when the game is paused).
+	#
+	# Idle animation shares the aim clock's PAUSE but deliberately not its SPEED: an ambient sway is
+	# wallpaper, and a tower that fidgets three times as fast at 3x reads as a fault, not as life.
 	var aim_delta: float = 0.0
+	var idle_delta: float = 0.0
 	if clock != null and not bool(clock.get("paused")):
 		aim_delta = _delta * float(clock.get("speed_multiplier"))
+		idle_delta = _delta
 
 	if enemy_pool != null:
 		enemy_pool.update_all_views(tsys.units, pgen.path_hexes, prev_pos, alpha, pgen.lanes)
 	if tower_factory != null:
-		tower_factory.update_all_statuses(aim_delta)
+		tower_factory.update_all_statuses(aim_delta, idle_delta)
 	if effects_view != null:
 		effects_view.sync_puddles(tsys.puddles)
 	if boss_bar != null:

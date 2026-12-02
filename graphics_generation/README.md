@@ -26,8 +26,10 @@ graphics_generation/
 │   │                    # (+ sanctum_compound.blend, which the script saves: untracked build output)
 │   └── capture_*.gd/.tscn, lighting_ab.*   # verification harnesses
 ├── biome_tiles/         # the Urban Center terrain kit (image-to-3D); README + capture_tile harness
-└── towers/              # the authored cult towers (image-to-3D); README + capture_tower,
-    │                    # render_icons, and sources/derive_tower_maps.gd
+├── towers/              # the authored cult towers (image-to-3D); README + capture_tower,
+│   │                    # render_icons, and sources/derive_tower_maps.gd
+│   └── captures/        # BUILD_TAG-versioned plates
+└── blockers/            # The Congregation's summoned mobs (image-to-3D); README + capture_blockers
     └── captures/        # BUILD_TAG-versioned plates
 ```
 
@@ -39,8 +41,10 @@ Loaded at runtime — **do not delete, do not move without updating the reader**
 |---|---|
 | `assets/generated/models/sanctum_skyscraper_v2.glb` | `scripts/world/path_view.gd` (`SANCTUM_GLB_PATH`) — the Sanctum that ships |
 | `assets/generated/models/tower_<id>.glb` + `tower_<id>_<node_id>.glb` | `scripts/world/authored_tower_models.gd` (registry) → `tower_view.gd` — the authored cult towers |
+| `assets/generated/models/blocker_congregation_<branch>.glb` | `scripts/world/authored_blocker_models.gd` (registry) → `tower_view.gd` — The Congregation's summoned mobs, one per branch |
 | `assets/generated/icons/tower_<id>.png` | `scripts/ui/placeholder_icons.gd` — the build-palette icon |
 | `assets/generated/tower_ref_*` / `tower_mod_ref_*` | `generate_3d_model` only — generation INPUTS, not runtime assets |
+| `assets/generated/blocker_ref_congregation_*` | `generate_3d_model` only — generation INPUTS, not runtime assets |
 | `sanctum/assets/spike_cult_seal.res` | `scripts/world/tower_view.gd` |
 | `sanctum/assets/spike_iron_board.res` | `scripts/world/enemy_mover_view.gd` |
 
