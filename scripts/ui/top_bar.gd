@@ -79,19 +79,19 @@ const _MIN_FIT_SCALE: float = 0.50
 const _MIN_FONT_SIZE: int = 8
 const _MIN_SEP: int = 3
 
-## Hover explanation for the Corruption meter. Crucial: the meter gates both a damage bonus
-## and a Rogue wave, so the player must be able to read what the number means without a manual.
+## Hover explanation for the Corruption meter. Crucial: the meter gates both a damage bonus and a
+## settlement, so the player must be able to read what the number means without a manual.
 const CORRUPTION_TOOLTIP := (
-	"Corruption -- the cult's danger meter (0 up to the cap shown).\n"
+	"Corruption -- the cult's danger meter: it FILLS, is CALLED at the ceiling, is COLLECTED at the "
+	+ "next wave start, and then SETTLES to 0.\n"
 	+ "Revealed towers deal a RISING damage bonus per point; the payoff grows as the meter climbs "
 	+ "(negated near a Compliance Officer).\n"
 	+ "The meter is a LADDER: Taint (safe) -> Omens (25) -> Whispers (50, a tower may misfire) -> "
 	+ "Withering (75, worse misfires).\n"
-	+ "At the Rogue threshold, Rogue Entities wake and attack the Sanctum.\n"
-	+ "While the meter is AT the line, the NEXT wave you start wakes the Rogues (the Reckoning "
-	+ "readout turns into a ROGUES NEXT WAVE warning).\n"
-	+ "Get under the line first: DRAW RITES (Corruption -> a Rite) or pay Penance. "
-	+ "A held Corruption Reservoir raises the line (+25) as well as the cap."
+	+ "At the ceiling the Rogues are CALLED -- sealed there -- and collected when the next wave "
+	+ "starts, scaled by the Rites drawn this cycle.\n"
+	+ "Push the call later: DRAW RITES (Corruption -> a Rite) or pay Penance. A held Corruption "
+	+ "Reservoir raises the ceiling (+25) -- a longer cycle -- as well as cheapening each draw."
 )
 
 ## One label color per Corruption stage (Taint -> Withering), so the meter's COLOR telegraphs
@@ -103,12 +103,14 @@ const CORRUPTION_STAGE_COLORS: Array[Color] = [
 	Color(1.00, 0.32, 0.34),  # Withering
 ]
 
-## Hover explanation for the Reckoning readout -- the number standing between "spend Corruption
-## now" and "get punished later", which is meaningless without its own explanation.
-const RECKONING_TOOLTIP := (
-	"Reckoning -- how much the NEXT Rogue wave is amplified by Rite debt drawn since the last "
-	+ "one.\nEach Rite drawn costs Corruption and adds debt: more Rogues, tougher, with a higher "
-	+ "leak cost.\nDebt RESETS to 0 when the Rogues come."
+## Hover explanation for the Settlement readout -- the number standing between "spend Corruption
+## now" and "get collected next wave", which is meaningless without its own explanation.
+const SETTLEMENT_TOOLTIP := (
+	"Settlement -- the debt the NEXT collection will carry, drawn up since the last one.\n"
+	+ "Each Rite drawn costs Corruption and adds debt equal to what it PAID: more Rogues, tougher, "
+	+ "with a higher leak cost.\nWhen the meter reaches its ceiling the call is SEALED and the pack "
+	+ "is collected at the next wave start -- then the account SETTLES: Corruption and Rite debt "
+	+ "both reset to 0, and a new cycle begins."
 )
 
 ## Hover explanation for the Ledger readout. The Ledger is a DIFFERENT debt from the Corruption
@@ -117,8 +119,8 @@ const RECKONING_TOOLTIP := (
 const LEDGER_TOOLTIP := (
 	"THE LEDGER -- a standing debt that comes due every few waves deep into a run, NO MATTER how "
 	+ "clean the meter is.\nIt is the penance for every bargain taken: the Rites drawn (never "
-	+ "refunded) and the Corruption the cult still carries.\nIt is SOFTER than a Corruption "
-	+ "reckoning, and paying Penance lowers the meter but does NOT cancel the Ledger."
+	+ "refunded) and the Corruption the cult still carries.\nIt is SOFTER than a meter "
+	+ "settlement, and paying Penance lowers the meter but does NOT cancel the Ledger."
 )
 
 
@@ -222,14 +224,14 @@ func _build_ui() -> void:
 	_corr_box.add_child(_penance_button)
 	_track_font(_penance_button)
 
-	# Reckoning: the severity the NEXT Rogue wave inherits from Rite debt. Read next to the
-	# meter it is caused by, with its own hover explanation (see RECKONING_TOOLTIP).
+	# Settlement: the debt severity the NEXT collection will carry. Read next to the meter it is
+	# caused by, with its own hover explanation (see SETTLEMENT_TOOLTIP).
 	_attention_label = Label.new()
-	_attention_label.text = "Reckoning: +0"
+	_attention_label.text = "Settlement: +0"
 	_attention_label.add_theme_font_size_override("font_size", 13)
 	_attention_label.add_theme_color_override("font_color", ATTENTION_COLOR)
 	_attention_label.mouse_filter = Control.MOUSE_FILTER_STOP
-	_attention_label.tooltip_text = RECKONING_TOOLTIP
+	_attention_label.tooltip_text = SETTLEMENT_TOOLTIP
 	_hbox.add_child(_attention_label)
 	_track_font(_attention_label)
 
@@ -515,40 +517,37 @@ func refresh() -> void:
 	if _rites_label != null:
 		var tsys2: TowerSystem = gs.get("tower_system") as TowerSystem
 		var rites_n: int = tsys2.rites if tsys2 != null else 0
-		var rogue_threshold: int = (
-			tsys2.get_rogue_entity_threshold() if tsys2 != null else 100
-		)
+		# "Settlement: +N" is the debt the NEXT collection will carry. Kept deliberately quiet while
+		# the meter merely fills; it states the consequence outright the moment the CALL is sealed
+		# (SETTLEMENT PENDING), because then the pack is fixed and only the wave stands between it
+		# and the Sanctum. Everything louder lives in the Intel Panel, not on the screen.
+		#
+		# THE LEDGER takes the readout when it is due and the meter is NOT called: it is the same kind
+		# of consequence (Rogues WILL wake when the wave starts) but a different cause, so it gets its
+		# own words AND its own colour rather than a Corruption-red number.
 		var severity: int = tsys2.get_rite_debt_severity() if tsys2 != null else 0
 		_rites_label.text = "%d" % rites_n
-		# "Reckoning +N" is how much the next Rogue wave is amplified by debt drawn since the
-		# last one. Kept deliberately quiet: it states the consequence outright ONLY while the
-		# meter sits AT the line (pressing "start wave" will wake Rogues), and is otherwise just
-		# the number. Everything louder lives in the Intel Panel, not on the screen.
-		#
-		# THE LEDGER takes the readout next: it is the SAME kind of consequence (Rogues WILL wake
-		# when the wave starts) but a different cause, so it gets its own words AND its own colour
-		# rather than a Corruption-red number the player would read as "get the meter down".
-		var at_brink: bool = corr >= rogue_threshold
 		var ledger_next: bool = tsys2 != null and tsys2.is_late_reckoning_wave(int(gs.call("get_upcoming_wave_number")))
 		if _attention_label != null:
-			if at_brink and tsys2 != null:
-				_attention_label.text = "ROGUES NEXT WAVE (%d)" % tsys2.get_next_reckoning_rogue_count()
+			if tsys2 != null and tsys2.is_settlement_called():
+				_attention_label.text = "SETTLEMENT PENDING (%d)" % tsys2.get_pending_settlement_count()
 				_attention_label.add_theme_color_override("font_color", ATTENTION_HOT_COLOR)
-				_attention_label.tooltip_text = RECKONING_TOOLTIP
+				_attention_label.tooltip_text = SETTLEMENT_TOOLTIP
 			elif ledger_next:
 				_attention_label.text = "LEDGER NEXT WAVE (%d)" % tsys2.get_next_ledger_rogue_count()
 				_attention_label.add_theme_color_override("font_color", LEDGER_COLOR)
 				_attention_label.tooltip_text = LEDGER_TOOLTIP
 			else:
-				_attention_label.text = "Reckoning: +%d" % severity
+				_attention_label.text = "Settlement: +%d" % severity
 				_attention_label.add_theme_color_override("font_color", ATTENTION_COLOR)
-				_attention_label.tooltip_text = RECKONING_TOOLTIP
+				_attention_label.tooltip_text = SETTLEMENT_TOOLTIP
 		var rite_cost: int = tsys2.get_rite_cost() if tsys2 != null else 10
 		_draw_rite_button.text = "Draw Rite (%d Corruption)" % rite_cost
 		_draw_rite_button.tooltip_text = (
 			"Bank a Rite by spending %d Corruption.\n"
 			+ "Holding a Corruption Reservoir makes each draw cheaper.\n"
-			+ "Each Rite drawn also adds permanent Attention -- see Reckoning."
+			+ "Each Rite drawn adds debt equal to the Corruption it paid -- it DEFERS the settlement "
+			+ "and makes it heavier (see Settlement)."
 		) % rite_cost
 		var can_draw: bool = bool(gs.call("can_draw_rites", 1))
 		_draw_rite_button.visible = can_draw or rites_n > 0

@@ -2,7 +2,7 @@
 ##
 ## The Ledger follows the project's "warn before a near-unrecoverable consequence, but QUIETLY"
 ## rule: it is a persistent readout (TopBar + IntelPanel), never a screen banner, and it must be
-## distinguishable from the Corruption reckoning, which is a different debt with a different fix.
+## distinguishable from the meter's own settlement, which is a different debt with a different fix.
 ## The pre-warning reads the SAME helpers that spawn, so the promise cannot drift and these tests
 ## pin the words the player actually sees.
 extends Node
@@ -116,8 +116,9 @@ func test_03_corruption_warning_outranks_the_ledger_readout() -> void:
 	_get_sim_clock().manual_mode = true
 	var ts: TowerSystem = _park_at_ledger_wave(gs, 248)
 
-	# A Ledger wave AND the meter at the line: the corruption reckoning is the more imminent
-	# danger (it is what will actually spawn that wave), so it must take BOTH readouts.
+	# A Ledger wave AND the meter at its ceiling: the meter's own settlement is the more imminent
+	# danger (it is what will actually be collected), so it must take BOTH readouts -- and the
+	# Ledger is deferred, not cancelled (it comes due the following wave).
 	ts.set_corruption(ts.get_rogue_entity_threshold())
 
 	var tb: TopBar = _make_top_bar()
@@ -127,12 +128,13 @@ func test_03_corruption_warning_outranks_the_ledger_readout() -> void:
 	ip._refresh_brink_only()
 
 	assert(
-		tb._attention_label.text.begins_with("ROGUES NEXT WAVE"),
-		"At the line TopBar must warn about the Rogues, got '%s'" % tb._attention_label.text
+		tb._attention_label.text.begins_with("SETTLEMENT PENDING"),
+		"A sealed call must take the TopBar readout, got '%s'" % tb._attention_label.text
 	)
+	assert(ts.is_settlement_called(), "Precondition: the call must be sealed")
 	assert(
-		ip._brink_label.text.begins_with("At the line"),
-		"At the line the IntelPanel must say so, got: %s" % ip._brink_label.text
+		ip._brink_label.text.begins_with("THE DEBT IS CALLED"),
+		"The IntelPanel must state the sealed call, got: %s" % ip._brink_label.text
 	)
 	tb.queue_free()
 	ip.queue_free()

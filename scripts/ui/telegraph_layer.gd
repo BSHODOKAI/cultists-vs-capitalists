@@ -156,6 +156,8 @@ func _connect_signals() -> void:
 	)
 	gs.connect("ability_telegraphed", _on_ability_telegraphed)
 	gs.connect("reckoning_started", _on_reckoning_started)
+	if gs.has_signal("settlement_called"):
+		gs.connect("settlement_called", _on_settlement_called)
 	if gs.has_signal("corruption_stage_changed"):
 		gs.connect("corruption_stage_changed", _on_corruption_stage_changed)
 
@@ -230,6 +232,24 @@ func _on_corruption_stage_changed(_stage_index: int, stage_name: String, omen: b
 	)
 
 
+## THE DEBT IS CALLED: the meter reached its ceiling mid-wave and the pack is now SEALED -- it will
+## be collected when the next wave starts. This is the moment the run's slow pressure becomes an
+## announced fact, so the player gets a whole build phase to brace, spend, or accept it.
+func _on_settlement_called(rogue_count: int, severity: int, leak_cost: int) -> void:
+	var noun: String = "ENTITY" if rogue_count == 1 else "ENTITIES"
+	var lines: Array[String] = [
+		"!! THE DEBT IS CALLED !!",
+		"%d ROGUE %s WILL BE COLLECTED WHEN THE NEXT WAVE STARTS - EACH LEAK COSTS %d LIVES!" % [
+			rogue_count, noun, leak_cost
+		],
+		"The call is sealed: nothing lowers it now. Spend Corruption before it fills next time.",
+	]
+	if severity > 0:
+		lines.append("The debt is +%d - these ones are stronger." % severity)
+	show_banner("\n".join(lines), 6.5, Color(0.90, 0.16, 0.78), true)
+	_flash_danger()
+
+
 func _on_reckoning_started(
 	rogue_count: int, severity: int, leak_cost: int, spawn_world_pos: Vector3, kind: String = "corruption"
 ) -> void:
@@ -240,14 +260,14 @@ func _on_reckoning_started(
 	var col := Color(0.72, 0.42, 0.10) if is_ledger else Color(0.90, 0.16, 0.78)
 	var noun: String = "ENTITY HAS" if rogue_count == 1 else "ENTITIES HAVE"
 	var lines: Array[String] = [
-		"!! THE LEDGER COMES DUE !!" if is_ledger else "!! THE RECKONING !!",
+		"!! THE LEDGER COMES DUE !!" if is_ledger else "!! THE SETTLEMENT !!",
 		"%d ROGUE %s WOKEN - EACH LEAK COSTS %d LIVES!" % [rogue_count, noun, leak_cost],
 		"They disable your towers as they pass. Put them down.",
 	]
 	if severity > 0:
 		lines.append(
 			("The debt is +%d - these ones are stronger." % severity) if is_ledger
-			else ("Reckoning +%d - these ones are stronger." % severity)
+			else ("Settlement +%d - these ones are stronger." % severity)
 		)
 	# The FIRST reckoning is a softened warning shot (see TowerSystem.get_effective_reckoning_severity):
 	# one short line, so the player reads the survivable pack as a lesson, not as luck.
@@ -259,8 +279,11 @@ func _on_reckoning_started(
 	# so outright rather than repeating the corruption advice that would not help here.
 	if is_ledger:
 		lines.append("A standing debt, not the meter: Penance will not stop the next one.")
-	elif tsys != null and tsys.rogue_reckonings == 1:
-		lines.append("First reckoning - softened. Get Corruption under the line before the next.")
+	else:
+		# The cycle's EBB, stated at the only moment it is felt: the account is clear again.
+		lines.append("The account settles: Corruption and Rite debt reset to 0.")
+		if tsys != null and tsys.meter_settlements() == 1:
+			lines.append("First settlement - softened. Spend Corruption before the ceiling next time.")
 	show_banner("\n".join(lines), 6.5, col, true)
 	_flash_danger()
 

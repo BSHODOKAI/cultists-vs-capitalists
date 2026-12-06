@@ -153,7 +153,34 @@ func _on_corruption_changed(new_corruption: int) -> void:
 
 
 func _on_rites_changed(_rites: int, _attention: int) -> void:
-	rites_drawn_count += 1
+	# `rites_changed` fires on SPENDS as well as draws, so it must never be counted as if every
+	# emission were a draw (that inflated this number). Sync from the authoritative total instead.
+	rites_drawn_count = _rites_drawn_total()
+
+
+## The authoritative number of Rites DRAWN this run, straight from the system (never the signal
+## count). Falls back to the counter when there is no run wired up yet.
+func _rites_drawn_total() -> int:
+	var tsys: TowerSystem = null
+	if _gs != null:
+		tsys = _gs.get("tower_system") as TowerSystem
+	return tsys.rites_drawn_total if tsys != null else rites_drawn_count
+
+
+## Meter settlements this run (Ledger reckonings excluded) -- the cycle counter for the run meta.
+func _meter_settlements() -> int:
+	var tsys: TowerSystem = null
+	if _gs != null:
+		tsys = _gs.get("tower_system") as TowerSystem
+	return tsys.meter_settlements() if tsys != null else 0
+
+
+## Ledger reckonings this run -- a different creditor from the meter's cycle.
+func _ledger_reckonings() -> int:
+	var tsys: TowerSystem = null
+	if _gs != null:
+		tsys = _gs.get("tower_system") as TowerSystem
+	return tsys.ledger_reckonings if tsys != null else 0
 
 
 func _on_reckoning_started(rogue_count: int, severity: int, leak_cost: int, _spawn_world_pos: Vector3, kind: String) -> void:
@@ -191,6 +218,13 @@ func _on_wave_strategy_evaluated(wave_number: int, digest: Dictionary) -> void:
 		"scrap": int(_gs.get("scrap")),
 		"corruption": int(_gs.get("corruption")),
 		"rites": tsys.rites if tsys != null else 0,
+		# Cycle state at wave end: differencing `settlements` across waves gives the run's CYCLE
+		# LENGTH, `rite_debt` how deep the next collection is, and `settlement_pending` whether the
+		# meter was already called during this wave (so the next one will collect it).
+		"settlements": _meter_settlements(),
+		"ledger_reckonings": _ledger_reckonings(),
+		"rite_debt": tsys.rite_debt if tsys != null else 0,
+		"settlement_pending": tsys.is_settlement_called() if tsys != null else false,
 		"rubber_factor": snappedf(dir.rubber_factor, 0.01) if dir != null else 1.0,
 		"tower_count": int(digest.get("tower_count", 0)),
 		"branch_counts": digest.get("branch_counts", {}),
@@ -289,7 +323,9 @@ func finalize_active_run(outcome: String, report: LossReport = null) -> String:
 		"fatal_path_index": fatal_idx,
 		"playtime_s": maxf(0.0, playtime_s),
 		"peak_corruption": peak_corruption,
-		"rites_drawn": rites_drawn_count,
+		"rites_drawn": _rites_drawn_total(),
+		"settlements": _meter_settlements(),
+		"ledger_reckonings": _ledger_reckonings(),
 		"reckonings": reckonings_triggered,
 		"debug_tainted": bool(_gs.get("debug_tainted")),
 		"tower_counts_by_type": counts_by_type,
@@ -349,7 +385,9 @@ func build_run_payload(outcome: String = "snapshot", report: LossReport = null) 
 			"total_ticks": int(export_dict.get("total_ticks", 0)),
 			"debug_tainted": bool(_gs.get("debug_tainted")),
 			"peak_corruption": peak_corruption,
-			"rites_drawn": rites_drawn_count,
+			"rites_drawn": _rites_drawn_total(),
+			"settlements": _meter_settlements(),
+			"ledger_reckonings": _ledger_reckonings(),
 			"reckonings": reckonings_triggered,
 		},
 		"command_digest": build_compact_command_digest(cmd_log),

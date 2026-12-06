@@ -1,7 +1,8 @@
 T2-only strategy probe -- max_wave 40
 place          seed   wave bosses growth  towers    leaks   kills    cause
-best        5472350     40      7      4     334        4    1353 survived
-best           1337     40      7      5     350        5    1378 survived
-synergy     5472350     40      7      5     348       11    1336 survived
-synergy        1337     40      7      5     329        4    1344 survived
-spread      5472350     40      7      5     320        0    1355 survived
+best        5472350     35      6      4     109       20    1215 lives_depleted
+best           1337     30      5      3      88       20     710 lives_depleted
+synergy     5472350     33      5      4     104       20    1026 lives_depleted
+synergy        1337     10      1      0      23       20      96 boss_leaked
+spread      5472350     32      5      4      95       20    1019 lives_depleted
+spread         1337     32      5      4      98       20     889 lives_depleted

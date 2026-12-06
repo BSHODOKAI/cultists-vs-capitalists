@@ -67,13 +67,23 @@ Numbers below live in `res://data/tower_balance.tres` (`TowerBalanceData`). See 
   (additive bonus per point of *current* Corruption) and a `corruption_per_kill` param, so the branch
   turns the danger meter into a stat and feeds the very meter it draws on.
 - **Drawing Rites** needs Corruption alone. A held `corruption_reservoir` site is a **bonus** (it
-  cheapens each draw and raises the Corruption ceiling), never a gate — so the branch cannot die to
-  map RNG.
+  cheapens each draw and raises the Corruption ceiling, i.e. lengthens the cycle), never a gate — so
+  the branch cannot die to map RNG.
+- **The Settlement cycle:** a draw defers the call and adds debt equal to the Corruption it *paid*
+  (`settlement_debt_per_corruption = 1.0`); reaching the ceiling seals the call; the collection then
+  clears both the meter and the debt. Kill-fed Corruption is capped per wave
+  (`settlement_feed_per_wave_cap`).
+- **Per-kill Corruption is ADDITIVE across a tower's own Rite nodes:** a tower owning Rite T3 (`+1`)
+  and Rite T4 (`+2`) feeds **3** Corruption per kill. The per-node figures below are that node's own
+  addition, and the running total is what the per-wave cap applies to.
 
-### 2.2 Global Corruption (0..100)
+### 2.2 Global Corruption (0..100, +25 per held Reservoir)
 
-Corruption is a **staged ladder** (`TowerBalanceData.corruption_stages`) rather than a cliff, so the
-first Revealed node is safe to take and the meter teaches itself as it climbs:
+Corruption is a **cycle**, not a threshold to park under — the meter **fills**, is **called** at its
+ceiling, is **collected** at the next wave start, and then **settles to 0** (the principle lives in
+[`DESIGN_BIBLE.md`](DESIGN_BIBLE.md) §2.1). It is also a **staged ladder**
+(`TowerBalanceData.corruption_stages`) rather than a cliff, so the first Revealed node is safe to
+take and the meter teaches itself as it climbs:
 
 | Stage | At Corruption | Revealed payoff | Penalty |
 |---|---|---|---|
@@ -82,11 +92,13 @@ first Revealed node is safe to take and the meter teaches itself as it climbs:
 | **Whispers** | 50 | +0.35%/pt | 10% chance one random Revealed tower misfires per wave |
 | **Withering** | 75 | +0.40%/pt | 20% misfire |
 
-At **100** hostile **Rogue Entities** spawn. The payoff RAMPS with the depth, so the climb is
-rewarding before it is deadly; crossing a stage boundary emits `GameState.corruption_stage_changed`
-and `TelegraphLayer` banners it (the "omen"). A `compliance_officer` negates the Corruption bonus
-within 2 hexes. Rev. values are augmented by the `ley_line` objective (+8% additive Revealed damage,
-in-region).
+Reaching the ceiling seals the settlement: the pack (count + per-leak life cost) is frozen and
+announced, and at the **next wave start** hostile **Rogue Entities** are collected, scaled by the
+debt signed this cycle. The account then **settles** — Corruption resets to `0` and Rite debt resets
+to `0`. The payoff RAMPS with the depth, so the climb is rewarding before it is deadly; crossing a
+stage boundary emits `GameState.corruption_stage_changed` and `TelegraphLayer` banners it (the
+"omen"). A `compliance_officer` negates the Corruption bonus within 2 hexes. Rev. values are
+augmented by the `ley_line` objective (+8% additive Revealed damage, in-region).
 
 ### 2.2b The Ledger (late-game Reckoning, Corruption-independent)
 
@@ -97,13 +109,15 @@ boss interval AND offset from it, so a Ledger wave never lands on a boss wave.
 
 - **Severity is Bargain Attention, not Rite debt:** `rites_drawn_total * rite_debt_per_rite +
   corruption`. Rites are never refunded, so `rites_drawn_total` is a permanent record — the Ledger
-  remembers every bargain even after a reckoning has written off `rite_debt`, and it fires at
+  remembers every bargain even after a settlement has written off `rite_debt`, and it fires at
   Corruption 0.
-- **Softer than the real thing:** base `1`, capped at `late_reckoning_max_rogues` = 3 (vs the
-  corruption reckoning's 8), with `late_reckoning_attention_per_level` = 40 Attention per extra
-  Rogue level up to `late_reckoning_max_severity` = 3.
-- **It does not clear `rite_debt`**, and it never stacks with a corruption reckoning (the meter
-  wins if both are due).
+- **Softer than a meter settlement:** base `1`, capped at `late_reckoning_max_rogues` = 3 (vs the
+  meter settlement's 8), with `late_reckoning_attention_per_level` = 40 Attention per extra
+  Rogue level up to `late_reckoning_max_severity` = 3. The run's FIRST Ledger is softened like the
+  meter's first settlement, but on its **own** counter (`is_first_ledger()`).
+- **It touches neither the meter nor the debt** — it does not clear `rite_debt` and does not reset
+  Corruption. It never stacks with a settlement: if the meter's call is collected on a Ledger wave,
+  the Ledger **defers by one wave** and the meter's pack takes that wave.
 - **Penance lowers the meter, not the Ledger** — the Ledger is a schedule, not a threshold.
   Pre-warned in `TopBar` (`LEDGER NEXT WAVE (N)`) and `IntelPanel`; announced with its own amber
   banner and `LEDGER` off-screen marker (`reckoning_started(kind)` = `"ledger"`).
@@ -242,7 +256,7 @@ continuous **Cloak detector**. Costly (70 Scrap) and slow, but the highest per-s
 | Rigged T3 | Rooftop Scope Array (`rooftop_scope_array`) | 70 Scrap | Jank 10% | +25% crit chance (2× damage). |
 | Rigged T4 | Ad Hijack (`ad_hijack`) | 126 Scrap | Jank 25% | Each shot also confuses enemies within 1 hex (reverse-walk 1.5s, not Bosses) and cancels Hacker channels. |
 | Rite T3 | Covetous Gaze (`covetous_gaze`) | 1 Rite | +1 Corruption/kill | +40% damage; +0.5% per Corruption. Damage rises as the target's HP falls, up to +60%. |
-| Rite T4 | The Debt Collector (`the_debt_collector`) | 2 Rites | +2 Corruption/kill · +5% of max HP as Off/kill | +70% damage, +1 range; +1.0% per Corruption. THE SETTLEMENT: every 12s a debt strike deals 15% of max HP (5% to Bosses) as Void to the highest-HP enemy in range — the Rite branch's anti-Tank/Boss shape. |
+| Rite T4 | The Debt Collector (`the_debt_collector`) | 2 Rites | +2 Corruption/kill · +5% of max HP as Off/kill | +70% damage, +1 range; +1.0% per Corruption. THE COLLECTION: every 12s a debt strike deals 15% of max HP (5% to Bosses) as Void to the highest-HP enemy in range — the Rite branch's anti-Tank/Boss shape. |
 
 ---
 

@@ -535,7 +535,12 @@ func _evaluate_wave_flags(
 	):
 		flags.append(FLAG_MONOCULTURE_SPAM)
 
-	# 6. Rite & Reckoning Brinkmanship
+	# 6. Rite & Settlement Brinkmanship. Under the Settlement cycle the meter is a CLOCK: the
+	#    decision window is the whole fill phase, so the smart play is to spend Rites while there is
+	#    still room and let the account settle on schedule. What this flag catches is the OTHER
+	#    play -- standing one point under the ceiling with Rite scaling live and the call never
+	#    coming, i.e. taking the payoff of the meter while refusing to ever be collected. The Ledger
+	#    is the game's answer to that, and this flag measures how often it is being asked for.
 	var corr_start: int = int(_wave_start_snapshot.get("corruption", 0))
 	var thresh: int = int(_wave_start_snapshot.get("rogue_threshold", 100))
 	var rite_towers: int = int(branch_counts.get("rite", 0))

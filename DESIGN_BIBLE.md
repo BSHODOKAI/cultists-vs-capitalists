@@ -33,15 +33,41 @@ The mechanics are satire, but the game has one real idea underneath them:
 Everything corrupt-flavored in the design is a *bargain* the player chose:
 
 - **Corruption** is the rot you carry. It buys you damage (*+0.25% per point*), and it draws
-  a line past which your own power wakes up hostile (**Rogue Entities** at 100).
-- **Rites** are Corruption *spent as a resource* — but each one banks "Rite debt," which decides
-  how bad the next **Reckoning** is. You draw power now; you pay attention later.
+  a line past which your own power wakes up hostile (**Rogue Entities**). The meter **fills**,
+  is **called**, is **collected**, and then **settles to nothing** — see §2.1.
+- **Rites** are Corruption *spent as a resource* — each draw is power now, and it **defers the
+  collection while deepening it**. You draw power now; you pay attention later.
 - **Corporate Attention** is the other ledger. The faster you grow, the more the Wave Director
   answers you. Winning harder makes the game harder, on purpose.
 
 The player's whole emotional arc is *"I can hold one more hex"* versus *"I am one draw away from
 the things in the dark noticing me."* Corporate evil is mundane and relentless; the eldritch is
 real, and it is not your friend either. The cult sits between them, borrowing from both.
+
+### 2.1 The Settlement Cycle (the meter's heartbeat)
+
+Corruption is not a threshold you park under — it is a **cycle**, and the cycle is a core
+principle of this game. A run is a series of settlements:
+
+1. **Fill** — the meter climbs from the cult's own power (Rite towers convert their kills into
+   Corruption) and from bargains the player chose (Revealed nodes, event cards). *Power feeds
+   the meter.*
+2. **Draw** — the player may convert the meter into Rites at any time. Each draw defers the
+   collection and adds debt, so a cycle the player stretches longer also lands **harder**.
+3. **Call** — when the meter reaches its ceiling the debt is *called*, and the call is **sealed**:
+   no last-second undo. This is the moment the run's slow pressure becomes an announced fact.
+4. **Collect** — the Rogues arrive at the next wave start, scaled by the debt signed this cycle
+   (a run's first settlement is a **warning shot**). The bill is fought, not bought off.
+5. **Settle** — the account clears: **Corruption resets to 0 and the debt resets to 0.** Clean
+   air, a weaker meter, a rebuilt payoff — the *ebb* that makes the next *flow* mean something.
+
+Two other claims ride on top of this and must never be confused with it: **THE LEDGER** (a
+standing, Corruption-independent debt that comes due on its own cadence and is *not* cleared by a
+settlement) and **Corporate Attention** from the Wave Director. Those are other creditors.
+
+**Rule for any Corruption-adjacent system:** it must respect the cycle — power converts the meter
+into debt, the collection clears the meter, and relief is always *earned by meeting the bill*. A
+meter that can be parked forever, or a collection that costs nothing, is off-theme.
 
 **Rule of thumb for any new system:** if it removes the *bargain* — if it lets the player take
 power without a corresponding risk, bill, or Attention — it is off-theme.
@@ -74,7 +100,7 @@ is not a *get-out-of-the-debt-free* card — it is the debt. The stars are right
 news for everyone, including the cult.
 
 > Revealed branches, Void and Psychic damage, ley lines, corruption reservoirs, "The Stars Are
-> Right," the Reckoning.
+> Right," the Settlement cycle and the Reckoning it pays.
 
 ---
 
@@ -172,6 +198,16 @@ alone — jagged/handmade vs sleek/branded.
 - **Don't** add a tower that is just another tower's numbers with a new coat of paint. Every
   tower owns a distinct mechanical *and* thematic niche.
 
+### Corruption, Rites & the Settlement
+- **Do** keep the cycle intact (§2.1): the meter fills from power, Rites defer the call and deepen
+  it, the collection clears the meter. Every settlement should read as *relief earned*, and every
+  bargain as a signature the player chose to make.
+- **Don't** let the meter be parked safely forever, and **don't** let a settlement be a pure
+  loss: the collector takes the debt *and* leaves a clean meter.
+- **Don't** hide the bill. The player must be able to see what the next settlement will cost —
+  who is coming, how many, what a breach costs — before it is called. Dread comes from a bill the
+  player understood and signed anyway, never from a number that ambushes them.
+
 ### Enemies & Bosses
 - **Do** keep corporate evil **mundane and bureaucratic** — audits, buyouts, subscriptions,
   delivery logistics, health-and-safety violence. The horror is how *normal* it is.
@@ -231,9 +267,10 @@ Every player cult must satisfy **all four** of these:
 2. **A distinct occult tradition**, not a reskin. Different imagery, different vocabulary for its
    currency, its meter, and its rites. If two cults share more than structure, one is redundant.
 3. **An analogous risk/reward meter** in the **Corruption → Rites → Reckoning** shape: a
-   dangerous resource that is both *power* and *debt*, drawn on deliberately, that eventually
-   collects. The *name and flavor* change per cult; the *bargain* does not. (The Corruption
-   mechanic may be generalized behind this shape — see [`ROADMAP.md`](ROADMAP.md).)
+   dangerous resource that is both *power* and *debt*, drawn on deliberately, whose account
+   **fills, is called, collects, and settles to zero** (§2.1). The *name and flavor* change per
+   cult; the *bargain and its cycle* do not. (The Corruption mechanic may be generalized behind
+   this shape — see [`ROADMAP.md`](ROADMAP.md).)
 4. **The shared interface of the fantasy** — a Sanctum to defend, an enemy that is corporate
    modernity, a world that is the same city (or a neighboring one).
 
@@ -252,6 +289,8 @@ Before merging any new tower, unit, boss, event, faction, or UI string, ask:
       sleek and bureaucratic. Nothing straddles blurrily.
 - [ ] **Does it keep the bargain?** If it grants power, what is the bill — cost, Corruption,
       Attention, risk?
+- [ ] **Does it keep the Settlement cycle?** Power still converts the meter into debt, the
+      collection still clears the meter, and nothing lets the meter be parked without a bill.
 - [ ] **Does the name pass §5?** Mundane-or-corporate half plus occult-or-transactional half.
 - [ ] **Does the copy pass §4?** Deadpan sinister; no winks, no emoji, no fourth wall.
 - [ ] **Does it feel native?** Read it beside an existing entry of the same kind — do they belong

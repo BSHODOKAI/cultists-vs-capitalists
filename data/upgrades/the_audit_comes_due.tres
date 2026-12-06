@@ -6,7 +6,7 @@
 script = ExtResource("1_up")
 id = "the_audit_comes_due"
 display_name = "The Audit Comes Due"
-description = "+45% damage, +30% fire rate, and +0.8% per point of Corruption. THE AUDIT COMES DUE: when the ledger fills (12 stacks), the whole account is settled at once as a Void burst of 60% base damage per stack, then the ledger starts over. Every kill this tower makes also pays 2 Offerings and feeds 2 Corruption into the meter."
+description = "+45% damage, +30% fire rate, and +0.8% per point of Corruption. THE AUDIT COMES DUE: when the ledger fills (12 stacks), the whole account is settled at once as a Void burst of 60% base damage per stack, then the ledger starts over. Every kill this tower makes also pays 2 Offerings and adds a further 2 Corruption to the meter, on top of the 1 the Nail of Accounting already feeds (so a fully invested nail gun feeds 3 per kill; the kill feed is capped per wave)."
 tower_id = "hexed_nail_gun"
 tier = 4
 branch = 3

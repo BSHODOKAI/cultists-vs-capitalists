@@ -9,26 +9,26 @@ a bigger driver of the death curve.
 
 | Rank | Preset | Mean wave reached | Lift vs baseline |
 | --- | --- | --- | --- |
-| 1 | no_leveling | 26.0 | +6.0 |
-| 2 | flat_budget | 25.0 | +5.0 |
-| 3 | no_late_ramp | 22.0 | +2.0 |
-| 4 | no_interval_floor | 21.5 | +1.5 |
-| 5 | no_rogues | 21.5 | +1.5 |
-| 6 | baseline | 20.0 | +0.0 |
+| 1 | no_leveling | 25.5 | +5.0 |
+| 2 | no_interval_floor | 25.5 | +5.0 |
+| 3 | no_late_ramp | 25.5 | +5.0 |
+| 4 | no_rogues | 25.5 | +5.0 |
+| 5 | baseline | 20.5 | +0.0 |
+| 6 | flat_budget | 17.5 | -3.0 |
 
 ## Per-archetype detail
 
 | Preset | Archetype | Mean reached | Median WOD | Deaths | Stalls | Censored |
 | --- | --- | --- | --- | --- | --- | --- |
-| baseline | balanced | 17.0 | 17.0 | 1 | 0 | 0 |
-| baseline | mono_kinetic | 23.0 | 23.0 | 1 | 0 | 0 |
+| baseline | balanced | 26.0 | 26.0 | 1 | 0 | 0 |
+| baseline | mono_kinetic | 15.0 | 15.0 | 1 | 0 | 0 |
 | no_leveling | balanced | 26.0 | -1.0 | 0 | 0 | 1 |
-| no_leveling | mono_kinetic | 26.0 | -1.0 | 0 | 0 | 1 |
-| no_interval_floor | balanced | 20.0 | 20.0 | 1 | 0 | 0 |
-| no_interval_floor | mono_kinetic | 23.0 | 23.0 | 1 | 0 | 0 |
-| no_late_ramp | balanced | 20.0 | 20.0 | 1 | 0 | 0 |
-| no_late_ramp | mono_kinetic | 24.0 | 24.0 | 1 | 0 | 0 |
-| flat_budget | balanced | 24.0 | 24.0 | 1 | 0 | 0 |
-| flat_budget | mono_kinetic | 26.0 | -1.0 | 0 | 0 | 1 |
-| no_rogues | balanced | 20.0 | 20.0 | 1 | 0 | 0 |
-| no_rogues | mono_kinetic | 23.0 | 23.0 | 1 | 0 | 0 |
+| no_leveling | mono_kinetic | 25.0 | 25.0 | 1 | 0 | 0 |
+| no_interval_floor | balanced | 26.0 | -1.0 | 0 | 0 | 1 |
+| no_interval_floor | mono_kinetic | 25.0 | 25.0 | 1 | 0 | 0 |
+| no_late_ramp | balanced | 26.0 | -1.0 | 0 | 0 | 1 |
+| no_late_ramp | mono_kinetic | 25.0 | 25.0 | 1 | 0 | 0 |
+| flat_budget | balanced | 10.0 | 10.0 | 1 | 0 | 0 |
+| flat_budget | mono_kinetic | 25.0 | 25.0 | 1 | 0 | 0 |
+| no_rogues | balanced | 26.0 | -1.0 | 0 | 0 | 1 |
+| no_rogues | mono_kinetic | 25.0 | 25.0 | 1 | 0 | 0 |

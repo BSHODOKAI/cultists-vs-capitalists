@@ -63,10 +63,11 @@ wrangler d1 execute cvc_analytics --remote --json \
 | event | key props |
 | --- | --- |
 | `run_started` | `seed`, `biome`, `playtester`, `debug_tainted` |
-| `wave_completed` | `wave`, `interval`, `faction`, `is_boss`, `event_id`, `duration_s`, `kills`, `leaks`, `lives_after`, `offerings`, `scrap`, `corruption`, `rites`, `rubber_factor`, `tower_count`, `branch_counts`, `avg_kill_depth`, `unscouted_attack_towers`, `counters_spawned/leaked/fired`, `intermission_churn_ratio`, `strategy_flags`, `debug_tainted` |
+| `wave_completed` | `wave`, `interval`, `faction`, `is_boss`, `event_id`, `duration_s`, `kills`, `leaks`, `lives_after`, `offerings`, `scrap`, `corruption`, `rites`, `settlements`, `ledger_reckonings`, `rite_debt`, `settlement_pending`, `rubber_factor`, `tower_count`, `branch_counts`, `avg_kill_depth`, `unscouted_attack_towers`, `counters_spawned/leaked/fired`, `intermission_churn_ratio`, `strategy_flags`, `debug_tainted` |
 | `boss_outcome` | `wave`, `boss_id`, `outcome` (`killed`\|`leaked`), `duration_s`, `abilities_used` |
-| `reckoning_triggered` | `wave`, `rogue_count`, `severity`, `leak_cost`, `corruption` |
-| `run_ended` | `seed`, `playtester`, `outcome`, `reached_wave`, `fatal_unit_id`, `playtime_s`, `peak_corruption`, `rites_drawn`, `reckonings`, `tower_counts_by_type`, `damage_last_10s`, `dominant_strategies`, `strategy_scores`, `command_digest` |
+| `settlement_called` | `wave`, `count`, `severity`, `leak_cost`, `corruption` (the meter reached its ceiling: the pack is FROZEN, i.e. exactly what the next wave start collects) |
+| `reckoning_triggered` | `wave`, `kind` (`corruption`\|`ledger`), `rogue_count`, `severity`, `leak_cost`, `corruption` |
+| `run_ended` | `seed`, `playtester`, `outcome`, `reached_wave`, `fatal_unit_id`, `playtime_s`, `peak_corruption`, `rites_drawn`, `settlements`, `ledger_reckonings`, `reckonings`, `tower_counts_by_type`, `damage_last_10s`, `dominant_strategies`, `strategy_scores`, `command_digest` |
 | `session_start` / `scene_changed` / `heartbeat` / `identify` | SDK auto-events |
 
 Correlate a run by `run_id` (in `wave_completed`/`run_ended` props) or `session_id`. Filter `source = 'player'` to exclude editor/Ziva test runs.

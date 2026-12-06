@@ -15,7 +15,7 @@
 	2. **`PlaytestRecorder` (`res://scripts/telemetry/playtest_recorder.gd`, `extends Node`):**
 	   - Child node of `GameState` (`GameState.playtest_recorder` / `GameState.ensure_playtest_recorder()`).
 	   - Automatically saves complete JSON run logs to `user://playtest_logs/run_<UTC>_s<seed>_w<wave>_<outcome>.json` on Game Over, run restart, Quit to Main Menu, or window close (whenever at least 1 wave started or >1 command was issued).
-	   - Streams compact telemetry events (`run_started`, `wave_completed`, `boss_outcome`, `reckoning_triggered`, `run_ended`) to the `ZivaAnalytics` autoload during live interactive runs, while automatically suppressing analytics/disk writes during headless tests, bot simulations, and `replay_command_log()`.
+	   - Streams compact telemetry events (`run_started`, `wave_completed`, `boss_outcome`, `settlement_called`, `reckoning_triggered`, `run_ended`) to the `ZivaAnalytics` autoload during live interactive runs, while automatically suppressing analytics/disk writes during headless tests, bot simulations, and `replay_command_log()`.
 	
 	---
 	
@@ -37,7 +37,7 @@
 	| `FLAG_T2_UNBRANCHED_SPAM` (`"t2_unbranched_spam"`) | Wave `>= 6`, `>= 5` towers on board, `>= 60%` of towers are at `tier == 2` (`branch == SHARED`), and `<= 1` tower is T3/T4 branched. | T2 upgrades cost `0.6x` base cost, add `0` Corruption and `0` Jank, and leave `branch == SHARED`. By refusing to buy T3, the player keeps `revealed == 0` and `rigged == 0`, completely dodging all Revealed/Rigged counter-biases (`compliance_officer`, `acquisitions_rep`, `taser_skirmisher`). |
 	| `FLAG_CAP_DODGING` (`"cap_dodging"`) | `>= 12` total towers and `>= 2` tower types sitting at exactly `8..9` copies (`< DEFAULT_COST_ESCALATION_START_COPIES = 10`). | Detects players stopping right below the 10th-copy `+10%` cost escalation threshold across multiple tower types. |
 	| `FLAG_MONOCULTURE_SPAM` (`"monoculture_spam"`) | `>= 6` total towers and `>= 65%` of all placed towers are a single archetype. | Identifies single-tower dominance where one archetype out-values the `+3%/type` Variety Bonus and cost escalation. |
-	| `FLAG_RITE_BRINKMANSHIP` (`"rite_brinkmanship"`) | Player holds Rite towers or `rite_debt > 0` and keeps wave-start Corruption in `[threshold - 15, threshold - 1]` (e.g. `85..99`) via `draw_rites` or `penance`. | Rite towers scale with current Corruption (`corruption_scaled_stat`), while Rogue Entities only wake at `corruption >= threshold`. Hovering at `85..99` gives maximum Rite scaling without ever paying the Reckoning. |
+	| `FLAG_RITE_BRINKMANSHIP` (`"rite_brinkmanship"`) | Player holds Rite towers or `rite_debt > 0` and keeps wave-start Corruption in `[threshold - 15, threshold - 1]` (e.g. `85..99`) via `draw_rites` or `penance`. | Rite towers scale with current Corruption (`corruption_scaled_stat`), while the meter is only COLLECTED once it reaches its ceiling. Hovering at `85..99` keeps maximum Rite scaling live while the call never comes -- taking the meter's payoff and refusing to ever be collected (THE LEDGER is the game's answer). |
 	| `FLAG_CC_KILLBOX_STALL` (`"cc_killbox_stall"`) | `0` leaks, `>= 2` control towers (`tentacle_storm_drain`, `dead_air_altar`, `the_congregation`), and `wave_duration_s >= 1.75 * wave_time_window`. | Detects stacked continuous slows and blockers stalling waves far past the nominal delivery window. |
 	
 	---
@@ -115,7 +115,7 @@
 	4. **Countering `intel_retcon_churn`:**
 	   - If `recent_avg_intermission_churn >= 0.30`, reserve a small "blind escort reserve" (`15%–20%` of budget) resolved at `start_wave()` from `potential_tag_coverage` rather than at `_enter_intermission()`, or reduce sell refund ratio on towers built and sold within the same intermission.
 	5. **Countering `rite_brinkmanship`:**
-	   - If `strategy_scores["rite_brinkmanship"] >= 0.40`, weight `RunEventSystem` or `compliance_officer` / Hacker units higher, or allow `rite_debt >= 40` to lower the effective Rogue Entity threshold by a small debt-pressure offset.
+	   - If `strategy_scores["rite_brinkmanship"] >= 0.40`, weight `RunEventSystem` or `compliance_officer` / Hacker units higher, or bring THE LEDGER due earlier (it is the Corruption-independent creditor that punishes a meter parked just under the ceiling), or let `rite_debt >= 40` apply a small debt-pressure offset to the effective ceiling.
 	
 	---
 	
@@ -142,8 +142,9 @@
 	
 	### Ziva Analytics Events (`ZivaAnalytics` Autoload)
 	- `run_started`: `{ run_id, seed, biome, playtester, debug_tainted }`
-	- `wave_completed`: `{ run_id, wave, interval, faction, is_boss, event_id, duration_s, kills, leaks, lives_after, offerings, scrap, corruption, rites, rubber_factor, tower_count, branch_counts, avg_kill_depth, unscouted_attack_towers, counters_spawned, counters_leaked, counter_abilities_fired, intermission_churn_ratio, strategy_flags, debug_tainted }`
+	- `wave_completed`: `{ run_id, wave, interval, faction, is_boss, event_id, duration_s, kills, leaks, lives_after, offerings, scrap, corruption, rites, settlements, ledger_reckonings, rite_debt, settlement_pending, rubber_factor, tower_count, branch_counts, avg_kill_depth, unscouted_attack_towers, counters_spawned, counters_leaked, counter_abilities_fired, intermission_churn_ratio, strategy_flags, debug_tainted }` -- `settlements` is cumulative, so differencing it across waves gives the run's CYCLE LENGTH.
 	- `boss_outcome`: `{ run_id, wave, boss_id, outcome, duration_s, abilities_used }`
-	- `reckoning_triggered`: `{ run_id, wave, rogue_count, severity, leak_cost, corruption }`
-	- `run_ended`: `{ run_id, seed, playtester, outcome, reached_wave, fatal_unit_id, fatal_path_index, playtime_s, peak_corruption, rites_drawn, reckonings, debug_tainted, tower_counts_by_type, damage_last_10s, dominant_strategies, strategy_scores, command_digest }`
+	- `settlement_called`: `{ run_id, wave, count, severity, leak_cost, corruption }` -- the meter reached its ceiling, so the settlement is CALLED and sealed. The count/severity/per-leak cost are the FROZEN pack, i.e. exactly what the next wave start collects, so the announcement and the spawn can be compared in analysis. Fires once per cycle.
+	- `reckoning_triggered`: `{ run_id, wave, rogue_count, severity, leak_cost, corruption, kind }` -- `kind` = `"corruption"` (the meter's settlement was collected) or `"ledger"` (THE LEDGER came due).
+	- `run_ended`: `{ run_id, seed, playtester, outcome, reached_wave, fatal_unit_id, fatal_path_index, playtime_s, peak_corruption, rites_drawn, settlements, ledger_reckonings, reckonings, debug_tainted, tower_counts_by_type, damage_last_10s, dominant_strategies, strategy_scores, command_digest }` -- `rites_drawn` is read from `TowerSystem.rites_drawn_total` (authoritative), `settlements` counts meter collections only, and `ledger_reckonings` counts Ledger dues.
 	

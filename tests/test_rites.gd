@@ -1,9 +1,10 @@
-## Tests for the Rites + Corporate Attention model.
+## Tests for the Rites + Settlement-cycle model.
 ##
-## Rites are Corruption spent as a resource. Drawing them lowers the Corruption
-## meter but adds permanent Corporate Attention, and Rogue Entities trigger off
-## ATTENTION (corruption + debt) rather than Corruption alone. The point of the
-## design is that spending Corruption can never be used to dodge the Rogue spawn.
+## Rites are Corruption spent as a resource. Drawing them lowers the Corruption meter and adds
+## settlement debt equal to the Corruption PAID, so every draw DEFERS the settlement and makes it
+## heavier. Reaching the meter's ceiling CALLS the settlement and seals it; the pack is collected at
+## the next wave start, and then the account SETTLES -- Corruption and debt both reset to 0. These
+## tests pin that bargain: spending before the ceiling buys time, and a sealed call cannot be undone.
 extends Node
 
 const _HexGrid = preload("res://scripts/path/hex_grid.gd")
@@ -39,7 +40,7 @@ func test_01_drawing_rites_spends_corruption_and_accrues_attention() -> void:
 	assert(ts.rite_debt > debt_before, "Drawing must accrue Corporate Attention")
 	assert(
 		ts.get_rogue_attention() == ts.corruption + ts.rite_debt,
-		"Attention must equal current Corruption plus cumulative Rite debt"
+		"Attention (reporting only) must equal current Corruption plus outstanding settlement debt"
 	)
 
 
@@ -51,114 +52,106 @@ func test_02_cannot_draw_below_cost() -> void:
 	assert(ts.rites == 0, "A failed draw must not bank a Rite")
 
 
-# --- Test 3: Corruption is the gate, so spending it backs you off the brink ----
+# --- Test 3: drawing BELOW the ceiling defers the call; a sealed call cannot be undone ---
 
-func test_03_draining_corruption_into_rites_backs_you_off_the_brink() -> void:
+func test_03_drawing_below_the_ceiling_defers_the_call() -> void:
 	var ts: TowerSystem = _make_system()
-	ts.set_corruption(ts.get_rogue_entity_threshold())
-	assert(
-		ts.corruption >= ts.get_rogue_entity_threshold(),
-		"Setup: the cult must be sitting ON the Rogue threshold"
-	)
 
-	# Draw Rites until Corruption is back under the line.
-	var draws: int = 0
-	while ts.corruption >= ts.get_rogue_entity_threshold() and ts.can_draw_rites(1) and draws < 50:
-		ts.draw_rites(1)
-		draws += 1
-	assert(draws > 0, "Drawing must be possible at the threshold")
-	assert(
-		ts.corruption < ts.get_rogue_entity_threshold(),
-		"Drawing Rites must pull Corruption back under the Rogue line"
-	)
-
-	# Even with Rite debt outstanding, no Rogues: the gate is the Corruption you
-	# are holding NOW. This is the whole point of the redesign -- spending has to be
-	# a real way to back off the brink, or the branch reads as a trap.
-	assert(ts.rite_debt > 0, "Setup: drawing must have accrued Rite debt")
+	# Stay a draw under the ceiling, then spend: no call is issued, so the wave collects nothing.
+	ts.set_corruption(ts.get_rogue_entity_threshold() - ts.get_rite_cost())
+	assert(not ts.is_settlement_called(), "Setup: the meter sits below the ceiling")
+	assert(ts.draw_rites(1), "Drawing just under the ceiling must succeed")
+	assert(ts.rite_debt > 0, "Setup: drawing must have accrued settlement debt")
+	assert(not ts.is_settlement_called(), "Spending below the ceiling must not call the settlement")
 	var info: Dictionary = ts.start_wave(20, RandomNumberGenerator.new())
-	var rogues: Array = info.get("rogue_entities", [])
 	assert(
-		rogues.is_empty(),
-		"Rites drawn to pull Corruption under the line must prevent the reckoning (debt %d, corruption %d, threshold %d)"
+		(info.get("rogue_entities", []) as Array).is_empty(),
+		"A meter spent below the ceiling must collect nothing (debt %d, corruption %d, threshold %d)"
 			% [ts.rite_debt, ts.corruption, ts.get_rogue_entity_threshold()]
 	)
 
-
-# --- Test 4: the reckoning's FIRST contact is a warning shot, then it scales with debt
-# --- and RESETS (no snowball) ----------------------------------------------------
-
-func test_04_reckoning_scales_with_debt_then_resets_so_it_cannot_snowball() -> void:
-	var ts: TowerSystem = _make_system()
-
-	# Accrue a pile of debt, then climb back over the threshold.
-	ts.set_corruption(ts.balance.corruption_max)
+	# Reaching the ceiling CALLS the settlement, and the call is SEALED: spending now cannot undo it.
+	ts.set_corruption(ts.get_rogue_entity_threshold())
+	assert(ts.is_settlement_called(), "Reaching the ceiling must call the settlement")
+	var requested: int = ts.get_pending_settlement_count()
 	while ts.can_draw_rites(1):
 		ts.draw_rites(1)
-	var severity: int = ts.get_rite_debt_severity()
-	assert(severity > 0, "Drawing Rites must build Rite-debt severity, got %d" % severity)
+	assert(ts.is_settlement_called(), "A sealed call must survive any amount of spending")
+	var info2: Dictionary = ts.start_wave(21, RandomNumberGenerator.new())
+	assert(
+		(info2.get("rogue_entities", []) as Array).size() == requested,
+		"The sealed pack (%d) must be exactly what the next wave collects" % requested
+	)
 
-	# The FIRST reckoning is a WARNING SHOT: the pack and its severity are capped, so a run's
-	# first brush with Rogues teaches rather than kills.
-	assert(ts.is_first_reckoning(), "A fresh run has not faced a reckoning yet")
+
+# --- Test 4: the FIRST settlement is a warning shot, and the collection SETTLES the account ----
+
+func test_04_first_settlement_is_softened_then_the_account_settles() -> void:
+	var ts: TowerSystem = _make_system()
+
+	# Climb to the ceiling: this CALLS the settlement. (Debt signed while the call is sealed raises
+	# the NEXT one, never this one -- that rule is pinned in test_settlement_cycle.gd.)
+	ts.set_corruption(ts.balance.corruption_max)
+	assert(ts.is_settlement_called(), "Reaching the ceiling must call the settlement")
+
+	# The FIRST settlement is a WARNING SHOT: severity is clamped to the grace cap.
+	assert(ts.is_first_settlement(), "A fresh run has not settled yet")
 	assert(
 		ts.get_effective_reckoning_severity() <= ts.balance.first_reckoning_max_severity,
-		"The first reckoning must clamp severity to the grace cap"
+		"The first settlement must clamp severity to the grace cap"
 	)
-	ts.set_corruption(ts.get_rogue_entity_threshold())
 	var info: Dictionary = ts.start_wave(20, RandomNumberGenerator.new())
 	var rogues: Array = info.get("rogue_entities", [])
-	assert(not rogues.is_empty(), "At the threshold the Rogues must wake")
-	var first: CombatUnit = rogues[0] as CombatUnit
+	assert(not rogues.is_empty(), "A called settlement must be collected")
 	assert(
 		rogues.size() <= ts.balance.first_reckoning_max_rogues,
-		"The FIRST reckoning must be capped to a warning shot (%d <= %d)"
+		"The FIRST settlement must be a warning shot (%d <= %d)"
 			% [rogues.size(), ts.balance.first_reckoning_max_rogues]
 	)
+	var first: CombatUnit = rogues[0] as CombatUnit
 	assert(
 		first.spawn_level <= ts.balance.first_reckoning_max_severity,
-		"The FIRST reckoning must not carry the full banked severity (%d <= %d)"
+		"The FIRST settlement must not carry the full banked severity (%d <= %d)"
 			% [first.spawn_level, ts.balance.first_reckoning_max_severity]
 	)
 
-	# THE RESET: the reckoning consumes the debt, so it cannot compound.
-	assert(ts.rite_debt == 0, "The reckoning must reset Rite debt, got %d" % ts.rite_debt)
-	assert(ts.get_rite_debt_severity() == 0, "Severity must be 0 after the reckoning")
-	assert(ts.rogue_reckonings == 1, "The reckoning must be counted")
-	assert(not ts.is_first_reckoning(), "After one reckoning the grace no longer applies")
+	# THE SETTLE: the collection clears BOTH the meter and the debt -- the cycle's ebb.
+	assert(ts.rite_debt == 0, "The settlement must reset Rite debt, got %d" % ts.rite_debt)
+	assert(ts.corruption == 0, "The settlement must reset Corruption to 0, got %d" % ts.corruption)
+	assert(ts.get_rite_debt_severity() == 0, "Severity must be 0 after the settlement")
+	assert(ts.meter_settlements() == 1, "The settlement must be counted")
+	assert(not ts.is_settlement_called(), "The call must be cleared once it is collected")
 
-	# The SECOND reckoning is FULL STRENGTH: rebuild debt and climb the line again.
-	ts.set_corruption(ts.balance.corruption_max)
-	while ts.can_draw_rites(1):
-		ts.draw_rites(1)
-	var severity2: int = ts.get_rite_debt_severity()
-	assert(severity2 > 0, "Rites drawn after the first reckoning must build severity again")
+	# The EBB: a settled, clean meter collects nothing on the next wave.
+	var info_clean: Dictionary = ts.start_wave(21, RandomNumberGenerator.new())
+	assert(
+		(info_clean.get("rogue_entities", []) as Array).is_empty(),
+		"A settled, clean meter must collect nothing on the next wave"
+	)
+
+	# The SECOND settlement is FULL STRENGTH: whatever debt was signed BEFORE the call lands in it.
+	ts.set_corruption(0)
+	ts.rite_debt = 100
+	var expected_sev: int = ts.get_rite_debt_severity()
+	assert(expected_sev > 0, "Setup: the account carries real debt")
 	ts.set_corruption(ts.get_rogue_entity_threshold())
-	var info2: Dictionary = ts.start_wave(21, RandomNumberGenerator.new())
+	var info2: Dictionary = ts.start_wave(22, RandomNumberGenerator.new())
 	var rogues2: Array = info2.get("rogue_entities", [])
-	assert(not rogues2.is_empty(), "Staying at the threshold means Rogues keep coming")
+	assert(not rogues2.is_empty(), "A second called settlement must be collected")
 	var second: CombatUnit = rogues2[0] as CombatUnit
 	assert(
-		second.spawn_level >= severity2,
-		"From the SECOND reckoning on, the full banked debt severity applies (%d >= %d)"
-			% [second.spawn_level, severity2]
+		second.spawn_level == expected_sev,
+		"From the SECOND settlement on the full banked severity applies (%d == %d)"
+			% [second.spawn_level, expected_sev]
 	)
 	assert(
 		second.spawn_level > first.spawn_level,
-		"A later reckoning must be able to be harder than the warning shot (%d > %d)"
+		"A later settlement must be harder than the warning shot (%d > %d)"
 			% [second.spawn_level, first.spawn_level]
 	)
-	assert(ts.rite_debt == 0, "A reckoning must reset Rite debt")
-
-	# No new debt => the next one is milder: the reset is what stops a snowball.
-	ts.set_corruption(ts.get_rogue_entity_threshold())
-	var info3: Dictionary = ts.start_wave(22, RandomNumberGenerator.new())
-	var rogues3: Array = info3.get("rogue_entities", [])
-	var third: CombatUnit = rogues3[0] as CombatUnit
 	assert(
-		third.spawn_level < second.spawn_level,
-		"With no new debt the reckoning must be milder -- no snowball (%d < %d)"
-			% [third.spawn_level, second.spawn_level]
+		ts.rite_debt == 0 and ts.corruption == 0,
+		"Every settlement settles the account (debt %d, corruption %d)" % [ts.rite_debt, ts.corruption]
 	)
 
 

@@ -87,6 +87,17 @@ const RITE_CORRUPTION_COST: int = 10
 const RITE_DEBT_PER_RITE: int = 10
 ## Rite debt per point of extra Rogue severity.
 const RITE_DEBT_PER_ROGUE_LEVEL: int = 25
+## Settlement debt per point of Corruption actually PAID to draw a Rite. At 1.0 an undiscounted
+## Rite (10 Corruption) adds the classic 10 debt, and a Corruption Reservoir's discount cheapens
+## the bill with it -- the creditor charges by VALUE drawn, not by signature count.
+const SETTLEMENT_DEBT_PER_CORRUPTION: float = 1.0
+## When true, collecting a settlement resets Corruption to `corruption_min` and Rite debt to 0 --
+## the cycle's EBB. False keeps the legacy "the meter stays where it is" behavior (experiment switch).
+const SETTLEMENT_RESETS_CORRUPTION: bool = true
+## Maximum Corruption a single wave may take from RITE-TOWER KILLS (0 = uncapped). The ledger only
+## accepts so much per night: one enormous wave cannot fill a whole cycle by itself. Revealed
+## purchases and event effects are bargains the player chose, not a kill firehose, and bypass this.
+const SETTLEMENT_FEED_PER_WAVE_CAP: int = 12
 ## Hard ceiling on how many Rogues one reckoning can send.
 const MAX_ROGUE_ENTITY_SPAWN_COUNT: int = 8
 ## How many Corruption points below the Rogue threshold count as "near the line".
@@ -212,6 +223,11 @@ const CC_DR_STEP_3_MULT: float = 0.25
 @export var rite_corruption_cost: int = RITE_CORRUPTION_COST
 @export var rite_debt_per_rite: int = RITE_DEBT_PER_RITE
 @export var rite_debt_per_rogue_level: int = RITE_DEBT_PER_ROGUE_LEVEL
+## The Settlement cycle: whether a collection resets the meter and the debt, settlement debt per
+## Corruption PAID on a draw, and the per-wave cap on kill-fed Corruption (0 = uncapped).
+@export var settlement_debt_per_corruption: float = SETTLEMENT_DEBT_PER_CORRUPTION
+@export var settlement_resets_corruption: bool = SETTLEMENT_RESETS_CORRUPTION
+@export var settlement_feed_per_wave_cap: int = SETTLEMENT_FEED_PER_WAVE_CAP
 @export var max_rogue_entity_spawn_count: int = MAX_ROGUE_ENTITY_SPAWN_COUNT
 ## Corruption band below the threshold counted as "near the line" (see RECKONING_BRINK_MARGIN).
 @export var reckoning_brink_margin: int = RECKONING_BRINK_MARGIN

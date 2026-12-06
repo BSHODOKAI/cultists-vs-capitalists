@@ -5,9 +5,11 @@
 ##     not reserved, 10% cost escalation per copy owned, 70% sell refund).
 ##   • Upgrade tree management (T1 -> T2 -> fork REVEALED T3->T4 or RIGGED T3->T4,
 ##     permanent branch lock, Offerings/Scrap costs, Corruption/Jank side effects).
-##   • Corruption system (0..100, +0.25%/pt Revealed damage, 50+/75+ misfires,
-##     100 Rogue Entity spawn, Penance 40 Offerings -> -5 Corruption, Compliance
-##     Officer aura negation).
+##   • Corruption as a SETTLEMENT CYCLE: the meter fills (Rite-tower kills are capped per wave),
+##     Rites convert meter into power while deferring and deepening the call, reaching the ceiling
+##     SEALS the call, the pack is collected at the next wave start, and the account then settles
+##     (Corruption and Rite debt reset to 0). Penance 40 Offerings -> -5 Corruption, Compliance
+##     Officer aura negation.
 ##   • Jank system (per Rigged tower, cap 60%, wave-start jam roll for 10 s at a
 ##     seeded random moment, Maintenance 15 Scrap -> -10 Jank, Chop Shop -10 Jank).
 ##   • Anti-all-in & combat math (Variety bonus +3%/type up to +12% within 3 hexes,
@@ -54,6 +56,10 @@ signal currency_flow_recorded(source: String, offerings_delta: int, scrap_delta:
 ## The HUD uses it to announce a new stage (the "omen"), so the meter teaches itself instead of
 ## reading as a 0-to-death cliff.
 signal corruption_stage_changed(stage_index: int, stage_name: String, omen: bool)
+## Emitted the moment the Corruption meter reaches its ceiling: the settlement is now CALLED and
+## SEALED -- the pack (count, severity, per-leak cost) is frozen here and collected at the next
+## wave start, so the HUD's promise can never drift from what spawns.
+signal settlement_called(rogue_count: int, severity: int, leak_cost: int)
 
 # --- Configuration & Grid state ----------------------------------------------
 var balance: TowerBalanceData
@@ -72,8 +78,10 @@ var offerings: int = _Balance.DEFAULT_STARTING_OFFERINGS
 var scrap: int = _Balance.DEFAULT_STARTING_SCRAP
 var lives: int = _Balance.DEFAULT_STARTING_LIVES
 var corruption: int = 0
-## Index into `balance.corruption_stages` last announced at a wave start. Lets start_wave tell
-## when the meter has crossed into a new stage so it can emit `corruption_stage_changed`.
+## The DEEPEST rung of `balance.corruption_stages` this run has announced at a wave start. Keeps the
+## stage omen to FIRST CONTACT: under the Settlement cycle the meter climbs the same ladder every
+## cycle, so a later cycle re-entering Whispers/Withering must stay quiet -- the player has learned
+## that rung, and re-announcing it every few waves is nagging, not teaching.
 var _last_corruption_stage_index: int = 0
 ## Memoised active-stage payoff, keyed by the Corruption value it was computed for. The payoff is
 ## read per outgoing damage event (DoT puddles, many units), so re-walking the ladder every hit was
@@ -98,6 +106,19 @@ var rogue_reckonings: int = 0
 ## the two apart. Both counters rise whenever Rogues wake, so "have we met Rogues at all" is
 ## [member rogue_reckonings].
 var ledger_reckonings: int = 0
+## The Settlement CALL: set the moment the meter reaches its ceiling (sealed -- there is no undo),
+## cleared when the pack is collected at the next wave start. While set, the announced promise is
+## frozen, so what the HUD says is exactly what spawns.
+var _settlement_called: bool = false
+var _pending_settlement_severity: int = 0
+var _pending_settlement_count: int = 0
+var _pending_settlement_leak_cost: int = 0
+## Corruption fed into the meter by Rite-tower kills THIS wave, against
+## `balance.settlement_feed_per_wave_cap` (0 = uncapped). Reset at each wave start.
+var _wave_kill_feed_used: int = 0
+## A Ledger that came due on a wave the meter's own settlement took. A standing debt is not
+## cancelled by your account settling, so it arrives one wave later instead.
+var _ledger_deferred: bool = false
 var current_wave: int = 0
 var wave_elapsed_time: float = 0.0
 var stars_are_right_active: bool = false
@@ -514,10 +535,40 @@ func is_near_reckoning_brink() -> bool:
 	)
 
 
-## True while the run has never yet faced a reckoning. The FIRST one is a warning shot (see
-## balance.first_reckoning_max_rogues / _max_severity); later ones are full strength.
-func is_first_reckoning() -> bool:
-	return rogue_reckonings == 0
+## True while the meter has never yet SETTLED this run (every reckoning so far was a Ledger). The
+## run's first settlement is a warning shot (see balance.first_reckoning_max_rogues / _max_severity);
+## later ones are full strength. The grace is PER CHANNEL: a Ledger that fires first does NOT harden
+## the meter's first settlement (see is_first_ledger()).
+func is_first_settlement() -> bool:
+	return rogue_reckonings <= ledger_reckonings
+
+
+## True while THE LEDGER has never come due this run. Its first contact is softened on its OWN
+## counter, so a Ledger can never spend the meter's warning shot (or the other way round).
+func is_first_ledger() -> bool:
+	return ledger_reckonings == 0
+
+
+## How many times the METER has settled this run (Ledger reckonings excluded). Reporting/HUD helper:
+## the HUD uses it to stamp the run's FIRST settlement as the softened lesson.
+func meter_settlements() -> int:
+	return maxi(0, rogue_reckonings - ledger_reckonings)
+
+
+## True while a settlement has been CALLED and not yet collected: the pack is sealed, announced,
+## and will spawn at the next wave start. Spending Corruption now does not cancel it.
+func is_settlement_called() -> bool:
+	return _settlement_called
+
+
+## Size of the sealed pack (0 while no call is outstanding). Frozen at the moment of the call.
+func get_pending_settlement_count() -> int:
+	return _pending_settlement_count
+
+
+## Per-leak life cost of the sealed pack (0 while no call is outstanding). Frozen at the call.
+func get_pending_settlement_leak_cost() -> int:
+	return _pending_settlement_leak_cost
 
 
 ## Rite-debt severity ACTUALLY applied to the next reckoning: the full debt severity, but
@@ -526,21 +577,32 @@ func is_first_reckoning() -> bool:
 ## through here, so the announced numbers can never drift from what spawns.
 func get_effective_reckoning_severity() -> int:
 	var s: int = get_rite_debt_severity()
-	if is_first_reckoning():
+	if is_first_settlement():
 		s = mini(s, maxi(0, balance.first_reckoning_max_severity))
 	return s
 
 
-## Rogues the NEXT wave start would wake at the CURRENT Corruption and Rite debt, honouring
-## the first-reckoning grace so the pre-warning matches what actually spawns.
+## Rogues the next wave start would COLLECT at the current meter and debt -- or the FROZEN pack once
+## a call is sealed. Honours the first-settlement grace, so the pre-warning matches what spawns.
 func get_next_reckoning_rogue_count() -> int:
+	if _settlement_called:
+		return _pending_settlement_count
 	return compute_rogue_entity_spawn_count(get_effective_reckoning_severity())
 
 
-## Per-leak life cost the NEXT Rogues would carry at the effective reckoning severity.
+## Per-leak life cost the NEXT settlement would carry (frozen once the call is sealed).
 func get_next_reckoning_leak_cost() -> int:
+	if _settlement_called:
+		return _pending_settlement_leak_cost
+	return _rogue_leak_cost_for_severity(get_effective_reckoning_severity())
+
+
+## Per-leak life cost of a Rogue spawned at [param severity]: the Rogue's whole life cost is its own
+## kill level plus the settlement severity, run through the per-level curve. Single source, so the
+## announced promise and the spawn can never disagree.
+func _rogue_leak_cost_for_severity(severity: int) -> int:
 	var r_lvl: int = leveling.get_rogue_entity_level() if leveling != null else 0
-	var eff_lvl: int = maxi(0, r_lvl + maxi(0, get_effective_reckoning_severity()))
+	var eff_lvl: int = maxi(0, r_lvl + maxi(0, severity))
 	return balance.rogue_entity_leak_lives + floori(
 		float(eff_lvl) / float(maxi(1, balance.rogue_entity_leak_lives_per_levels))
 	)
@@ -560,7 +622,7 @@ func draw_rites(count: int = 1) -> bool:
 	corruption = maxi(balance.corruption_min, corruption - corruption_paid)
 	rites += n
 	rites_drawn_total += n
-	rite_debt += maxi(0, balance.rite_debt_per_rite) * n
+	rite_debt += maxi(0, roundi(float(corruption_paid) * balance.settlement_debt_per_corruption))
 	return true
 
 
@@ -610,7 +672,7 @@ func get_late_reckoning_severity() -> int:
 ## so the announced pack can never drift from the one that spawns.
 func get_effective_ledger_severity() -> int:
 	var s: int = get_late_reckoning_severity()
-	if is_first_reckoning():
+	if is_first_ledger():
 		s = mini(s, maxi(0, balance.first_reckoning_max_severity))
 	return s
 
@@ -621,7 +683,7 @@ func compute_late_reckoning_spawn_count(severity: int = -1) -> int:
 	var sev: int = get_effective_ledger_severity() if severity < 0 else severity
 	var base: int = maxi(1, balance.late_reckoning_base_count)
 	var cap: int = maxi(base, balance.late_reckoning_max_rogues)
-	if is_first_reckoning():
+	if is_first_ledger():
 		cap = mini(cap, maxi(1, balance.first_reckoning_max_rogues))
 	return clampi(base + maxi(0, sev), 1, cap)
 
@@ -1151,11 +1213,44 @@ func upgrade_tower(tower: TowerInstance, node_id: String, ignore_cost: bool = fa
 
 func add_corruption(delta: int) -> int:
 	corruption = clampi(corruption + delta, balance.corruption_min, get_corruption_cap())
+	_check_settlement_call()
 	return corruption
+
+
+## Issues the settlement CALL the moment the meter reaches its ceiling. The pack (severity, count,
+## per-leak cost) is frozen here, so the announced promise is exactly what the next wave start
+## collects. Idempotent: once called the call is SEALED until a collection clears it.
+func _check_settlement_call() -> void:
+	if _settlement_called or game_over:
+		return
+	if corruption < get_rogue_entity_threshold():
+		return
+	var sev: int = get_effective_reckoning_severity()
+	_pending_settlement_severity = sev
+	_pending_settlement_count = compute_rogue_entity_spawn_count(sev)
+	_pending_settlement_leak_cost = _rogue_leak_cost_for_severity(sev)
+	_settlement_called = true
+	settlement_called.emit(_pending_settlement_count, sev, _pending_settlement_leak_cost)
+
+
+## Corruption a kill actually contributes under the per-wave kill-feed cap. The ledger only accepts
+## so much Corruption from kills each night, so one enormous wave cannot fill a whole cycle by
+## itself and hand the creditor a settlement in a single night (0 = uncapped).
+func _apply_kill_feed_cap(gain: int) -> int:
+	var cap: int = balance.settlement_feed_per_wave_cap
+	if cap <= 0:
+		return gain
+	var room: int = cap - _wave_kill_feed_used
+	if room <= 0:
+		return 0
+	var allowed: int = mini(gain, room)
+	_wave_kill_feed_used += allowed
+	return allowed
 
 
 func set_corruption(value: int) -> void:
 	corruption = clampi(value, balance.corruption_min, get_corruption_cap())
+	_check_settlement_call()
 
 
 ## Penance: pay 40 Offerings to remove 5 Corruption.
@@ -1528,7 +1623,9 @@ func get_effective_tower_range_hexes(tower: TowerInstance) -> int:
 ##   4. Applies Frenzy Rites upkeep (4 Offerings per buffed tower).
 ##   5. Applies Solvent Tank upkeep (4 Scrap per wave; disables tower if Scrap == 0).
 ##   6. Rolls Corruption misfire (50+: 10%, 75+: 20% to disable one random Revealed tower).
-##   7. At 100 Corruption, spawns hostile Rogue Entities (scales in count & stats with Rogue level and wave).
+##   7. Collects the called SETTLEMENT: spawns the Rogue pack sealed at the call (or one whose meter
+##      is already at its ceiling), scales it by the debt signed this cycle, then resets Corruption
+##      and Rite debt -- the cycle's ebb.
 ##   8. Rolls Jank jam for each Rigged tower (min(jank, 60)% chance to jam for 10 s).
 func start_wave(
 	wave_number: int,
@@ -1549,6 +1646,10 @@ func start_wave(
 		t.disabled_for_wave_no_scrap = false
 		t.jam_timer = 0.0
 		t.pending_jam_at_wave_time = -1.0
+
+	# The kill-feed budget is per wave: the ledger only accepts so much Corruption from kills each
+	# night (see _apply_kill_feed_cap), so one enormous wave cannot fill a whole cycle by itself.
+	_wave_kill_feed_used = 0
 
 	# 1. Blood Tithe: +1 Corruption per wave per box
 	for t: TowerInstance in towers.values():
@@ -1610,11 +1711,13 @@ func start_wave(
 			picked.misfired_this_wave = true
 			misfired_tower_id = picked.tower_id
 
-	# 5b. Stage announcement: if the meter has crossed into a different stage since the last
-	#     wave, tell the HUD so it can announce the new stage (the "omen"). This is the moment
-	#     the player learns the meter is a ladder rather than a 0-to-death cliff.
+	# 5b. Stage announcement: if the meter has reached a rung the run has not announced yet, tell the
+	#     HUD so it can announce the new stage (the "omen"). This is the moment the player learns the
+	#     meter is a ladder rather than a 0-to-death cliff. Throttled to FIRST CONTACT on purpose: the
+	#     Settlement cycle walks the same ladder every cycle, so a retreat after a collection and the
+	#     next climb back through a known rung must not re-teach it (see _last_corruption_stage_index).
 	var stage_index_now: int = get_corruption_stage_index()
-	if stage_index_now != _last_corruption_stage_index:
+	if stage_index_now > _last_corruption_stage_index:
 		_last_corruption_stage_index = stage_index_now
 		corruption_stage_changed.emit(
 			stage_index_now,
@@ -1622,24 +1725,25 @@ func start_wave(
 			bool(get_corruption_stage().get("omen", false))
 		)
 
-	# 6. THE RECKONING: Rogues wake from the Corruption held RIGHT NOW, and the Rite
-	#    debt accrued since they last woke decides how BAD they are. So spending
-	#    Corruption on Rites genuinely backs you off the brink, while debt makes the
-	#    reckoning harder rather than permanent -- and the debt RESETS when they
-	#    come, which is what stops a single spending spree snowballing forever.
+	# 6. THE SETTLEMENT COLLECTION: the account was CALLED during the last wave (or the meter is
+	#    already at its ceiling), so the pack is collected here from the FROZEN promise -- the same
+	#    numbers the HUD announced. The account then SETTLES: Rite debt resets to 0 and, with
+	#    `settlement_resets_corruption`, so does the meter. That reset is the cycle's EBB, and it is
+	#    what stops a single spending spree snowballing into a permanent spiral.
 	var rogue_entity: CombatUnit = null
 	var rogue_entities: Array[CombatUnit] = []
-	# Which danger brought them: "" (none), "corruption" (the meter hit its line) or "ledger" (the
-	# Corruption-independent late-game tax). The HUD names the two differently -- they mean different
-	# things to the player -- so the alert must carry the distinction, not infer it.
+	# Which danger brought them: "" (none), "corruption" (the meter's settlement was collected) or
+	# "ledger" (the Corruption-independent late-game tax). The HUD names the two differently -- they
+	# mean different things to the player -- so the alert must carry the distinction, not infer it.
 	var reckoning_kind: String = ""
-	# Severity the NEXT reckoning would send, softened for the FIRST reckoning so a run's first
-	# brush with Rogues teaches rather than kills. Computed even when Corruption is under the
-	# threshold, so the HUD can warn the player before it happens -- and the HUD reads this SAME
-	# effective value, so its promise (count + per-leak cost) always matches what spawns.
-	var severity: int = get_effective_reckoning_severity()
-	if corruption >= get_rogue_entity_threshold():
-		var rogue_count: int = compute_rogue_entity_spawn_count(severity)
+	# The pack: frozen at the call; computed live only for a meter that was already at its ceiling
+	# when the wave began (or with the reset switch off).
+	var severity: int = _pending_settlement_severity if _settlement_called else get_effective_reckoning_severity()
+	if _settlement_called or corruption >= get_rogue_entity_threshold():
+		var rogue_count: int = (
+			_pending_settlement_count if _settlement_called
+			else compute_rogue_entity_spawn_count(severity)
+		)
 		var base_spawn_idx: float = get_spawn_path_index()
 		for r_i in range(rogue_count):
 			var r_pos: float = maxf(1.0, base_spawn_idx - float(r_i) * 0.75)
@@ -1648,21 +1752,25 @@ func start_wave(
 				rogue_entities.append(spawned_r)
 				if rogue_entity == null:
 					rogue_entity = spawned_r
-		# The reckoning has happened. Severity resets until new debt is accrued, so
-		# the punishment cannot compound; the player only has to get Corruption back
-		# under the threshold to stop the next one entirely.
 		if not rogue_entities.is_empty():
 			reckoning_kind = "corruption"
 			rite_debt = 0
 			rogue_reckonings += 1
+			if balance.settlement_resets_corruption:
+				corruption = balance.corruption_min
+			_settlement_called = false
+			_pending_settlement_severity = 0
+			_pending_settlement_count = 0
+			_pending_settlement_leak_cost = 0
 
 	# 6b. THE LEDGER: the Corruption-independent late-game reckoning. Past a certain depth the
 	#     cult's accumulated bargains come due on a fixed cadence no matter how clean the meter is.
-	#     It is a SOFTER, hard-capped pack, and it does NOT clear Rite debt -- it is not paid for by
-	#     that debt, so clearing it would hand the player a free pass on their next corruption
-	#     reckoning. It fires only when the meter did not already wake a reckoning this wave, so the
-	#     two can never stack into one unsurvivable pack.
-	if rogue_entities.is_empty() and is_late_reckoning_wave(wave_number):
+	#     It is a SOFTER, hard-capped pack, and it touches neither the meter nor the debt -- it is
+	#     not paid for by Rite debt, so clearing that would hand the player a free pass on their next
+	#     settlement. The two never stack: if the meter settled this wave, a due Ledger is DEFERRED
+	#     by one wave (a standing debt is not cancelled by your own account clearing).
+	var ledger_due: bool = is_late_reckoning_wave(wave_number) or _ledger_deferred
+	if ledger_due and rogue_entities.is_empty():
 		var ledger_sev: int = get_effective_ledger_severity()
 		var ledger_count: int = compute_late_reckoning_spawn_count(ledger_sev)
 		var ledger_base_idx: float = get_spawn_path_index()
@@ -1679,6 +1787,11 @@ func start_wave(
 			severity = ledger_sev
 			ledger_reckonings += 1
 			rogue_reckonings += 1
+			_ledger_deferred = false
+	elif ledger_due:
+		# The meter's own settlement took this wave: a standing debt is not cancelled by that, so
+		# the Ledger comes due one wave later instead.
+		_ledger_deferred = true
 
 	# 7. Jank jam roll for each Rigged tower
 	var jammed_tower_ids: Array[int] = []
@@ -1759,9 +1872,10 @@ func compute_rogue_entity_spawn_count(severity: int = 0) -> int:
 		float(maxi(0, current_wave - balance.rogue_entity_wave_extra_start_wave)) / float(period)
 	)
 	var cap: int = maxi(1, balance.max_rogue_entity_spawn_count)
-	# The FIRST reckoning is a warning shot: hard-cap its pack regardless of level/wave extras,
-	# so a run's first contact with Rogues can be survived and learned from.
-	if is_first_reckoning():
+	# The FIRST settlement is a warning shot: hard-cap its pack regardless of level/wave extras, so
+	# a run's first contact with Rogues can be survived and learned from. (Per channel -- a Ledger
+	# that fires first does not spend this grace.)
+	if is_first_settlement():
 		cap = mini(cap, maxi(1, balance.first_reckoning_max_rogues))
 	return clampi(
 		maxi(1, balance.rogue_entity_spawn_base_count) + extras + wave_extra + maxi(0, severity), 1, cap
@@ -2228,13 +2342,14 @@ func _handle_unit_death(unit: CombatUnit, killer_tower: TowerInstance, from_gutt
 			rite_off_gain += maxi(0, int(floor(unit.max_hp * frac)))
 
 	# Rite branch: the ledger feeds the meter it profits from. Every Rite tower converts its own
-	# kills into Corruption, so the branch accelerates BOTH its damage and the Reckoning that
+	# kills into Corruption, so the branch accelerates BOTH its damage and the settlement that
 	# punishes it -- the price is paid in the same currency the power is drawn from. Read
-	# generically from node params, so a new Rite node needs no branch added here.
+	# generically from node params, so a new Rite node needs no branch added here. Kill-fed
+	# Corruption passes through the per-wave cap (see _apply_kill_feed_cap).
 	if killer_tower != null:
 		var corruption_gain: int = int(killer_tower.get_behavior_param_sum("corruption_per_kill"))
 		if corruption_gain > 0:
-			add_corruption(corruption_gain)
+			add_corruption(_apply_kill_feed_cap(corruption_gain))
 		rite_off_gain += maxi(0, int(killer_tower.get_behavior_param_sum("rite_offerings_per_kill")))
 		rite_scr_gain += maxi(0, int(killer_tower.get_behavior_param_sum("rite_scrap_per_kill")))
 	if rite_off_gain > 0 or rite_scr_gain > 0:
@@ -3064,9 +3179,10 @@ func _step_watcher_tower(tower: TowerInstance, delta: float, rng: RandomNumberGe
 	if rate <= 0.0:
 		return
 
-	# Rite: the_debt_collector -- THE SETTLEMENT. Every interval the collector calls in a
-	# debt: a %-of-max-HP Void strike on the HIGHEST-HP enemy in range. This is the Rite
-	# branch's answer to a single fat account (Tank/Boss), the exact shape a wider net of
+	# Rite: the_debt_collector -- THE COLLECTION (named to stay distinct from the meter's own
+	# Settlement: this is one tower taking payment, not the meter being called). Every interval the
+	# collector calls in a debt: a %-of-max-HP Void strike on the HIGHEST-HP enemy in range. This is
+	# the Rite branch's answer to a single fat account (Tank/Boss), the exact shape a wider net of
 	# cheap towers cannot buy -- more T1s chip many small bodies, this concentrates on one.
 	if tower.has_behavior("the_debt_collector"):
 		tower.special_cooldown -= delta

@@ -145,6 +145,7 @@ func bind_to_game_state(gs: Node) -> void:
 	_connect_once(gs, "wave_ended", _on_wave_ended)
 	_connect_once(gs, "event_triggered", _on_event_triggered)
 	_connect_once(gs, "reckoning_started", _on_reckoning_started)
+	_connect_once(gs, "settlement_called", _on_settlement_called)
 	_connect_once(gs, "path_extended", _on_path_extended)
 	_connect_once(gs, "fork_preview_ready", _on_fork_preview_ready)
 	_connect_once(gs, "fork_candidate_selected", _on_fork_candidate_selected)
@@ -682,6 +683,12 @@ func _on_event_triggered(event_id: String, _display_name: String, _category: int
 
 
 func _on_reckoning_started(rogue_count: int, severity: int, _leak_cost: int, _spawn_world_pos: Vector3, _kind: String) -> void:
+	play_rogue_reckoning(rogue_count, severity)
+
+
+## THE DEBT IS CALLED: the meter reached its ceiling and the pack is sealed for the next wave. The
+## same bespoke stinger as the collection -- the creditor has called, even before it arrives.
+func _on_settlement_called(rogue_count: int, severity: int, _leak_cost: int) -> void:
 	play_rogue_reckoning(rogue_count, severity)
 
 

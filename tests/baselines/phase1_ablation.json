@@ -1,5 +1,5 @@
 {
-  "baseline_mean_reached": 20.0,
+  "baseline_mean_reached": 20.5,
   "presets": [
     {
       "archetypes": [
@@ -7,20 +7,20 @@
           "archetype": "balanced",
           "censored": 0,
           "deaths": 1,
-          "mean_reached": 17.0,
-          "median_wod": 17.0,
+          "mean_reached": 26.0,
+          "median_wod": 26.0,
           "stalls": 0
         },
         {
           "archetype": "mono_kinetic",
           "censored": 0,
           "deaths": 1,
-          "mean_reached": 23.0,
-          "median_wod": 23.0,
+          "mean_reached": 15.0,
+          "median_wod": 15.0,
           "stalls": 0
         }
       ],
-      "mean_reached": 20.0,
+      "mean_reached": 20.5,
       "preset": "baseline"
     },
     {
@@ -35,58 +35,58 @@
         },
         {
           "archetype": "mono_kinetic",
-          "censored": 1,
-          "deaths": 0,
-          "mean_reached": 26.0,
-          "median_wod": -1.0,
+          "censored": 0,
+          "deaths": 1,
+          "mean_reached": 25.0,
+          "median_wod": 25.0,
           "stalls": 0
         }
       ],
-      "mean_reached": 26.0,
+      "mean_reached": 25.5,
       "preset": "no_leveling"
     },
     {
       "archetypes": [
         {
           "archetype": "balanced",
-          "censored": 0,
-          "deaths": 1,
-          "mean_reached": 20.0,
-          "median_wod": 20.0,
+          "censored": 1,
+          "deaths": 0,
+          "mean_reached": 26.0,
+          "median_wod": -1.0,
           "stalls": 0
         },
         {
           "archetype": "mono_kinetic",
           "censored": 0,
           "deaths": 1,
-          "mean_reached": 23.0,
-          "median_wod": 23.0,
+          "mean_reached": 25.0,
+          "median_wod": 25.0,
           "stalls": 0
         }
       ],
-      "mean_reached": 21.5,
+      "mean_reached": 25.5,
       "preset": "no_interval_floor"
     },
     {
       "archetypes": [
         {
           "archetype": "balanced",
-          "censored": 0,
-          "deaths": 1,
-          "mean_reached": 20.0,
-          "median_wod": 20.0,
+          "censored": 1,
+          "deaths": 0,
+          "mean_reached": 26.0,
+          "median_wod": -1.0,
           "stalls": 0
         },
         {
           "archetype": "mono_kinetic",
           "censored": 0,
           "deaths": 1,
-          "mean_reached": 24.0,
-          "median_wod": 24.0,
+          "mean_reached": 25.0,
+          "median_wod": 25.0,
           "stalls": 0
         }
       ],
-      "mean_reached": 22.0,
+      "mean_reached": 25.5,
       "preset": "no_late_ramp"
     },
     {
@@ -95,42 +95,42 @@
           "archetype": "balanced",
           "censored": 0,
           "deaths": 1,
-          "mean_reached": 24.0,
-          "median_wod": 24.0,
+          "mean_reached": 10.0,
+          "median_wod": 10.0,
           "stalls": 0
         },
         {
           "archetype": "mono_kinetic",
-          "censored": 1,
-          "deaths": 0,
-          "mean_reached": 26.0,
-          "median_wod": -1.0,
+          "censored": 0,
+          "deaths": 1,
+          "mean_reached": 25.0,
+          "median_wod": 25.0,
           "stalls": 0
         }
       ],
-      "mean_reached": 25.0,
+      "mean_reached": 17.5,
       "preset": "flat_budget"
     },
     {
       "archetypes": [
         {
           "archetype": "balanced",
-          "censored": 0,
-          "deaths": 1,
-          "mean_reached": 20.0,
-          "median_wod": 20.0,
+          "censored": 1,
+          "deaths": 0,
+          "mean_reached": 26.0,
+          "median_wod": -1.0,
           "stalls": 0
         },
         {
           "archetype": "mono_kinetic",
           "censored": 0,
           "deaths": 1,
-          "mean_reached": 23.0,
-          "median_wod": 23.0,
+          "mean_reached": 25.0,
+          "median_wod": 25.0,
           "stalls": 0
         }
       ],
-      "mean_reached": 21.5,
+      "mean_reached": 25.5,
       "preset": "no_rogues"
     }
   ]

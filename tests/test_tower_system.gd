@@ -777,16 +777,19 @@ func test_03_corruption_and_jank_accounting_and_thresholds() -> void:
 	sys.units.clear()
 	sys.refresh_compliance_suppression()
 
-	# At 100 Corruption: Rogue Entity spawns at wave start; leaking costs 3 lives, killing yields 10 Offerings and levels it up!
+	# At the ceiling the settlement is CALLED, and the next wave start COLLECTS it as a Rogue Entity;
+	# leaking costs 3 lives, killing yields 10 Offerings, and the collection SETTLES the meter to 0.
 	sys.set_corruption(100)
+	assert(sys.is_settlement_called(), "Reaching the ceiling must CALL the settlement")
 	var rogue_rng := RandomNumberGenerator.new()
 	rogue_rng.seed = 42
 	var wave_100_res: Dictionary = sys.start_wave(2, rogue_rng)
 	var rogue: CombatUnit = wave_100_res["rogue_entity"] as CombatUnit
-	assert(rogue != null and rogue.is_rogue_entity, "At 100 Corruption, a hostile Rogue Entity must spawn at wave start")
+	assert(rogue != null and rogue.is_rogue_entity, "A called settlement must collect a hostile Rogue Entity at wave start")
 	assert(rogue.leak_cost == 3, "Rogue Entity base leak cost must be 3 lives")
 	assert(rogue.offerings_reward == 10, "Rogue Entity L0 kill reward must be 10 Offerings")
 	assert(rogue.has_breakthrough and rogue.has_ability("TowerDisable"), "Rogue Entity must have Breakthrough and TowerDisable aura")
+	assert(sys.corruption == 0, "The collection must SETTLE the meter back to 0")
 
 	# Verify killing Rogue Entity grants +10 Offerings and increments rogue_entity_level by +1
 	var off_before_rogue_kill: int = sys.offerings
@@ -802,14 +805,16 @@ func test_03_corruption_and_jank_accounting_and_thresholds() -> void:
 	sys.step(0.2, rogue_rng)
 	assert(sys.lives == lives_before_leak - 3, "Leaking Rogue Entity must cost 3 lives")
 
-	# Kill 2 more Rogue Entities (total 3 kills -> Level 3) and verify start_wave spawns multiples.
+	# Kill 2 more Rogue Entities (total 3 kills -> Level 3) and verify a NEW cycle collects multiples.
 	# Rogue spawn cadence is +1 Rogue per rogue_entity_levels_per_extra_spawn (3) levels, so
-	# multiplicity begins at Level 3.
+	# multiplicity begins at Level 3. A second cycle needs the meter filled again -- the account settled.
 	sys.leveling.record_rogue_entity_kill(2)
 	assert(sys.leveling.get_rogue_entity_level() == 3, "Rogue Entity level must be 3 after 3 kills")
+	sys.set_corruption(100)
+	assert(sys.is_settlement_called(), "Filling the meter again must CALL the next settlement")
 	var multi_wave_res: Dictionary = sys.start_wave(3, rogue_rng)
 	var spawned_rogues: Array = multi_wave_res.get("rogue_entities", []) as Array
-	assert(spawned_rogues.size() >= 2, "At Rogue Level 3+, start_wave at 100 Corruption must spawn multiple Rogue Entities, got %d" % spawned_rogues.size())
+	assert(spawned_rogues.size() >= 2, "At Rogue Level 3+ a collected settlement must spawn multiple Rogue Entities, got %d" % spawned_rogues.size())
 	sys.set_corruption(0)
 	sys.units.clear()
 
@@ -1226,36 +1231,38 @@ func test_07_stars_are_right_and_corruption_stack_additively() -> void:
 	sys.upgrade_tower(tower, "whispering_nails") # Revealed T3
 	assert(tower.is_revealed(), "Tower must be on the Revealed branch")
 
-	# Set Corruption to 100 -> Withering stage, +0.40%/pt -> +40% Corruption bonus
-	sys.set_corruption(100)
+	# Corruption below the ceiling: at 75 (Withering) the bonus is +0.40%/pt -> +30%. The CEILING at
+	# 100 would CALL the settlement, and the collection would settle the meter to 0 at wave start --
+	# so a wave-start assertion must read a meter that is high, but not at the ceiling.
+	sys.set_corruption(75)
 
-	# No event this wave: only the Corruption bonus (+40% -> 1.40x)
+	# No event this wave: only the Corruption bonus (+30% -> 1.30x)
 	sys.start_wave(4, rng)
 	tower.misfired_this_wave = false
 	assert(not sys.stars_are_right_active, "No event is active on wave 4")
 	var mult_no_event: float = sys.get_revealed_damage_multiplier(tower)
-	assert(is_equal_approx(mult_no_event, 1.40), "At 100 Corruption with no event, mult must be 1.40, got %.4f" % mult_no_event)
+	assert(is_equal_approx(mult_no_event, 1.30), "At 75 Corruption with no event, mult must be 1.30, got %.4f" % mult_no_event)
 
-	# Stars Are Right event: +20% (0.20) + +40% (0.40) = +60% (1.60x ADDITIVE, NOT 1.40 * 1.20)
+	# Stars Are Right event: +20% (0.20) + +30% (0.30) = +50% (1.50x ADDITIVE, NOT 1.30 * 1.20)
 	sys.start_wave(5, rng, 20.0, {"event_id": "stars_are_right", "revealed_damage_bonus": 0.20})
 	tower.misfired_this_wave = false
 	assert(sys.stars_are_right_active, "Stars Are Right event must activate")
 	var mult_stars: float = sys.get_revealed_damage_multiplier(tower)
 	assert(
-		is_equal_approx(mult_stars, 1.60),
-		"Stars Are Right + Corruption must stack additively to 1.60, got %.4f" % mult_stars
+		is_equal_approx(mult_stars, 1.50),
+		"Stars Are Right + Corruption must stack additively to 1.50, got %.4f" % mult_stars
 	)
 	assert(
-		not is_equal_approx(mult_stars, 1.68),
-		"Stars Are Right + Corruption must NOT stack multiplicatively (1.40 * 1.20 = 1.68)"
+		not is_equal_approx(mult_stars, 1.56),
+		"Stars Are Right + Corruption must NOT stack multiplicatively (1.30 * 1.20 = 1.56)"
 	)
 
-	# Verify actual hit damage against a dummy enemy on the Stars wave is 8.0 * 1.60 = 12.8
+	# Verify actual hit damage against a dummy enemy on the Stars wave is 8.0 * 1.50 = 12.0
 	var dummy := _CombatUnit.new(999, 500.0, [_C.UnitTag.GROUND], 3.0, 0.0)
 	var hit_dmg: float = sys.calculate_hit_damage(tower, dummy, tower.def.damage, _C.DamageTag.KINETIC)
 	assert(
-		is_equal_approx(hit_dmg, 8.0 * 1.60),
-		"Hit damage must reflect additive 1.60x multiplier (12.8), got %.4f" % hit_dmg
+		is_equal_approx(hit_dmg, 8.0 * 1.50),
+		"Hit damage must reflect additive 1.50x multiplier (12.0), got %.4f" % hit_dmg
 	)
 
 	# the_veil_thins event applies a 1.20x all-tower damage multiplier on top of Revealed.

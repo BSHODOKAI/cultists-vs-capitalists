@@ -99,6 +99,10 @@ signal ability_telegraphed(event: Dictionary)
 ## arrow can point at them, and `kind` -- "corruption" when the meter hit its line, or "ledger"
 ## when the Corruption-independent late-game tax came due (the HUD names the two differently).
 signal reckoning_started(rogue_count: int, severity: int, leak_cost: int, spawn_world_pos: Vector3, kind: String)
+## Emitted the moment the Corruption meter reaches its ceiling: the settlement is CALLED and sealed.
+## Collected at the next wave start; the count and per-leak cost named here are the FROZEN pack, so
+## the HUD can announce exactly what is coming long before it arrives.
+signal settlement_called(rogue_count: int, severity: int, leak_cost: int)
 signal loss_report_ready(report: LossReport)
 signal tower_placed_on_hex(tower: TowerInstance)
 signal tower_upgraded_on_hex(tower: TowerInstance, node_id: String)
@@ -417,6 +421,22 @@ func _wire_system_signals() -> void:
 	tower_system.lane_bounty_paid.connect(_on_tower_system_lane_bounty_paid)
 	tower_system.currency_flow_recorded.connect(_on_tower_system_currency_flow_recorded)
 	tower_system.corruption_stage_changed.connect(_on_corruption_stage_changed)
+	tower_system.settlement_called.connect(_on_settlement_called)
+
+
+## The meter reached its ceiling mid-wave: the settlement is CALLED and sealed until it is collected
+## at the next wave start. Relay it to the HUD and the telemetry NOW -- the count and per-leak cost
+## named here are the FROZEN pack, i.e. exactly what will spawn.
+func _on_settlement_called(rogue_count: int, severity: int, leak_cost: int) -> void:
+	_log_event("settlement_called", {
+		"wave": current_wave,
+		"count": rogue_count,
+		"severity": severity,
+		"leak_cost": leak_cost,
+		"corruption": tower_system.corruption if tower_system != null else 0,
+	})
+	settlement_called.emit(rogue_count, severity, leak_cost)
+	corruption_changed.emit(tower_system.corruption)
 
 
 ## Re-emits the TowerSystem's stage-crossing as a GameState signal so the HUD/telegraph can

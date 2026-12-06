@@ -260,6 +260,16 @@ func test_07_corruption_reckoning_takes_precedence_on_a_ledger_wave() -> void:
 		rogues.size() <= ts.balance.max_rogue_entity_spawn_count,
 		"Packs must not be doubled by both reckonings firing"
 	)
+	# The Ledger is NOT cancelled by the meter's settlement -- it is DEFERRED one wave, so the
+	# standing debt still comes due (a creditor does not care that your own account cleared).
+	assert(ts.ledger_reckonings == 0, "Precondition: the Ledger has not fired yet")
+	var info_next: Dictionary = ts.start_wave(ts.balance.late_reckoning_start_wave + 1, _rng(6), 30.0, {})
+	assert(
+		String(info_next["reckoning_kind"]) == "ledger",
+		"A Ledger deferred by the meter's settlement must come due the next wave, got '%s'"
+			% String(info_next["reckoning_kind"])
+	)
+	assert(ts.ledger_reckonings == 1, "The deferred Ledger must count when it finally fires")
 
 
 # --- Test 8: the HUD's "upcoming wave" is the wave that will really start ----
@@ -319,12 +329,16 @@ func test_09_telegraph_layer_distinguishes_ledger_from_corruption() -> void:
 	tl._on_reckoning_started(4, 2, 6, Vector3(1.0, 0.0, 1.0), "corruption")
 	var corr_text: String = tl._banner_label.text
 	assert(
-		corr_text.begins_with("!! THE RECKONING !!"),
-		"A meter reckoning must keep its own banner, got: %s" % corr_text
+		corr_text.begins_with("!! THE SETTLEMENT !!"),
+		"A meter settlement must keep its own banner, got: %s" % corr_text
 	)
 	assert(
 		corr_text.findn("LEDGER") == -1,
-		"A meter reckoning must not be labelled as the Ledger"
+		"A meter settlement must not be labelled as the Ledger"
+	)
+	assert(
+		corr_text.findn("reset to 0") != -1,
+		"The collection banner must state the ebb: the account settles"
 	)
 	tl.queue_free()
 
@@ -335,7 +349,7 @@ func test_10_first_ledger_is_a_softened_warning_shot() -> void:
 	var gs: GameStateNode = _get_game_state()
 	_get_sim_clock().manual_mode = true
 	var ts: TowerSystem = _fresh_tower_system(gs, 8642)
-	assert(ts.is_first_reckoning(), "Precondition: this run has met no Rogues yet")
+	assert(ts.is_first_ledger(), "Precondition: this run has met no Ledger yet")
 
 	# Pile on bargains so the RAW Ledger severity sits at its ceiling...
 	ts.rites_drawn_total = 999
@@ -353,6 +367,12 @@ func test_10_first_ledger_is_a_softened_warning_shot() -> void:
 	)
 	var info: Dictionary = ts.start_wave(ts.balance.late_reckoning_start_wave, _rng(9), 30.0, {})
 	assert(String(info["reckoning_kind"]) == "ledger", "Precondition: the Ledger fired")
+	# The meter's OWN first settlement is still softened: the grace is PER CHANNEL, so a Ledger
+	# firing first can never spend the meter's warning shot (or vice versa).
+	assert(
+		ts.is_first_settlement(),
+		"A Ledger firing first must NOT harden the meter's first settlement (per-channel grace)"
+	)
 	var rogues: Array = info["rogue_entities"] as Array
 	assert(
 		rogues.size() <= ts.balance.first_reckoning_max_rogues,

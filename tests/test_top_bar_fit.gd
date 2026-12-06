@@ -23,9 +23,9 @@ func _fill_worst_case(tb: TopBar) -> void:
 	tb._rites_label.text = "12"
 	tb._corruption_label.text = "Corruption: 125/125"
 	tb._penance_button.visible = true
-	# The LONGEST the Reckoning slot can ever read: THE LEDGER's pre-warning (see TopBar), which is
-	# wider than both "Reckoning: +37" and "ROGUES NEXT WAVE (N)".
-	tb._attention_label.text = "LEDGER NEXT WAVE (12)"
+	# The LONGEST the Settlement slot can ever read: the sealed-call warning (see TopBar), which is
+	# wider than "LEDGER NEXT WAVE (12)" and "Settlement: +37".
+	tb._attention_label.text = "SETTLEMENT PENDING (12)"
 	tb._draw_rite_button.text = "Draw Rite (10 Corruption)"
 	tb._draw_rite_button.visible = true
 
@@ -39,7 +39,7 @@ func _fill_typical(tb: TopBar) -> void:
 	tb._rites_label.text = "0"
 	tb._corruption_label.text = "Corruption: 0/100"
 	tb._penance_button.visible = false
-	tb._attention_label.text = "Reckoning: +0"
+	tb._attention_label.text = "Settlement: +0"
 	tb._draw_rite_button.visible = false
 
 

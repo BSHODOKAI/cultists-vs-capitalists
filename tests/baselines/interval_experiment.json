@@ -1,26 +1,26 @@
 {
-  "baseline_mean_reached": 24.6666666666667,
+  "baseline_mean_reached": 22.5,
   "presets": [
     {
       "archetypes": [
         {
           "archetype": "balanced",
-          "bosses": 4.0,
-          "censored": 0,
-          "deaths": 2,
-          "growths": 2.5,
-          "mean_reached": 27.0,
-          "median_wod": 27.0,
+          "bosses": 4.5,
+          "censored": 1,
+          "deaths": 1,
+          "growths": 3.0,
+          "mean_reached": 28.0,
+          "median_wod": 26.0,
           "stalls": 0
         },
         {
           "archetype": "mono_kinetic",
-          "bosses": 3.0,
+          "bosses": 2.0,
           "censored": 0,
           "deaths": 2,
-          "growths": 2.5,
-          "mean_reached": 22.5,
-          "median_wod": 26.0,
+          "growths": 1.5,
+          "mean_reached": 17.0,
+          "median_wod": 19.0,
           "stalls": 0
         },
         {
@@ -28,15 +28,15 @@
           "bosses": 3.5,
           "censored": 0,
           "deaths": 2,
-          "growths": 1.5,
-          "mean_reached": 24.5,
+          "growths": 2.0,
+          "mean_reached": 22.5,
           "median_wod": 25.0,
           "stalls": 0
         }
       ],
-      "mean_bosses_seen": 3.5,
+      "mean_bosses_seen": 3.33333333333333,
       "mean_growths": 2.16666666666667,
-      "mean_reached": 24.6666666666667,
+      "mean_reached": 22.5,
       "preset": "baseline"
     },
     {
@@ -47,7 +47,7 @@
           "censored": 0,
           "deaths": 2,
           "growths": 1.0,
-          "mean_reached": 27.0,
+          "mean_reached": 29.5,
           "median_wod": 30.0,
           "stalls": 0
         },
@@ -57,24 +57,24 @@
           "censored": 0,
           "deaths": 2,
           "growths": 1.0,
-          "mean_reached": 22.5,
+          "mean_reached": 22.0,
           "median_wod": 28.0,
           "stalls": 0
         },
         {
           "archetype": "turtle",
-          "bosses": 2.0,
+          "bosses": 1.5,
           "censored": 0,
           "deaths": 2,
           "growths": 1.0,
-          "mean_reached": 26.0,
-          "median_wod": 28.0,
+          "mean_reached": 23.0,
+          "median_wod": 27.0,
           "stalls": 0
         }
       ],
-      "mean_bosses_seen": 2.0,
+      "mean_bosses_seen": 1.83333333333333,
       "mean_growths": 1.0,
-      "mean_reached": 25.1666666666667,
+      "mean_reached": 24.8333333333333,
       "preset": "long_interval"
     }
   ]

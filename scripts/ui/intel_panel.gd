@@ -161,6 +161,8 @@ func _connect_signals() -> void:
 		gs.connect("rites_changed", func(_r: int, _a: int) -> void: _refresh_brink_only())
 	if gs.has_signal("penance_performed"):
 		gs.connect("penance_performed", func(_c: int) -> void: _refresh_brink_only())
+	if gs.has_signal("settlement_called"):
+		gs.connect("settlement_called", func(_c: int, _s: int, _l: int) -> void: _refresh_brink_only())
 
 
 func _on_wave_started(_wave_num: int) -> void:
@@ -186,20 +188,31 @@ func _refresh_brink_only() -> void:
 		_brink_label.visible = false
 		return
 	var penance: int = tsys.balance.penance_offerings_cost if tsys.balance != null else 40
-	if tsys.is_at_reckoning_brink():
+	if tsys.is_settlement_called():
+		# The CALL is sealed: the pack is fixed, so the panel states it as a fact rather than advice.
+		var c_count: int = tsys.get_pending_settlement_count()
+		var c_leak: int = tsys.get_pending_settlement_leak_cost()
+		var c_noun: String = "Rogue" if c_count == 1 else "Rogues"
+		_brink_label.text = (
+			"THE DEBT IS CALLED: %d %s collected when the next wave starts - %d lives a breach.\n"
+			% [c_count, c_noun, c_leak]
+			+ "The pack is sealed. Spend before the ceiling, not after it."
+		)
+		_brink_label.visible = true
+	elif tsys.is_at_reckoning_brink():
 		var count: int = tsys.get_next_reckoning_rogue_count()
 		var leak: int = tsys.get_next_reckoning_leak_cost()
 		var noun: String = "Rogue" if count == 1 else "Rogues"
 		_brink_label.text = (
-			"At the line: starting this wave wakes %d %s - %d lives a breach.\n"
+			"At the ceiling: starting this wave collects %d %s - %d lives a breach.\n"
 			% [count, noun, leak]
-			+ "Get under it first: Draw Rites, or Penance (%d Off)." % penance
+			+ "Push the call later: Draw Rites, or Penance (%d Off)." % penance
 		)
 		_brink_label.visible = true
 	elif tsys.is_late_reckoning_wave(int(gs.call("get_upcoming_wave_number"))):
 		# THE LEDGER is CERTAIN, so it outranks the merely-advisory "near the line" note below:
 		# the player is being told what WILL happen, not what might. It also needs the one line
-		# that separates it from the Corruption reckoning -- Penance does not cancel it.
+		# that separates it from the meter's settlement -- Penance does not cancel it.
 		var l_count: int = tsys.get_next_ledger_rogue_count()
 		var l_leak: int = tsys.get_next_ledger_leak_cost()
 		var l_noun: String = "Rogue" if l_count == 1 else "Rogues"
@@ -210,7 +223,7 @@ func _refresh_brink_only() -> void:
 		)
 		_brink_label.visible = true
 	elif tsys.is_near_reckoning_brink():
-		_brink_label.text = "Corruption near the line (%d to go)." % tsys.get_corruption_to_reckoning()
+		_brink_label.text = "Corruption near the ceiling (%d to go)." % tsys.get_corruption_to_reckoning()
 		_brink_label.visible = true
 	else:
 		_brink_label.visible = false
