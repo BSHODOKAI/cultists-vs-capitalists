@@ -156,13 +156,14 @@ func _on_rites_changed(_rites: int, _attention: int) -> void:
 	rites_drawn_count += 1
 
 
-func _on_reckoning_started(rogue_count: int, severity: int, leak_cost: int, _spawn_world_pos: Vector3) -> void:
+func _on_reckoning_started(rogue_count: int, severity: int, leak_cost: int, _spawn_world_pos: Vector3, kind: String) -> void:
 	reckonings_triggered += 1
 	if _gs == null:
 		return
 	_track_event("reckoning_triggered", {
 		"run_id": current_run_id,
 		"wave": int(_gs.get("current_wave")),
+		"kind": kind,
 		"rogue_count": rogue_count,
 		"severity": severity,
 		"leak_cost": leak_cost,

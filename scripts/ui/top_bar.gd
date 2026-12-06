@@ -66,6 +66,9 @@ const OFFERINGS_BASE_COLOR = Color(0.75, 0.50, 1.0)
 const SCRAP_BASE_COLOR = Color(1.0, 0.65, 0.25)
 const ATTENTION_COLOR = Color(0.74, 0.56, 0.46)
 const ATTENTION_HOT_COLOR = Color(1.0, 0.34, 0.28)
+## THE LEDGER reads in a warm amber, distinct from the Corruption red: it is the same kind of
+## danger, but it comes from debt rather than from the meter, and the two must not look alike.
+const LEDGER_COLOR = Color(1.0, 0.68, 0.24)
 const RITES_COLOR = Color(0.96, 0.80, 0.36)
 const GAIN_FLASH_COLOR = Color(0.92, 1.0, 0.72)
 const LOSS_FLASH_COLOR = Color(1.0, 0.38, 0.34)
@@ -106,6 +109,16 @@ const RECKONING_TOOLTIP := (
 	"Reckoning -- how much the NEXT Rogue wave is amplified by Rite debt drawn since the last "
 	+ "one.\nEach Rite drawn costs Corruption and adds debt: more Rogues, tougher, with a higher "
 	+ "leak cost.\nDebt RESETS to 0 when the Rogues come."
+)
+
+## Hover explanation for the Ledger readout. The Ledger is a DIFFERENT debt from the Corruption
+## reckoning, and its whole point is that it does not care how clean the meter is -- so the tooltip
+## has to say so, or the readout is just another scary number.
+const LEDGER_TOOLTIP := (
+	"THE LEDGER -- a standing debt that comes due every few waves deep into a run, NO MATTER how "
+	+ "clean the meter is.\nIt is the penance for every bargain taken: the Rites drawn (never "
+	+ "refunded) and the Corruption the cult still carries.\nIt is SOFTER than a Corruption "
+	+ "reckoning, and paying Penance lowers the meter but does NOT cancel the Ledger."
 )
 
 
@@ -511,17 +524,25 @@ func refresh() -> void:
 		# last one. Kept deliberately quiet: it states the consequence outright ONLY while the
 		# meter sits AT the line (pressing "start wave" will wake Rogues), and is otherwise just
 		# the number. Everything louder lives in the Intel Panel, not on the screen.
+		#
+		# THE LEDGER takes the readout next: it is the SAME kind of consequence (Rogues WILL wake
+		# when the wave starts) but a different cause, so it gets its own words AND its own colour
+		# rather than a Corruption-red number the player would read as "get the meter down".
 		var at_brink: bool = corr >= rogue_threshold
+		var ledger_next: bool = tsys2 != null and tsys2.is_late_reckoning_wave(int(gs.call("get_upcoming_wave_number")))
 		if _attention_label != null:
-			_attention_label.text = (
-				"ROGUES NEXT WAVE (%d)" % tsys2.get_next_reckoning_rogue_count()
-				if at_brink and tsys2 != null
-				else "Reckoning: +%d" % severity
-			)
-			_attention_label.add_theme_color_override(
-				"font_color", ATTENTION_HOT_COLOR if at_brink else ATTENTION_COLOR
-			)
-			_attention_label.tooltip_text = RECKONING_TOOLTIP
+			if at_brink and tsys2 != null:
+				_attention_label.text = "ROGUES NEXT WAVE (%d)" % tsys2.get_next_reckoning_rogue_count()
+				_attention_label.add_theme_color_override("font_color", ATTENTION_HOT_COLOR)
+				_attention_label.tooltip_text = RECKONING_TOOLTIP
+			elif ledger_next:
+				_attention_label.text = "LEDGER NEXT WAVE (%d)" % tsys2.get_next_ledger_rogue_count()
+				_attention_label.add_theme_color_override("font_color", LEDGER_COLOR)
+				_attention_label.tooltip_text = LEDGER_TOOLTIP
+			else:
+				_attention_label.text = "Reckoning: +%d" % severity
+				_attention_label.add_theme_color_override("font_color", ATTENTION_COLOR)
+				_attention_label.tooltip_text = RECKONING_TOOLTIP
 		var rite_cost: int = tsys2.get_rite_cost() if tsys2 != null else 10
 		_draw_rite_button.text = "Draw Rite (%d Corruption)" % rite_cost
 		_draw_rite_button.tooltip_text = (

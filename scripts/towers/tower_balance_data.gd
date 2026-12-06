@@ -102,6 +102,28 @@ const RECKONING_BRINK_MARGIN: int = 10
 const FIRST_RECKONING_MAX_ROGUES: int = 2
 const FIRST_RECKONING_MAX_SEVERITY: int = 1
 
+# --- THE LEDGER (late-game, Corruption-INDEPENDENT reckoning) ------------------
+## THE LEDGER is the cult's standing debt made flesh: past a certain depth, Rogues come due on a
+## FIXED cadence no matter how clean the meter is, as the penance for every bargain taken (Rites
+## drawn and the Corruption the cult still carries). It is deliberately SOFTER than a Corruption
+## reckoning -- a small, hard-capped pack -- because it is a tax on a long run, not a cliff.
+##
+## `start_wave` and `period`: THE LEDGER first comes due at `start_wave` and every `period` waves
+## after. The period is a multiple of the boss interval AND offset from it (both land on
+## `wave % 5 == 2`), so a Ledger wave NEVER coincides with a boss wave: the two danger beats stay
+## separate instead of stacking into one unsurvivable wave.
+const LATE_RECKONING_START_WAVE: int = 32
+const LATE_RECKONING_PERIOD: int = 10
+## Rogues a Ledger reckoning sends at zero Attention. Never fewer than this: the run's depth alone
+## is the debt. Kept at 1 so a pure, un-bargained cult still feels the first late-game sting.
+const LATE_RECKONING_BASE_COUNT: int = 1
+## Hard ceiling on a Ledger pack -- deliberately BELOW MAX_ROGUE_ENTITY_SPAWN_COUNT, so the
+## standing tax can never be as punishing as actually standing at the Corruption line.
+const LATE_RECKONING_MAX_ROGUES: int = 3
+## Bargain Attention needed per extra Rogue level a Ledger pack carries, and the cap on that.
+const LATE_RECKONING_ATTENTION_PER_LEVEL: int = 40
+const LATE_RECKONING_MAX_SEVERITY: int = 3
+
 # --- Staged Corruption ladder -------------------------------------------------
 ## The danger meter as a GRADUATED LADDER rather than a 0-to-death cliff. Each entry is a step,
 ## keyed by the Corruption value at which it becomes ACTIVE (the highest threshold <= Corruption):
@@ -198,6 +220,15 @@ const CC_DR_STEP_3_MULT: float = 0.25
 @export var first_reckoning_max_rogues: int = FIRST_RECKONING_MAX_ROGUES
 ## First-reckoning grace: cap on Rite-debt severity applied to the FIRST reckoning.
 @export var first_reckoning_max_severity: int = FIRST_RECKONING_MAX_SEVERITY
+## THE LEDGER cadence: the wave the Corruption-independent late-game reckoning first comes due and
+## how often after that (see LATE_RECKONING_START_WAVE / _PERIOD).
+@export var late_reckoning_start_wave: int = LATE_RECKONING_START_WAVE
+@export var late_reckoning_period: int = LATE_RECKONING_PERIOD
+## The Ledger pack: its floor and ceiling, and how Bargain Attention converts to extra Rogue levels.
+@export var late_reckoning_base_count: int = LATE_RECKONING_BASE_COUNT
+@export var late_reckoning_max_rogues: int = LATE_RECKONING_MAX_ROGUES
+@export var late_reckoning_attention_per_level: int = LATE_RECKONING_ATTENTION_PER_LEVEL
+@export var late_reckoning_max_severity: int = LATE_RECKONING_MAX_SEVERITY
 ## Graduated Corruption ladder (see DEFAULT_CORRUPTION_STAGES). Data-driven so the stages and
 ## the ramp they carry can be retuned without touching logic.
 @export var corruption_stages: Array[Dictionary] = [

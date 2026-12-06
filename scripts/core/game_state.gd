@@ -93,11 +93,12 @@ signal rites_changed(rites: int, attention: int)
 ## for stages that should announce themselves (so the danger meter teaches itself).
 signal corruption_stage_changed(stage_index: int, stage_name: String, omen: bool)
 signal ability_telegraphed(event: Dictionary)
-## Emitted the moment Rogue Entities wake at the Corruption threshold (a RECKONING).
-## Carries everything the danger alert needs so the HUD never has to reach back into
-## TowerSystem: how many, the Rite-debt severity behind them, the per-leak life cost
-## (the actual danger), and where they entered so an off-screen arrow can point at them.
-signal reckoning_started(rogue_count: int, severity: int, leak_cost: int, spawn_world_pos: Vector3)
+## Emitted the moment Rogue Entities wake (a RECKONING). Carries everything the danger alert
+## needs so the HUD never has to reach back into TowerSystem: how many, the Rite-debt severity
+## behind them, the per-leak life cost (the actual danger), where they entered so an off-screen
+## arrow can point at them, and `kind` -- "corruption" when the meter hit its line, or "ledger"
+## when the Corruption-independent late-game tax came due (the HUD names the two differently).
+signal reckoning_started(rogue_count: int, severity: int, leak_cost: int, spawn_world_pos: Vector3, kind: String)
 signal loss_report_ready(report: LossReport)
 signal tower_placed_on_hex(tower: TowerInstance)
 signal tower_upgraded_on_hex(tower: TowerInstance, node_id: String)
@@ -517,6 +518,16 @@ func _enter_intermission() -> void:
 	intel_updated.emit(locked_roster.intel, locked_roster)
 
 
+## The wave number the NEXT `start_wave()` will actually run. During INTERMISSION that is the wave
+## the director has already LOCKED, so a pre-wave warning reads the wave that will really start
+## rather than a guess -- and it stays correct across a debug wave jump, which sets `current_wave`
+## directly without touching TowerSystem.
+func get_upcoming_wave_number() -> int:
+	if current_state == RunState.INTERMISSION and locked_roster != null:
+		return locked_roster.wave_number
+	return current_wave + 1
+
+
 ## Player or script command to start the locked wave from INTERMISSION.
 func start_wave() -> bool:
 	if current_state != RunState.INTERMISSION:
@@ -605,11 +616,20 @@ func start_wave() -> bool:
 	# the player learns Rogues are on the board -- they carry no BOSS tag, so nothing else
 	# (BossBar included) announces them.
 	if reckoning_count > 0:
+		var reckoning_kind: String = String(wave_start_info.get("reckoning_kind", "corruption"))
+		_log_event("reckoning_started", {
+			"wave": current_wave,
+			"kind": reckoning_kind,
+			"count": reckoning_count,
+			"severity": int(wave_start_info.get("rogue_severity", 0)),
+			"leak_cost": reckoning_leak,
+		})
 		reckoning_started.emit(
 			reckoning_count,
 			int(wave_start_info.get("rogue_severity", 0)),
 			reckoning_leak,
-			reckoning_spawn_world
+			reckoning_spawn_world,
+			reckoning_kind
 		)
 
 	_log_event("wave_started", {
@@ -979,6 +999,8 @@ func _record_spend(currency: int, amount: int, reason: String, ok: bool) -> void
 		"scrap_after": scrap,
 	}
 	spend_log.append(entry)
+	if spend_log.size() > MAX_SPEND_LOG_ENTRIES:
+		_trim_rolling_log(spend_log, MAX_SPEND_LOG_ENTRIES, "spend_log")
 	_log_event("spend", entry)
 
 
@@ -1701,6 +1723,22 @@ func record_debug_action(action_name: String, details: Dictionary = {}) -> void:
 	_log_event("debug_action", p)
 
 
+## Hard ceiling on the rolling DIAGNOSTIC logs. An endless run must not grow memory without
+## bound: measured on a real headless run, `event_log` + `spend_log` are the dominant per-wave
+## growth (~200 KB/wave, ~2/3 of all growth), exactly because they are kept for the whole run by
+## design. Past the cap the OLDEST entries are dropped, which is what every live consumer actually
+## reads (the HUD, the post-run debrief, telemetry). See [method _trim_rolling_log].
+##
+## [member command_log] is deliberately NOT capped: it is the deterministic replay INPUT, so
+## trimming it would silently break `replay_command_log()` -- a long-run memory trade-off that is
+## the caller's to make, not ours to make behind their back.
+const MAX_EVENT_LOG_ENTRIES: int = 60000
+const MAX_SPEND_LOG_ENTRIES: int = 20000
+## Fraction of a capped log kept when it overflows. Kept well above half so a trim happens rarely
+## (the trim itself is O(n)) while still leaving generous headroom before the next one.
+const LOG_TRIM_KEEP_RATIO: float = 0.8
+
+
 func _log_event(event_name: String, payload: Dictionary = {}) -> void:
 	var entry: Dictionary = {
 		"tick": _current_tick(),
@@ -1708,6 +1746,22 @@ func _log_event(event_name: String, payload: Dictionary = {}) -> void:
 		"payload": payload.duplicate(true),
 	}
 	event_log.append(entry)
+	if event_log.size() > MAX_EVENT_LOG_ENTRIES:
+		_trim_rolling_log(event_log, MAX_EVENT_LOG_ENTRIES, "event_log")
+
+
+## Drops the oldest entries of a rolling log when it overflows its cap, keeping the newest
+## [constant LOG_TRIM_KEEP_RATIO] of it. Mutates [param entries] IN PLACE (an Array is a reference,
+## but re-assigning the parameter would only rebind the local), and leaves a visible `log_trimmed`
+## marker on the event log so a trimmed run is never mistaken for a complete one.
+func _trim_rolling_log(entries: Array, cap: int, label: String) -> void:
+	var keep: int = maxi(1, int(float(cap) * LOG_TRIM_KEEP_RATIO))
+	var dropped: int = entries.size() - keep
+	if dropped <= 0:
+		return
+	entries.assign(entries.slice(dropped))
+	if label == "event_log":
+		_log_event("log_trimmed", {"log": label, "dropped": dropped, "cap": cap})
 
 
 ## Replays a recorded command log deterministically from [param seed_val].

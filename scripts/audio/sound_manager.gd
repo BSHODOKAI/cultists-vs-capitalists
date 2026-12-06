@@ -681,7 +681,7 @@ func _on_event_triggered(event_id: String, _display_name: String, _category: int
 	play_run_event(event_id)
 
 
-func _on_reckoning_started(rogue_count: int, severity: int, _leak_cost: int, _spawn_world_pos: Vector3) -> void:
+func _on_reckoning_started(rogue_count: int, severity: int, _leak_cost: int, _spawn_world_pos: Vector3, _kind: String) -> void:
 	play_rogue_reckoning(rogue_count, severity)
 
 

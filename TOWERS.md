@@ -88,6 +88,26 @@ and `TelegraphLayer` banners it (the "omen"). A `compliance_officer` negates the
 within 2 hexes. Rev. values are augmented by the `ley_line` objective (+8% additive Revealed damage,
 in-region).
 
+### 2.2b The Ledger (late-game Reckoning, Corruption-independent)
+
+Deep into a run the cult's standing debt comes due **whatever the meter says**. From wave
+**`late_reckoning_start_wave` = 32**, every **`late_reckoning_period` = 10** waves (32, 42, 52…)
+Rogues wake as **THE LEDGER** — the penance for every bargain taken. The period is a multiple of the
+boss interval AND offset from it, so a Ledger wave never lands on a boss wave.
+
+- **Severity is Bargain Attention, not Rite debt:** `rites_drawn_total * rite_debt_per_rite +
+  corruption`. Rites are never refunded, so `rites_drawn_total` is a permanent record — the Ledger
+  remembers every bargain even after a reckoning has written off `rite_debt`, and it fires at
+  Corruption 0.
+- **Softer than the real thing:** base `1`, capped at `late_reckoning_max_rogues` = 3 (vs the
+  corruption reckoning's 8), with `late_reckoning_attention_per_level` = 40 Attention per extra
+  Rogue level up to `late_reckoning_max_severity` = 3.
+- **It does not clear `rite_debt`**, and it never stacks with a corruption reckoning (the meter
+  wins if both are due).
+- **Penance lowers the meter, not the Ledger** — the Ledger is a schedule, not a threshold.
+  Pre-warned in `TopBar` (`LEDGER NEXT WAVE (N)`) and `IntelPanel`; announced with its own amber
+  banner and `LEDGER` off-screen marker (`reckoning_started(kind)` = `"ledger"`).
+
 ### 2.3 Per-tower Jank (0..60%)
 
 Each Rigged tower rolls `min(jank, 60)%` at wave start to jam at a seeded moment, disabling it 10s.

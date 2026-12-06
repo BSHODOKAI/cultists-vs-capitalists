@@ -231,42 +231,54 @@ func _on_corruption_stage_changed(_stage_index: int, stage_name: String, omen: b
 
 
 func _on_reckoning_started(
-	rogue_count: int, severity: int, leak_cost: int, spawn_world_pos: Vector3
+	rogue_count: int, severity: int, leak_cost: int, spawn_world_pos: Vector3, kind: String = "corruption"
 ) -> void:
-	var col := Color(0.90, 0.16, 0.78)
+	# THE LEDGER and a Corruption reckoning are the same THREAT but not the same CAUSE, and the
+	# player needs to tell them apart: one says "get under the line", the other says "you have been
+	# at this a long time and the debt is due". Same three-channel alert, different words.
+	var is_ledger: bool = kind == "ledger"
+	var col := Color(0.72, 0.42, 0.10) if is_ledger else Color(0.90, 0.16, 0.78)
 	var noun: String = "ENTITY HAS" if rogue_count == 1 else "ENTITIES HAVE"
 	var lines: Array[String] = [
-		"!! THE RECKONING !!",
+		"!! THE LEDGER COMES DUE !!" if is_ledger else "!! THE RECKONING !!",
 		"%d ROGUE %s WOKEN - EACH LEAK COSTS %d LIVES!" % [rogue_count, noun, leak_cost],
 		"They disable your towers as they pass. Put them down.",
 	]
 	if severity > 0:
-		lines.append("Reckoning +%d - these ones are stronger." % severity)
+		lines.append(
+			("The debt is +%d - these ones are stronger." % severity) if is_ledger
+			else ("Reckoning +%d - these ones are stronger." % severity)
+		)
 	# The FIRST reckoning is a softened warning shot (see TowerSystem.get_effective_reckoning_severity):
 	# one short line, so the player reads the survivable pack as a lesson, not as luck.
 	var tsys: TowerSystem = null
 	var gs_node: Node = get_node_or_null("/root/GameState")
 	if gs_node != null:
 		tsys = gs_node.get("tower_system") as TowerSystem
-	if tsys != null and tsys.rogue_reckonings == 1:
+	# The Ledger is a standing tax that does NOT go away by fixing the meter, so its one line says
+	# so outright rather than repeating the corruption advice that would not help here.
+	if is_ledger:
+		lines.append("A standing debt, not the meter: Penance will not stop the next one.")
+	elif tsys != null and tsys.rogue_reckonings == 1:
 		lines.append("First reckoning - softened. Get Corruption under the line before the next.")
 	show_banner("\n".join(lines), 6.5, col, true)
 	_flash_danger()
 
 	# Directional marker toward the spawn. Dedup by label so a second Reckoning while
 	# one marker is still alive refreshes it rather than stacking overlapping arrows.
+	var marker_label: String = "LEDGER" if is_ledger else "ROGUES"
 	var world_pos: Vector3 = spawn_world_pos
 	if world_pos == Vector3.ZERO:
 		world_pos = _HexMath.hex_to_world(Vector2i.ZERO, 0.6)
 	for existing: Dictionary in _active_offscreen_events:
-		if String(existing.get("label", "")) == "ROGUES":
+		if String(existing.get("label", "")) == marker_label:
 			existing["world_pos"] = world_pos
 			existing["remaining"] = maxf(float(existing.get("remaining", 0.0)), 6.5)
 			return
 	if _active_offscreen_events.size() < 6:
 		_active_offscreen_events.append({
 			"world_pos": world_pos,
-			"label": "ROGUES",
+			"label": marker_label,
 			"remaining": 6.5,
 		})
 

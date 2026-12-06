@@ -196,6 +196,19 @@ func _refresh_brink_only() -> void:
 			+ "Get under it first: Draw Rites, or Penance (%d Off)." % penance
 		)
 		_brink_label.visible = true
+	elif tsys.is_late_reckoning_wave(int(gs.call("get_upcoming_wave_number"))):
+		# THE LEDGER is CERTAIN, so it outranks the merely-advisory "near the line" note below:
+		# the player is being told what WILL happen, not what might. It also needs the one line
+		# that separates it from the Corruption reckoning -- Penance does not cancel it.
+		var l_count: int = tsys.get_next_ledger_rogue_count()
+		var l_leak: int = tsys.get_next_ledger_leak_cost()
+		var l_noun: String = "Rogue" if l_count == 1 else "Rogues"
+		_brink_label.text = (
+			"THE LEDGER comes due this wave: %d %s - %d lives a breach.\n"
+			% [l_count, l_noun, l_leak]
+			+ "A standing debt for the bargains taken. Penance lowers the meter, not the Ledger."
+		)
+		_brink_label.visible = true
 	elif tsys.is_near_reckoning_brink():
 		_brink_label.text = "Corruption near the line (%d to go)." % tsys.get_corruption_to_reckoning()
 		_brink_label.visible = true

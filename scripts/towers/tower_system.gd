@@ -92,6 +92,12 @@ var rites_drawn_total: int = 0
 var rite_debt: int = 0
 ## How many times Rogue Entities have woken from Corruption. Reporting only.
 var rogue_reckonings: int = 0
+## How many times THE LEDGER has come due -- the Corruption-INDEPENDENT late-game reckoning. It is
+## counted separately from [member rogue_reckonings] because it is a different debt (standing
+## penance for bargains taken, not the meter hitting its line), and the HUD/telemetry want to tell
+## the two apart. Both counters rise whenever Rogues wake, so "have we met Rogues at all" is
+## [member rogue_reckonings].
+var ledger_reckonings: int = 0
 var current_wave: int = 0
 var wave_elapsed_time: float = 0.0
 var stars_are_right_active: bool = false
@@ -568,6 +574,92 @@ func has_ever_drawn_rite() -> bool:
 ## Reporting only -- it no longer gates anything. See get_rite_debt_severity().
 func get_rogue_attention() -> int:
 	return corruption + maxi(0, rite_debt)
+
+
+# --- THE LEDGER: the late-game, Corruption-INDEPENDENT reckoning --------------
+## THE LEDGER, in three parts:
+##   1. It comes due on a FIXED late-game cadence, regardless of Corruption -- a clean meter does
+##      not buy immunity from a long run's accumulated debt.
+##   2. Its severity is the cult's BARGAIN ATTENTION, not Rite debt: Rites are never refunded, so
+##      every bargain taken is remembered for the whole run and keeps inflating the Ledger even
+##      after a reckoning has written off the debt.
+##   3. It is SOFTER than a Corruption reckoning (see balance.late_reckoning_max_rogues), and it
+##      does NOT clear [member rite_debt]: it is not paid for by that debt, so it must not write it
+##      off and hand the player a free pass on their next corruption reckoning.
+
+## Bargain Attention: a PERMANENT tally of what the cult has traded away -- every Rite ever drawn
+## (priced in Attention like Rite debt, and never refunded on sell) plus the Corruption the meter
+## carries right now. Unlike [member rite_debt] it never resets, so THE LEDGER remembers every
+## bargain even after a reckoning.
+func get_bargain_attention() -> int:
+	return maxi(0, rites_drawn_total) * maxi(0, balance.rite_debt_per_rite) + maxi(0, corruption)
+
+
+## Rogue levels the Ledger pack carries, from Bargain Attention. Clamped to the Ledger's own,
+## deliberately low ceiling so the standing tax never out-escalates the real thing.
+func get_late_reckoning_severity() -> int:
+	var per_level: int = maxi(1, balance.late_reckoning_attention_per_level)
+	var sev: int = floori(float(get_bargain_attention()) / float(per_level))
+	return clampi(sev, 0, maxi(0, balance.late_reckoning_max_severity))
+
+
+## The Ledger severity ACTUALLY applied. Softened for the run's FIRST reckoning exactly like the
+## corruption path (`get_effective_reckoning_severity()`), because a run whose first brush with
+## Rogues happens to be a late Ledger must still meet them as a lesson, not as a wall. Every
+## consumer -- the spawn, the count, the leak cost and the HUD pre-warning -- reads through here,
+## so the announced pack can never drift from the one that spawns.
+func get_effective_ledger_severity() -> int:
+	var s: int = get_late_reckoning_severity()
+	if is_first_reckoning():
+		s = mini(s, maxi(0, balance.first_reckoning_max_severity))
+	return s
+
+
+## Rogues a Ledger reckoning sends at [param severity] (-1 = the current EFFECTIVE severity),
+## honouring the first-reckoning grace so a run's first brush with Rogues is still survivable.
+func compute_late_reckoning_spawn_count(severity: int = -1) -> int:
+	var sev: int = get_effective_ledger_severity() if severity < 0 else severity
+	var base: int = maxi(1, balance.late_reckoning_base_count)
+	var cap: int = maxi(base, balance.late_reckoning_max_rogues)
+	if is_first_reckoning():
+		cap = mini(cap, maxi(1, balance.first_reckoning_max_rogues))
+	return clampi(base + maxi(0, sev), 1, cap)
+
+
+## True when [param wave_number] (default: the current wave) is a scheduled LEDGER wave. Tested
+## independently of Corruption: this is the whole point of the mechanic.
+func is_late_reckoning_wave(wave_number: int = -1) -> bool:
+	var w: int = current_wave if wave_number < 0 else wave_number
+	var start: int = maxi(1, balance.late_reckoning_start_wave)
+	var period: int = maxi(1, balance.late_reckoning_period)
+	return w >= start and ((w - start) % period) == 0
+
+
+## The first Ledger wave at or after [param from_wave] (default: the upcoming wave). Lets the HUD
+## warn the player which wave the next Ledger comes due on without re-deriving the cadence.
+func get_next_late_reckoning_wave(from_wave: int = -1) -> int:
+	var w: int = (current_wave + 1) if from_wave < 0 else from_wave
+	var start: int = maxi(1, balance.late_reckoning_start_wave)
+	var period: int = maxi(1, balance.late_reckoning_period)
+	if w <= start:
+		return start
+	var rem: int = (w - start) % period
+	return w if rem == 0 else w + (period - rem)
+
+
+## Rogues the NEXT Ledger would send at the CURRENT Bargain Attention. Single source of the promise,
+## so the HUD's pre-warning can never drift from what start_wave actually spawns.
+func get_next_ledger_rogue_count() -> int:
+	return compute_late_reckoning_spawn_count(get_effective_ledger_severity())
+
+
+## Per-leak life cost the NEXT Ledger's Rogues would carry.
+func get_next_ledger_leak_cost() -> int:
+	var r_lvl: int = leveling.get_rogue_entity_level() if leveling != null else 0
+	var eff_lvl: int = maxi(0, r_lvl + get_effective_ledger_severity())
+	return balance.rogue_entity_leak_lives + floori(
+		float(eff_lvl) / float(maxi(1, balance.rogue_entity_leak_lives_per_levels))
+	)
 
 
 func spend_rites(count: int = 1) -> bool:
@@ -1537,6 +1629,10 @@ func start_wave(
 	#    come, which is what stops a single spending spree snowballing forever.
 	var rogue_entity: CombatUnit = null
 	var rogue_entities: Array[CombatUnit] = []
+	# Which danger brought them: "" (none), "corruption" (the meter hit its line) or "ledger" (the
+	# Corruption-independent late-game tax). The HUD names the two differently -- they mean different
+	# things to the player -- so the alert must carry the distinction, not infer it.
+	var reckoning_kind: String = ""
 	# Severity the NEXT reckoning would send, softened for the FIRST reckoning so a run's first
 	# brush with Rogues teaches rather than kills. Computed even when Corruption is under the
 	# threshold, so the HUD can warn the player before it happens -- and the HUD reads this SAME
@@ -1556,7 +1652,32 @@ func start_wave(
 		# the punishment cannot compound; the player only has to get Corruption back
 		# under the threshold to stop the next one entirely.
 		if not rogue_entities.is_empty():
+			reckoning_kind = "corruption"
 			rite_debt = 0
+			rogue_reckonings += 1
+
+	# 6b. THE LEDGER: the Corruption-independent late-game reckoning. Past a certain depth the
+	#     cult's accumulated bargains come due on a fixed cadence no matter how clean the meter is.
+	#     It is a SOFTER, hard-capped pack, and it does NOT clear Rite debt -- it is not paid for by
+	#     that debt, so clearing it would hand the player a free pass on their next corruption
+	#     reckoning. It fires only when the meter did not already wake a reckoning this wave, so the
+	#     two can never stack into one unsurvivable pack.
+	if rogue_entities.is_empty() and is_late_reckoning_wave(wave_number):
+		var ledger_sev: int = get_effective_ledger_severity()
+		var ledger_count: int = compute_late_reckoning_spawn_count(ledger_sev)
+		var ledger_base_idx: float = get_spawn_path_index()
+		for l_i in range(ledger_count):
+			var l_pos: float = maxf(1.0, ledger_base_idx - float(l_i) * 0.75)
+			var spawned_l: CombatUnit = spawn_rogue_entity(l_pos, ledger_sev)
+			if spawned_l != null:
+				rogue_entities.append(spawned_l)
+				if rogue_entity == null:
+					rogue_entity = spawned_l
+		if not rogue_entities.is_empty():
+			reckoning_kind = "ledger"
+			# The Ledger's severity is what its pack actually carries, so the alert's numbers match.
+			severity = ledger_sev
+			ledger_reckonings += 1
 			rogue_reckonings += 1
 
 	# 7. Jank jam roll for each Rigged tower
@@ -1582,6 +1703,8 @@ func start_wave(
 		"rogue_entities": rogue_entities,
 		"rogue_severity": severity,
 		"rogue_reckonings": rogue_reckonings,
+		"reckoning_kind": reckoning_kind,
+		"ledger_reckonings": ledger_reckonings,
 		"jammed_tower_ids": jammed_tower_ids,
 		"chop_shop_reductions": chop_shop_reductions,
 	}
