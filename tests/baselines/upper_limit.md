@@ -1,7 +1,7 @@
 # Upper-Limit (Wall) Probe
 
 Real headless combat via `BalanceBaseline.run_run`, high ceiling MAX_WAVE=120, 
-wall-clock budget 240 s (elapsed 139.9 s). Seeds: [1337].
+wall-clock budget 240 s (elapsed 145.3 s). Seeds: [1337].
 
 `died @ Wn` = found the wall. `time_capped` = outran the budget (NOT a survival;
 wall unknown). `not_run` = budget was already exhausted before it started.

@@ -8,8 +8,8 @@
 ##   • Corruption as a SETTLEMENT CYCLE: the meter fills (Rite-tower kills are capped per wave),
 ##     Rites convert meter into power while deferring and deepening the call, reaching the ceiling
 ##     SEALS the call, the pack is collected at the next wave start, and the account then settles
-##     (Corruption and Rite debt reset to 0). Penance 40 Offerings -> -5 Corruption, Compliance
-##     Officer aura negation.
+##     (Corruption and Rite debt reset to 0, and so does the Rogues' kill level). Penance 40
+##     Offerings -> -5 Corruption, Compliance Officer aura negation.
 ##   • Jank system (per Rigged tower, cap 60%, wave-start jam roll for 10 s at a
 ##     seeded random moment, Maintenance 15 Scrap -> -10 Jank, Chop Shop -10 Jank).
 ##   • Anti-all-in & combat math (Variety bonus +3%/type up to +12% within 3 hexes,
@@ -1727,9 +1727,11 @@ func start_wave(
 
 	# 6. THE SETTLEMENT COLLECTION: the account was CALLED during the last wave (or the meter is
 	#    already at its ceiling), so the pack is collected here from the FROZEN promise -- the same
-	#    numbers the HUD announced. The account then SETTLES: Rite debt resets to 0 and, with
-	#    `settlement_resets_corruption`, so does the meter. That reset is the cycle's EBB, and it is
-	#    what stops a single spending spree snowballing into a permanent spiral.
+	#    numbers the HUD announced. The account then SETTLES: Rite debt resets to 0, the Rogues' kill
+	#    level is written down (the compounding is the cycle's, not the run's), and, with
+	#    `settlement_resets_corruption`, so does the meter. Those resets are the cycle's EBB, and
+	#    they are what stop a single spending spree -- or a single successful defense -- snowballing
+	#    into a permanent spiral.
 	var rogue_entity: CombatUnit = null
 	var rogue_entities: Array[CombatUnit] = []
 	# Which danger brought them: "" (none), "corruption" (the meter's settlement was collected) or
@@ -1739,6 +1741,9 @@ func start_wave(
 	# The pack: frozen at the call; computed live only for a meter that was already at its ceiling
 	# when the wave began (or with the reset switch off).
 	var severity: int = _pending_settlement_severity if _settlement_called else get_effective_reckoning_severity()
+	# Breadcrumb: the settlement collection spawns the Rogue pack (leveling, resistances and a
+	# frozen promise) and resets the account -- the one place a wave start does heavy work.
+	RunDiagnostics.crumb("settlement_collect:w%d" % wave_number)
 	if _settlement_called or corruption >= get_rogue_entity_threshold():
 		var rogue_count: int = (
 			_pending_settlement_count if _settlement_called
@@ -1758,10 +1763,19 @@ func start_wave(
 			rogue_reckonings += 1
 			if balance.settlement_resets_corruption:
 				corruption = balance.corruption_min
+			# THE EBB, applied to the Rogues as well: the pack that just spawned was sized by the
+			# level this cycle earned, and from here that compounding starts over. A long run
+			# therefore faces a HARD pack rather than an ever-steepening one -- the Rogues' escalating
+			# debt is the debt the player SIGNED (severity) plus the run's depth, never the total
+			# number of Rogues it has ever killed. THE LEDGER deliberately does not do this: it
+			# settles nothing (neither the meter nor the debt nor this).
+			if leveling != null:
+				leveling.settle_rogue_entity_level(balance.rogue_entity_level_settle_kept_ratio)
 			_settlement_called = false
 			_pending_settlement_severity = 0
 			_pending_settlement_count = 0
 			_pending_settlement_leak_cost = 0
+	RunDiagnostics.end_crumb()
 
 	# 6b. THE LEDGER: the Corruption-independent late-game reckoning. Past a certain depth the
 	#     cult's accumulated bargains come due on a fixed cadence no matter how clean the meter is.
@@ -1884,7 +1898,10 @@ func compute_rogue_entity_spawn_count(severity: int = 0) -> int:
 
 ## Spawns a Rogue Entity. [param severity] adds Rite-debt levels on top of the
 ## per-kill Rogue level, so a run that drew heavily since the last reckoning faces
-## a harder one -- without that debt ever becoming permanent.
+## a harder one -- without that debt ever becoming permanent. The kill level is
+## CYCLE-scoped too: a meter settlement writes it down (see
+## `UnitLeveling.settle_rogue_entity_level`), so surviving a pack does not by itself
+## arm an unbeatable next one.
 func spawn_rogue_entity(start_path_pos: float = -1.0, severity: int = 0, lane_id: int = 0) -> CombatUnit:
 	var r_lvl: int = leveling.get_rogue_entity_level() if leveling != null else 0
 	var eff_lvl: int = maxi(0, r_lvl + maxi(0, severity))

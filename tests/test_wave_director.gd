@@ -614,22 +614,47 @@ func test_07_same_seed_and_same_inputs_give_identical_rosters() -> void:
 
 func test_08_excess_budget_bounded_levels_boss_compensation_and_unspent_accounting() -> void:
 	var balance: DirectorBalanceData = _WaveDirector.new(1).balance
-	var max_bonus: int = balance.max_bonus_levels_per_unit
+	# The cap on bonus levels GROWS with the wave. The unit cap is a delivery/performance
+	# ceiling, not a difficulty one, so a flat level cap left a third to a half of the late-game
+	# budget with nowhere to go (measured 33-57% unspent from wave 61).
+	var flat_cap: int = balance.max_bonus_levels_per_unit
+	assert(flat_cap > 0, "this fixture assumes bonus levels are enabled")
+	assert(balance.get_max_bonus_levels_for_wave(1) == flat_cap, "at wave 1 the cap must still be the base")
+	assert(
+		balance.get_max_bonus_levels_for_wave(60) > flat_cap,
+		"the bonus-level cap must grow with the wave (base %d at w1, w60 too)" % flat_cap
+	)
+	assert(
+		balance.get_max_bonus_levels_for_wave(1000) <= balance.max_bonus_levels_per_unit_ceiling,
+		"the cap must stay under its ceiling however long the run is"
+	)
+	# A base of 0 keeps bonus levels disabled outright -- the `no_bonus_levels` ablation sets it.
+	var disabled := DirectorBalanceData.new()
+	disabled.max_bonus_levels_per_unit = 0
+	assert(
+		disabled.get_max_bonus_levels_for_wave(100) == 0,
+		"a base of 0 must disable bonus levels at every wave (ablation safety)"
+	)
 
 	var boss_wave_got_levels: bool = false
 	var worst_hp_mult: float = 0.0
 
-	for w in [25, 30, 35, 45, 50, 55, 70, 95, 100]:
+	for w in [24, 29, 34, 44, 49, 50, 54, 55, 56, 58, 59, 64, 69, 74, 95, 99, 100]:
+		var max_bonus: int = balance.get_max_bonus_levels_for_wave(w)
 		var director := _WaveDirector.new(271828)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 4242 + w
 		var roster: WaveRoster = director.generate_wave(w, {
 			"rng": rng,
 			"record_history": false,
-			"path_layout_summary": {"wave_time_window": 36.0},
+			# The GAME's delivery window (60 s / 0.5 s = the 120-unit cap). A deliberately smaller
+			# window is itself a weakened wave -- the design forbids capping unit count below
+			# MAX_UNITS_PER_WAVE from path length, because the compensation phase gates on the
+			# effective cap -- so a remainder assertion is only meaningful at the real cap.
+			"path_layout_summary": {"wave_time_window": 60.0},
 		})
 
-		# 1. Bonus levels are bounded per unit type (they used to reach +86..+152).
+		# 1. Bonus levels are bounded per unit type BY THIS WAVE'S cap (they used to reach +86..+152).
 		for e: Dictionary in roster.entries:
 			var bonus: int = int(e["bonus_level"])
 			assert(
@@ -651,7 +676,41 @@ func test_08_excess_budget_bounded_levels_boss_compensation_and_unspent_accounti
 			]
 		)
 
-		# 3. Boss waves MUST get bonus-level compensation once the escort budget exceeds
+		# 3. UNITS FIRST. A level may only be bought once the unit cap is FULL, so a wave can
+		#    never be small-and-leveled: the budget buys bodies before it buys levels.
+		var expected_cap: int = mini(balance.max_units_per_wave, roster.max_deliverable_units)
+		if roster.is_boss_wave:
+			expected_cap = mini(expected_cap, balance.max_boss_escort_units)
+		var bought_levels: bool = false
+		for e: Dictionary in roster.entries:
+			if int(e["bonus_level"]) > 0:
+				bought_levels = true
+				break
+		if bought_levels:
+			assert(
+				roster.get_total_regular_unit_count() >= expected_cap,
+				"Wave %d bought bonus levels with only %d of %d unit slots filled: the budget must buy BODIES first" % [
+					w, roster.get_total_regular_unit_count(), expected_cap
+				]
+			)
+
+		# 4. UNSPENT IS A REMAINDER, not a discarded ramp: whatever the caps still allowed to be
+		#    bought has been bought. Asserted on NON-boss waves: a boss wave's escorts are
+		#    deliberately light (MAX_BOSS_ESCORT_UNITS + 40% of the budget withheld), so its
+		#    residue is a design choice, not a leak.
+		if not roster.is_boss_wave:
+			# A "remainder" is bounded by what one more unit would cost plus rounding, so the
+			# assertion is on the SHARE: no more than 2% of the wave's rating may be dropped.
+			# (Before the units-first + wave-scaled-sink change this reached 33-57%.)
+			var remainder_bound: float = maxf(20.0, roster.budget * 0.02)
+			assert(
+				roster.unspent_budget <= remainder_bound,
+				"Wave %d must leave only a remainder unspent (%.1f of %.1f, bound %.1f)" % [
+					w, roster.unspent_budget, roster.budget, remainder_bound
+				]
+			)
+
+		# 5. Boss waves MUST get bonus-level compensation once the escort budget exceeds
 		#    what MAX_BOSS_ESCORT_UNITS can absorb. The old gate (total_units >=
 		#    max_units_per_wave) made this impossible for every boss wave.
 		if roster.is_boss_wave and w >= 30:
@@ -662,10 +721,12 @@ func test_08_excess_budget_bounded_levels_boss_compensation_and_unspent_accounti
 
 	assert(boss_wave_got_levels, "Late boss waves must receive bonus-level compensation for excess escort budget")
 
-	# 4. Bounded levels keep the worst-case HP multiplier a curve, not a wall.
+	# 6. Bounded levels keep the worst-case HP multiplier a curve, not a wall. The composition is
+	#    kill leveling x the interval level floor x the wave-scaled bonus cap; the point of the
+	#    bound is that no single term may explode (the old unbounded model reached thousands).
 	assert(
-		worst_hp_mult < 100.0,
-		"Worst-case late-wave HP multiplier must stay under 100x (got x%.0f); unbounded levels reached thousands" % worst_hp_mult
+		worst_hp_mult < 400.0,
+		"Worst-case late-wave HP multiplier must stay a curve (got x%.0f); unbounded levels reached thousands" % worst_hp_mult
 	)
 
 

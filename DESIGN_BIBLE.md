@@ -58,8 +58,10 @@ principle of this game. A run is a series of settlements:
    no last-second undo. This is the moment the run's slow pressure becomes an announced fact.
 4. **Collect** — the Rogues arrive at the next wave start, scaled by the debt signed this cycle
    (a run's first settlement is a **warning shot**). The bill is fought, not bought off.
-5. **Settle** — the account clears: **Corruption resets to 0 and the debt resets to 0.** Clean
-   air, a weaker meter, a rebuilt payoff — the *ebb* that makes the next *flow* mean something.
+5. **Settle** — the account clears: **Corruption resets to 0, the debt resets to 0, and the Rogues'
+   own escalation is written down with it.** Clean air, a weaker meter, a rebuilt payoff — the
+   *ebb* that makes the next *flow* mean something. The bill is what you *signed*: surviving a
+   reckoning must never be what makes the next one unsurvivable.
 
 Two other claims ride on top of this and must never be confused with it: **THE LEDGER** (a
 standing, Corruption-independent debt that comes due on its own cadence and is *not* cleared by a
@@ -200,8 +202,8 @@ alone — jagged/handmade vs sleek/branded.
 
 ### Corruption, Rites & the Settlement
 - **Do** keep the cycle intact (§2.1): the meter fills from power, Rites defer the call and deepen
-  it, the collection clears the meter. Every settlement should read as *relief earned*, and every
-  bargain as a signature the player chose to make.
+  it, the collection clears the meter *and* the Rogues' escalation. Every settlement should read as
+  *relief earned*, and every bargain as a signature the player chose to make.
 - **Don't** let the meter be parked safely forever, and **don't** let a settlement be a pure
   loss: the collector takes the debt *and* leaves a clean meter.
 - **Don't** hide the bill. The player must be able to see what the next settlement will cost —

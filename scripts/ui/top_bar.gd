@@ -109,8 +109,8 @@ const SETTLEMENT_TOOLTIP := (
 	"Settlement -- the debt the NEXT collection will carry, drawn up since the last one.\n"
 	+ "Each Rite drawn costs Corruption and adds debt equal to what it PAID: more Rogues, tougher, "
 	+ "with a higher leak cost.\nWhen the meter reaches its ceiling the call is SEALED and the pack "
-	+ "is collected at the next wave start -- then the account SETTLES: Corruption and Rite debt "
-	+ "both reset to 0, and a new cycle begins."
+	+ "is collected at the next wave start -- then the account SETTLES: Corruption, Rite debt and "
+	+ "the Rogues' level all reset to 0, and a new cycle begins."
 )
 
 ## Hover explanation for the Ledger readout. The Ledger is a DIFFERENT debt from the Corruption

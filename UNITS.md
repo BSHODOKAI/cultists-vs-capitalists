@@ -208,10 +208,12 @@ threshold granted by a held `corruption_reservoir`) triggers **THE RECKONING**. 
 | Kill reward | 10 Offerings (+5 per level) |
 
 **Behavior (code-driven, not `AbilityData`):** `Breakthrough` and a `TowerDisable` pulse every **5s**.
-Rogues **level up +1 each time one is killed** (`1.45^level` HP compounding plus wave ramp), spawn in
-multiples (`1..5`) as Rogue level and wave rise (clamped to `MAX_ROGUE_ENTITY_SPAWN_COUNT = 8`), and
-gain speed/resistances/leak cost/kill reward with level. **Rite debt** decides how bad a Reckoning is
-and **resets to 0** when it arrives. Full rules: [`AGENTS.md`](AGENTS.md) §5.
+Rogues **level up +1 each time one is killed** (`1.28^level` HP compounding plus wave ramp), spawn in
+multiples as Rogue level and wave rise (clamped to `MAX_ROGUE_ENTITY_SPAWN_COUNT = 8`), and gain
+speed/resistances/leak cost/kill reward with level. The level is **cycle-scoped**: a meter settlement
+writes it down (`rogue_entity_level_settle_kept_ratio = 0.0`), so surviving a pack never arms an
+unwinnable next one. **Rite debt** decides how bad a Reckoning is and **resets to 0** when it arrives.
+Full rules: [`AGENTS.md`](AGENTS.md) §5.
 
 ---
 

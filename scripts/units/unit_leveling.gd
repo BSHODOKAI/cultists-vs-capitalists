@@ -8,7 +8,9 @@
 ##   health_mult = (1 + level_hp_per_level * level) * level_hp_compound_rate^(level-3)
 ##   speed_mult = min(1 + level_speed_per_level * level, level_speed_max_mult)
 ##   Kills are counted per unit id, across all factions.
-##   Rogue Entities level up +1 per Rogue Entity slain.
+##   Rogue Entities level up +1 per Rogue Entity slain; a meter SETTLEMENT writes that level
+##   down again (`settle_rogue_entity_level`), because the Rogues' compounding is the cycle's,
+##   not the run's.
 ##   Bosses are not subject to kill leveling.
 ##   Stats are scaled at spawn time by per-unit-type kill level and then fixed
 ##   for the unit's lifetime (spawn-time snapshotting).
@@ -31,8 +33,14 @@ var balance: UnitBalanceData
 
 ## Per-unit-id kill counts across all factions: unit_id (String) -> kills (int).
 var kills_by_unit_id: Dictionary = {}
-## Total Rogue Entities slain during the run; each kill adds +1 Rogue Entity level.
+## Rogue Entity kills since the last meter settlement; each kill adds +1 Rogue Entity level.
+## The settlement writes this down (see [method settle_rogue_entity_level]) so a long run's
+## packs are sized by the cycle it just lived, not by every Rogue it has ever killed.
 var rogue_entity_kills: int = 0
+## Rogues killed across the WHOLE run, never written down. Reporting only: it is the authoritative
+## "how many Rogues did this run actually kill" for telemetry, since [member rogue_entity_kills]
+## is a cycle-scoped number.
+var rogue_entity_kills_total: int = 0
 
 
 func _init(p_balance: UnitBalanceData = null) -> void:
@@ -47,6 +55,7 @@ func _init(p_balance: UnitBalanceData = null) -> void:
 func reset() -> void:
 	kills_by_unit_id.clear()
 	rogue_entity_kills = 0
+	rogue_entity_kills_total = 0
 
 
 ## Computes the kill level for [param kills]: floor(pow(kills / 3.0, 0.72)).
@@ -171,15 +180,32 @@ func get_level(unit_data: UnitData) -> int:
 	return get_level_for_id(unit_data.id, false)
 
 
-## Records [param count] Rogue Entity kills; Rogue Entity levels up +1 per kill.
+## Records [param count] Rogue Entity kills; Rogue Entity levels up +1 per kill, until a meter
+## settlement writes the level down (see [method settle_rogue_entity_level]).
 func record_rogue_entity_kill(count: int = 1) -> int:
 	if count > 0:
 		rogue_entity_kills += count
+		rogue_entity_kills_total += count
 	return rogue_entity_kills
 
 
 func get_rogue_entity_level() -> int:
 	return maxi(0, rogue_entity_kills)
+
+
+## THE EBB, applied to the Rogues: writes the Rogue Entity kill level down when the meter's
+## settlement is COLLECTED, so the compounding belongs to the cycle rather than the run.
+##
+## [param kept_ratio] is the fraction that survives (`TowerBalanceData.
+## rogue_entity_level_settle_kept_ratio`: 0 = full write-off, 1 = legacy "never written off").
+## The pack that pays for the cycle has already spawned by the time this is called, so the level
+## gathered during a cycle is always spent on the reckoning it was earned in -- a settlement never
+## shrinks the pack you are already facing.
+func settle_rogue_entity_level(kept_ratio: float = 0.0) -> int:
+	rogue_entity_kills = maxi(
+		0, floori(float(rogue_entity_kills) * clampf(kept_ratio, 0.0, 1.0))
+	)
+	return rogue_entity_kills
 
 
 ## Snapshots spawn-time stats for [param unit_data].

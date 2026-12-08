@@ -94,8 +94,12 @@ take and the meter teaches itself as it climbs:
 
 Reaching the ceiling seals the settlement: the pack (count + per-leak life cost) is frozen and
 announced, and at the **next wave start** hostile **Rogue Entities** are collected, scaled by the
-debt signed this cycle. The account then **settles** — Corruption resets to `0` and Rite debt resets
-to `0`. The payoff RAMPS with the depth, so the climb is rewarding before it is deadly; crossing a
+debt signed this cycle. The account then **settles** — Corruption resets to `0`, Rite debt resets
+to `0`, and the **Rogues' kill level is written down** (`rogue_entity_level_settle_kept_ratio = 0.0`,
+applied *after* the pack spawns, so the settlement never shrinks the reckoning it just delivered).
+A pack is therefore sized by the debt the cycle **signed** and the run's depth, never by the number
+of Rogues the run has ever killed — surviving a settlement must not be what makes the next one
+unwinnable. The payoff RAMPS with the depth, so the climb is rewarding before it is deadly; crossing a
 stage boundary emits `GameState.corruption_stage_changed` and `TelegraphLayer` banners it (the
 "omen"). A `compliance_officer` negates the Corruption bonus within 2 hexes. Rev. values are
 augmented by the `ley_line` objective (+8% additive Revealed damage, in-region).
@@ -115,8 +119,9 @@ boss interval AND offset from it, so a Ledger wave never lands on a boss wave.
   meter settlement's 8), with `late_reckoning_attention_per_level` = 40 Attention per extra
   Rogue level up to `late_reckoning_max_severity` = 3. The run's FIRST Ledger is softened like the
   meter's first settlement, but on its **own** counter (`is_first_ledger()`).
-- **It touches neither the meter nor the debt** — it does not clear `rite_debt` and does not reset
-  Corruption. It never stacks with a settlement: if the meter's call is collected on a Ledger wave,
+- **It touches neither the meter nor the debt** — it does not clear `rite_debt`, does not reset
+  Corruption, and does **not** write the Rogues' kill level down (only the meter's own settlement
+  does; the Ledger settles nothing). It never stacks with a settlement: if the meter's call is collected on a Ledger wave,
   the Ledger **defers by one wave** and the meter's pack takes that wave.
 - **Penance lowers the meter, not the Ledger** — the Ledger is a schedule, not a threshold.
   Pre-warned in `TopBar` (`LEDGER NEXT WAVE (N)`) and `IntelPanel`; announced with its own amber

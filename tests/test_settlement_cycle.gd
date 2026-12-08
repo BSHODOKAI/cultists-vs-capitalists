@@ -1,9 +1,10 @@
 ## Tests for THE SETTLEMENT CYCLE -- the Corruption meter as a cycle rather than a parked threshold.
 ##
 ## The meter FILLS, is CALLED at its ceiling (sealed: the pack is frozen and announced), is
-## COLLECTED at the next wave start, and then the account SETTLES -- Corruption and Rite debt both
-## reset to 0. Spending Corruption before the ceiling defers the call and deepens it; spending after
-## it cannot undo it. These tests pin the pieces the HUD's promise and the player's decisions rest on.
+## COLLECTED at the next wave start, and then the account SETTLES -- Corruption, Rite debt AND the
+## Rogues' kill level all reset. Spending Corruption before the ceiling defers the call and deepens
+## it; spending after it cannot undo it. These tests pin the pieces the HUD's promise and the
+## player's decisions rest on.
 extends Node
 
 const _HexGrid = preload("res://scripts/path/hex_grid.gd")
@@ -192,4 +193,76 @@ func test_07_a_later_cycle_does_not_re_announce_a_known_rung() -> void:
 	assert(
 		seen.size() == 1,
 		"A later cycle re-entering a rung the run already announced must stay quiet, got %s" % [seen]
+	)
+
+
+# --- Test 8: the settlement writes the ROGUES' level down (the ratchet belongs to the cycle) ---
+
+func test_08_a_settlement_writes_the_rogue_level_down() -> void:
+	var ts: TowerSystem = _make_system()
+	assert(
+		is_zero_approx(ts.balance.rogue_entity_level_settle_kept_ratio),
+		"Default must be a full write-off: the settlement owns the Rogues' compounding"
+	)
+
+	# A long cycle that has cleared several packs banks a punishing level.
+	ts.leveling.record_rogue_entity_kill(12)
+	assert(ts.leveling.get_rogue_entity_level() == 12, "Setup: the cycle's level must be banked")
+
+	# The pack that cycle EARNED must still spawn at the full banked level: a settlement can never
+	# shrink the reckoning the player is already facing.
+	ts.set_corruption(ts.get_rogue_entity_threshold())
+	var info: Dictionary = ts.start_wave(20, _rng(11), 30.0, {})
+	var rogues: Array = info.get("rogue_entities", []) as Array
+	assert(not rogues.is_empty(), "Setup: the ceiling must have called a pack")
+	for r_var: Variant in rogues:
+		var rogue: CombatUnit = r_var as CombatUnit
+		assert(
+			rogue.spawn_level == 12,
+			"The collected pack must spawn at the banked level, got %d" % rogue.spawn_level
+		)
+
+	# ...and THEN the account settles, so surviving a pack is not what arms the next one.
+	assert(
+		ts.leveling.get_rogue_entity_level() == 0,
+		"The meter settlement must write the Rogue level down, got %d"
+		% ts.leveling.get_rogue_entity_level()
+	)
+	assert(
+		ts.leveling.rogue_entity_kills_total == 12,
+		"The run TOTAL must survive the write-off (telemetry reads it), got %d"
+		% ts.leveling.rogue_entity_kills_total
+	)
+	assert(
+		ts.get_next_reckoning_rogue_count() == ts.compute_rogue_entity_spawn_count(0),
+		"The next pack must be sized from the settled level, not the kills already banked"
+	)
+
+	# The old un-resettable ratchet is one value away, so the change is revertible without code.
+	var bal: TowerBalanceData = (ts.balance as TowerBalanceData).duplicate(true)
+	bal.rogue_entity_level_settle_kept_ratio = 1.0
+	ts.balance = bal
+	ts.leveling.record_rogue_entity_kill(3)
+	ts.set_corruption(ts.get_rogue_entity_threshold())
+	ts.start_wave(21, _rng(12), 30.0, {})
+	assert(
+		ts.leveling.get_rogue_entity_level() == 3,
+		"Kept ratio 1.0 must preserve the legacy never-written-off level, got %d"
+		% ts.leveling.get_rogue_entity_level()
+	)
+
+
+# --- Test 9: THE LEDGER writes nothing down (it settles nothing at all) ------------------------
+
+func test_09_the_ledger_does_not_write_the_rogue_level_down() -> void:
+	var ts: TowerSystem = _make_system()
+	ts.leveling.record_rogue_entity_kill(5)
+
+	ts.set_corruption(0)
+	var info: Dictionary = ts.start_wave(ts.balance.late_reckoning_start_wave, _rng(13), 30.0, {})
+	assert(String(info["reckoning_kind"]) == "ledger", "Setup: the Ledger must have fired")
+	assert(
+		ts.leveling.get_rogue_entity_level() == 5,
+		"The Ledger settles nothing -- it must NOT write the Rogue level down, got %d"
+		% ts.leveling.get_rogue_entity_level()
 	)

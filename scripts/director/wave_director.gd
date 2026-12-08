@@ -906,17 +906,67 @@ func generate_wave(wave_number: int, inputs: Dictionary = {}) -> WaveRoster:
 			healer_count += 1
 		total_units += 1
 
+	# Phase 2b: REACH THE CAP. Units are the primary spend target, so leftover budget buys BODIES
+	# before it buys levels -- a wave must never end up small-and-leveled, which is the trap the
+	# old unbounded-level model fell into. Cheapest-first, so whatever remains afterwards is a
+	# genuine remainder (less than the cheapest unit the caps still allow) rather than a discarded
+	# ramp: the budget's quadratic late-wave growth is meant to be DELIVERED, and the unit cap
+	# alone must not be what stops it.
+	while total_units < max_units_cap and (spendable_budget - total_spent) > 0.01:
+		var cheapest: UnitData = null
+		var cheapest_cost: float = INF
+		for u: UnitData in pool:
+			var u_cost: float = float(eff_cost_map[u.id])
+			if u_cost >= cheapest_cost:
+				continue
+			if not _can_add_unit(
+				u, u_cost, counts_by_id, spent_by_id, total_spent, air_spent,
+				spawner_count, healer_count, total_units,
+				spendable_budget, max_single_unit_spend, max_air_spend, air_cap_applies, max_units_cap
+			):
+				continue
+			cheapest = u
+			cheapest_cost = u_cost
+		if cheapest == null:
+			break
+		var single: Array[UnitData] = [cheapest]
+		var cap_info: Dictionary = _weighted_pick_candidate(
+			single, level_map, coverage_profile, active_fac,
+			_build_combined_history(history_src, counts_by_id), tower_branch_mix, path_layout,
+			rng, pick_rationales.size()
+		)
+		_apply_unit_pick(
+			cheapest, cheapest_cost, counts_by_id, bonus_levels_by_id, spent_by_id,
+			distinct_ids, cap_info, pick_rationales
+		)
+		total_spent += cheapest_cost
+		if cheapest.has_tag(_C.UnitTag.AIR):
+			air_spent += cheapest_cost
+		if cheapest.has_tag(_C.UnitTag.SPAWNER):
+			spawner_count += 1
+		if cheapest.has_tag(_C.UnitTag.HEALER):
+			healer_count += 1
+		total_units += 1
+
 	# Phase 3: Once the EFFECTIVE unit cap is reached with budget left over, spend the
 	# excess as +1 bonus spawn level on chosen unit types (applied at spawn). Two fixes
 	# over the old behaviour:
 	#   • gates on max_units_cap (the effective cap), not balance.max_units_per_wave —
 	#     boss waves cap at MAX_BOSS_ESCORT_UNITS and previously got no compensation at all;
-	#   • bonus levels are bounded per unit type (max_bonus_levels_per_unit) so leftover
-	#     budget can no longer pump a unit to +86..+152 spawn levels.
-	# Whatever still cannot be spent is recorded on the roster as unspent_budget.
+	#   • bonus levels are bounded per unit type, by a cap that GROWS with the wave
+	#     (`get_max_bonus_levels_for_wave`) so leftover budget is not simply dropped, while still
+	#     being bounded, so leftover budget can no longer pump a unit to +86..+152 spawn levels.
+	# Whatever still cannot be spent is recorded on the roster as unspent_budget -- a REMAINDER,
+	# because Phase 2b has already bought every unit the caps allow.
 	var excess_upgrades: Dictionary = {}
+	# The sink's capacity must grow with the budget it is spending: a level costs its line cost
+	# times this, so a late wave's rating can always still buy (bounded) levels instead of being
+	# discarded. See DirectorBalanceData.get_bonus_level_cost_multiplier. Kept in scope for the
+	# final accounting, which must charge it too or `unspent_budget` would overstate the residue.
+	var level_cost_mult: float = balance.get_bonus_level_cost_multiplier(spendable_budget)
 	if total_units >= max_units_cap and (spendable_budget - total_spent) > 0.01:
-		var upgrade_safety: int = distinct_ids.size() * balance.max_bonus_levels_per_unit + 8
+		var max_bonus_levels: int = balance.get_max_bonus_levels_for_wave(w)
+		var upgrade_safety: int = distinct_ids.size() * max_bonus_levels + 8
 		while upgrade_safety > 0:
 			upgrade_safety -= 1
 			var upgradable_ids: Array[String] = []
@@ -924,10 +974,10 @@ func generate_wave(wave_number: int, inputs: Dictionary = {}) -> WaveRoster:
 				var u_cnt: int = int(counts_by_id.get(uid, 0))
 				if u_cnt <= 0:
 					continue
-				if int(bonus_levels_by_id.get(uid, 0)) >= balance.max_bonus_levels_per_unit:
+				if int(bonus_levels_by_id.get(uid, 0)) >= max_bonus_levels:
 					continue
 				var u_def: UnitData = unit_map[uid] as UnitData
-				var delta_cost: float = float(u_cnt) * float(u_def.cost) * balance.unit_level_cost_multiplier
+				var delta_cost: float = float(u_cnt) * float(u_def.cost) * balance.unit_level_cost_multiplier * level_cost_mult
 				if delta_cost <= 0.0:
 					continue
 				if total_spent + delta_cost > spendable_budget + 1e-6:
@@ -943,7 +993,7 @@ func generate_wave(wave_number: int, inputs: Dictionary = {}) -> WaveRoster:
 			var chosen_uid: String = upgradable_ids[up_idx]
 			var chosen_def: UnitData = unit_map[chosen_uid] as UnitData
 			var chosen_cnt: int = int(counts_by_id[chosen_uid])
-			var add_cost: float = float(chosen_cnt) * float(chosen_def.cost) * balance.unit_level_cost_multiplier
+			var add_cost: float = float(chosen_cnt) * float(chosen_def.cost) * balance.unit_level_cost_multiplier * level_cost_mult
 			bonus_levels_by_id[chosen_uid] = int(bonus_levels_by_id.get(chosen_uid, 0)) + 1
 			excess_upgrades[chosen_uid] = int(bonus_levels_by_id[chosen_uid])
 			spent_by_id[chosen_uid] = float(spent_by_id[chosen_uid]) + add_cost
@@ -976,6 +1026,10 @@ func generate_wave(wave_number: int, inputs: Dictionary = {}) -> WaveRoster:
 	healer_count = 0
 	total_units = 0
 	distinct_ids.clear()
+	# The wave-scaled premium Phase 3 charged for its bonus levels. The unit-cost model below
+	# prices a level at its flat 3%-of-line-cost, so the premium is re-added here: `total_cost`
+	# must be what the wave actually cost against its budget.
+	var level_surcharge: float = 0.0
 	for uid: String in counts_by_id.keys():
 		var c: int = int(counts_by_id[uid])
 		if c <= 0:
@@ -986,6 +1040,11 @@ func generate_wave(wave_number: int, inputs: Dictionary = {}) -> WaveRoster:
 		var b_lvl: int = int(bonus_levels_by_id.get(uid, 0))
 		var unit_eff_cost: float = compute_effective_cost(u_def.cost, base_lvl + b_lvl)
 		var line_cost: float = float(c) * unit_eff_cost
+		if b_lvl > 0 and level_cost_mult > 1.0:
+			level_surcharge += (
+				float(c) * float(u_def.cost) * balance.unit_level_cost_multiplier
+				* (level_cost_mult - 1.0) * float(b_lvl)
+			)
 		spent_by_id[uid] = line_cost
 		total_spent += line_cost
 		total_units += c
@@ -995,6 +1054,7 @@ func generate_wave(wave_number: int, inputs: Dictionary = {}) -> WaveRoster:
 			spawner_count += c
 		if u_def.has_tag(_C.UnitTag.HEALER):
 			healer_count += c
+	total_spent += level_surcharge
 
 	# 9. Build WaveRoster object
 	var roster := _WaveRoster.new()

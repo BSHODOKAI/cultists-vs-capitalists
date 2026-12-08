@@ -177,6 +177,52 @@ const FORK_SECONDARY_FACTION_START_WAVE: int = 50
 
 @export var unit_level_cost_multiplier: float = UNIT_LEVEL_COST_MULTIPLIER
 @export var max_bonus_levels_per_unit: int = MAX_BONUS_LEVELS_PER_UNIT
+## Bonus spawn levels the director may buy with leftover budget, per unit type, at wave 1. It
+## GROWS with the wave (see [method get_max_bonus_levels_for_wave]) because the unit cap is a
+## delivery/performance ceiling, not a difficulty one: measured on the 2026-12-06 run, every
+## non-boss wave past ~wave 48 was pinned at the 120-unit cap with 0-3% of the budget spent, and
+## by wave 61 a third to a half of the (quadratically growing) budget had nowhere to go. A flat
+## cap therefore DISCARDED the whole late-game budget ramp while only the interval level floor
+## still raised toughness. Units are still bought first (Phase 2b fills to the cap before any
+## level is purchased); this decides only what the remainder buys.
+const BONUS_LEVELS_PER_WAVE_DIVISOR: float = 8.0
+## Hard ceiling on the above, so an endless run cannot scale bonus levels without bound.
+const MAX_BONUS_LEVELS_PER_UNIT_CEILING: int = 40
+@export var bonus_levels_per_wave_divisor: float = BONUS_LEVELS_PER_WAVE_DIVISOR
+@export var max_bonus_levels_per_unit_ceiling: int = MAX_BONUS_LEVELS_PER_UNIT_CEILING
+## Price growth for a bonus spawn level: level k of a type costs its line cost times
+## [member unit_level_cost_multiplier] times `max(1, budget / this)`. Without it the sink cannot
+## absorb the budget it is meant to spend -- a level costs the same at wave 100 as at wave 1 (3%
+## of the unit's line cost), so past ~wave 61 the quadratic budget outran even a wave-scaled level
+## cap and 25-55% of every wave's rating was still discarded. Tying the price to the BUDGET makes
+## the sink's capacity track the budget exactly, at every depth, while the level CAP keeps the
+## resulting HP a curve rather than a wall (late HP is simply more expensive to buy). The budget
+## is spent to buy the wave's threat; it is no longer dropped. The reference is about the wave-30
+## budget, so the early ramp is untouched (levels cost their flat price while the budget is small).
+const BONUS_LEVEL_COST_REFERENCE_BUDGET: float = 200.0
+@export var bonus_level_cost_reference_budget: float = BONUS_LEVEL_COST_REFERENCE_BUDGET
+
+
+## Multiplier on the cost of one bonus spawn level at a wave whose spendable budget is
+## [param spendable_budget]. Exactly 1.0 until the budget outgrows the reference.
+func get_bonus_level_cost_multiplier(spendable_budget: float) -> float:
+    if bonus_level_cost_reference_budget <= 0.0:
+        return 1.0
+    return maxf(1.0, spendable_budget / bonus_level_cost_reference_budget)
+
+
+## Bonus spawn levels per unit type for [param wave_number]: [member max_bonus_levels_per_unit]
+## plus one level per [member bonus_levels_per_wave_divisor] waves, clamped to
+## [member max_bonus_levels_per_unit_ceiling]. A base of 0 keeps bonus levels disabled outright
+## (the `no_bonus_levels` ablation depends on that), and a divisor of 0 restores the flat cap.
+func get_max_bonus_levels_for_wave(wave_number: int) -> int:
+    var base: int = maxi(0, max_bonus_levels_per_unit)
+    if base <= 0:
+        return 0
+    if bonus_levels_per_wave_divisor <= 0.0:
+        return base
+    var scaled: int = base + int(float(maxi(0, wave_number)) / bonus_levels_per_wave_divisor)
+    return clampi(scaled, base, maxi(base, max_bonus_levels_per_unit_ceiling))
 @export var boss_hp_scaling_per_index: float = BOSS_HP_SCALING_PER_INDEX
 @export var boss_hp_quadratic_per_index: float = BOSS_HP_QUADRATIC_PER_INDEX
 @export var boss_reference_interval: int = BOSS_REFERENCE_INTERVAL

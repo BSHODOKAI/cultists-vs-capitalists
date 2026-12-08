@@ -75,6 +75,13 @@ const ROGUE_ENTITY_RESIST_MIN: float = 0.50
 ## Rogue levels per +1 leak life (floor(level / this)).
 const ROGUE_ENTITY_LEAK_LIVES_PER_LEVELS: int = 3
 const ROGUE_ENTITY_KILL_OFFERINGS_PER_LEVEL: int = 5
+## Fraction of the Rogue Entity kill level that SURVIVES a meter settlement. `0.0` = the settlement
+## writes the Rogues' compounding off entirely, so a pack's strength is the debt actually signed
+## (severity) plus the run's depth, never the run's ACCUMULATED kills; `1.0` = legacy behavior that
+## never writes it down. A partial ratio does not converge low: the pack's own SIZE scales with the
+## level (`ROGUE_ENTITY_LEVELS_PER_EXTRA_SPAWN`), so `0.5` still settles around level 18-24. Leave
+## this at 0.0 unless deliberately retuning the whole Rogue curve.
+const ROGUE_ENTITY_LEVEL_SETTLE_KEPT_RATIO: float = 0.0
 const PENANCE_OFFERINGS_COST: int = 40
 const PENANCE_CORRUPTION_REDUCTION: int = 5
 
@@ -268,6 +275,8 @@ const CC_DR_STEP_3_MULT: float = 0.25
 @export var rogue_entity_resist_min: float = ROGUE_ENTITY_RESIST_MIN
 @export var rogue_entity_leak_lives_per_levels: int = ROGUE_ENTITY_LEAK_LIVES_PER_LEVELS
 @export var rogue_entity_kill_offerings_per_level: int = ROGUE_ENTITY_KILL_OFFERINGS_PER_LEVEL
+## See ROGUE_ENTITY_LEVEL_SETTLE_KEPT_RATIO: 0 = the settlement writes the Rogues' level off.
+@export var rogue_entity_level_settle_kept_ratio: float = ROGUE_ENTITY_LEVEL_SETTLE_KEPT_RATIO
 
 @export var jank_min: int = JANK_MIN
 @export var jank_cap: int = JANK_CAP

@@ -61,6 +61,7 @@ rogue_entity_kill_offerings = 10
 rogue_entity_hp_scale_per_kill = 1.28
 rogue_entity_wave_hp_ramp_per_wave = 0.05
 rogue_entity_levels_per_extra_spawn = 3
+rogue_entity_level_settle_kept_ratio = 0.0
 late_reckoning_start_wave = 32
 late_reckoning_period = 10
 late_reckoning_base_count = 1

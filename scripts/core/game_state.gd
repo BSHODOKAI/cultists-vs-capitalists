@@ -499,7 +499,11 @@ func _enter_intermission() -> void:
 	# At the intermission before wave 8 of each interval (8, 18, 28...), request path preview
 	if path_generator.is_preview_wave(next_wave):
 		var upcoming_boss_wave: int = next_wave + path_generator.preview_lead_waves
+		# Breadcrumb: this runs the whole growth search (up to `max_candidates` walks with an
+		# H4 lookahead each), which is the single most expensive thing an intermission does.
+		RunDiagnostics.crumb("path_preview:ext=%d:w%d" % [path_generator.extension_index, next_wave])
 		var preview_res: Dictionary = path_generator.preview_next_extension(upcoming_boss_wave)
+		RunDiagnostics.end_crumb()
 		_log_event("path_preview_generated", {
 			"wave": next_wave,
 			"is_fork": path_generator.preview_is_fork,
@@ -517,12 +521,14 @@ func _enter_intermission() -> void:
 	# Resolve (but do NOT advertise) the upcoming wave's Run-Event so its budget
 	# modifier is baked into the locked roster.
 	_pending_event = run_event_system.get_event_for_wave(next_wave) if run_event_system != null else null
+	RunDiagnostics.crumb("roster_lock:w%d" % next_wave)
 	locked_roster = director.generate_wave(next_wave, {
 		"tower_branch_mix": branch_mix,
 		"path_layout_summary": path_summary,
 		"event_budget_mult": _pending_event.budget_mult if _pending_event != null else 1.0,
 		"event_id": _pending_event.id if _pending_event != null else "",
 	})
+	RunDiagnostics.end_crumb()
 	_log_event("roster_locked", {
 		"wave": next_wave,
 		"faction": locked_roster.active_faction,
@@ -577,12 +583,16 @@ func start_wave() -> bool:
 		objective_system.begin_wave(current_wave)
 		_refresh_objective_claims()
 
+	# Breadcrumb: wave start is where the settlement is collected (Rogue pack spawn), Jank is
+	# rolled and the roster's spawn schedule is armed -- the heaviest single call in a wave.
+	RunDiagnostics.crumb("wave_start:tower_system:w%d" % current_wave)
 	var wave_start_info: Dictionary = tower_system.start_wave(
 		current_wave,
 		_combat_rng,
 		locked_roster.wave_time_window,
 		_pending_event.get_duration_modifiers() if _pending_event != null else {}
 	)
+	RunDiagnostics.end_crumb()
 
 	# Emit enemy_spawned for all Rogue Entities spawned at 100 Corruption, and gather
 	# the data for the RECKONING danger alert (emitted further below).
@@ -894,7 +904,9 @@ func _enter_post_boss() -> void:
 		boss_killed.emit(current_wave)
 
 	# 2. Commit the previewed growth (extension or fork) exactly as previewed
+	RunDiagnostics.crumb("post_boss:commit_growth:w%d" % current_wave)
 	var growth_res: Dictionary = _commit_growth_and_crush()
+	RunDiagnostics.end_crumb()
 	_log_event("path_extended", {
 		"wave": current_wave,
 		"is_fork": bool(growth_res.get("is_fork", false)),
@@ -906,10 +918,14 @@ func _enter_post_boss() -> void:
 	path_extended.emit(growth_res)
 
 	# 2b. Objectives settle on the newly opened ground.
+	RunDiagnostics.crumb("post_boss:objectives:w%d" % current_wave)
 	_settle_objectives_on_growth(growth_res)
+	RunDiagnostics.end_crumb()
 
 	# 3. Ask the director for the next interval's faction
+	RunDiagnostics.crumb("post_boss:faction:w%d" % current_wave)
 	var fac_info: Dictionary = director.on_boss_killed(current_wave)
+	RunDiagnostics.end_crumb()
 	var next_fac: String = String(fac_info.get("next_faction_id", ""))
 	var next_logo: String = String(fac_info.get("next_faction_logo", ""))
 	_log_event("next_faction_revealed", {

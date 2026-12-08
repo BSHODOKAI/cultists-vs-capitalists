@@ -60,6 +60,14 @@ func _ready() -> void:
 		sound_manager.name = "SoundManager"
 		add_child(sound_manager)
 
+	# Run diagnostics: flushed breadcrumbs before each heavy operation, plus a stall watchdog
+	# and a heartbeat, so a run that dies with no error still leaves a file naming what it was
+	# doing. Inert in headless runs (tests, bot harnesses, replays). See RunDiagnostics.
+	if get_node_or_null("RunDiagnostics") == null:
+		var diagnostics := RunDiagnostics.new()
+		diagnostics.name = "RunDiagnostics"
+		add_child(diagnostics)
+
 	_connect_signals()
 
 	var gs: Node = get_node_or_null("/root/GameState")

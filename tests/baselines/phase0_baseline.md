@@ -7,7 +7,7 @@ Real headless runs (GameState + TowerSystem combat, real WaveDirector rosters).
 - Seeds per archetype: 2
 - Max wave (censoring cap): 25
 - Total runs: 20
-- Wall-clock: 112.9 s
+- Wall-clock: 119.7 s
 
 ## Outcome per archetype
 

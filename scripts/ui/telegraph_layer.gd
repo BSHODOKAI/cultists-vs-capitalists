@@ -280,8 +280,10 @@ func _on_reckoning_started(
 	if is_ledger:
 		lines.append("A standing debt, not the meter: Penance will not stop the next one.")
 	else:
-		# The cycle's EBB, stated at the only moment it is felt: the account is clear again.
-		lines.append("The account settles: Corruption and Rite debt reset to 0.")
+		# The cycle's EBB, stated at the only moment it is felt: the account is clear again -- the
+		# meter, the debt, AND the Rogues' escalation (a pack that is survived does not arm an
+		# unbeatable next one).
+		lines.append("The account settles: Corruption, Rite debt and the Rogues' level reset to 0.")
 		if tsys != null and tsys.meter_settlements() == 1:
 			lines.append("First settlement - softened. Spend Corruption before the ceiling next time.")
 	show_banner("\n".join(lines), 6.5, col, true)

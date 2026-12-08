@@ -24,6 +24,9 @@ var started_msec: int = 0
 var peak_corruption: int = 0
 var reckonings_triggered: int = 0
 var rites_drawn_count: int = 0
+## Highest Rogue Entity level seen this run (at a settlement call or a pack's spawn). The level is
+## written down per settlement, so the run's PEAK is the number that says how steep the packs got.
+var peak_rogue_level: int = 0
 var last_saved_log_path: String = ""
 var _run_finalized: bool = false
 var _boss_spawn_time_s: float = 0.0
@@ -61,6 +64,8 @@ func bind_to_game_state(gs: Node) -> void:
 		_gs.connect("reckoning_started", _on_reckoning_started)
 	if not _gs.is_connected("corruption_changed", _on_corruption_changed):
 		_gs.connect("corruption_changed", _on_corruption_changed)
+	if not _gs.is_connected("settlement_called", _on_settlement_called):
+		_gs.connect("settlement_called", _on_settlement_called)
 	if not _gs.is_connected("rites_changed", _on_rites_changed):
 		_gs.connect("rites_changed", _on_rites_changed)
 	if not _gs.is_connected("loss_report_ready", _on_loss_report_ready):
@@ -183,10 +188,55 @@ func _ledger_reckonings() -> int:
 	return tsys.ledger_reckonings if tsys != null else 0
 
 
+func _leveling() -> UnitLeveling:
+	var tsys: TowerSystem = null
+	if _gs != null:
+		tsys = _gs.get("tower_system") as TowerSystem
+	return tsys.leveling if tsys != null else null
+
+
+## The Rogue Entity level RIGHT NOW: kills banked since the last settlement (a pack's own severity
+## is reported alongside it, never folded in).
+func _rogue_level() -> int:
+	var lev: UnitLeveling = _leveling()
+	return lev.get_rogue_entity_level() if lev != null else 0
+
+
+func _note_rogue_level() -> void:
+	peak_rogue_level = maxi(peak_rogue_level, _rogue_level())
+
+
+## Rogues killed across the WHOLE run. The cycle-scoped level is written down per settlement, so
+## the running counter is the wrong number for the run meta -- this one is never written off.
+func _rogues_killed() -> int:
+	var lev: UnitLeveling = _leveling()
+	return lev.rogue_entity_kills_total if lev != null else 0
+
+
+## THE DEBT IS CALLED: the meter reached its ceiling and the pack is now SEALED, so this is the
+## moment its numbers stop changing. Recorded here rather than at the collection because the
+## promise is what the player was shown, and because a call that is never collected (run over)
+## still froze one.
+func _on_settlement_called(rogue_count: int, severity: int, leak_cost: int) -> void:
+	if _gs == null:
+		return
+	_note_rogue_level()
+	_track_event("settlement_called", {
+		"run_id": current_run_id,
+		"wave": int(_gs.get("current_wave")),
+		"count": rogue_count,
+		"severity": severity,
+		"leak_cost": leak_cost,
+		"corruption": int(_gs.get("corruption")),
+		"rogue_level": _rogue_level(),
+	})
+
+
 func _on_reckoning_started(rogue_count: int, severity: int, leak_cost: int, _spawn_world_pos: Vector3, kind: String) -> void:
 	reckonings_triggered += 1
 	if _gs == null:
 		return
+	_note_rogue_level()
 	_track_event("reckoning_triggered", {
 		"run_id": current_run_id,
 		"wave": int(_gs.get("current_wave")),
@@ -326,6 +376,8 @@ func finalize_active_run(outcome: String, report: LossReport = null) -> String:
 		"rites_drawn": _rites_drawn_total(),
 		"settlements": _meter_settlements(),
 		"ledger_reckonings": _ledger_reckonings(),
+		"rogues_killed": _rogues_killed(),
+		"peak_rogue_level": peak_rogue_level,
 		"reckonings": reckonings_triggered,
 		"debug_tainted": bool(_gs.get("debug_tainted")),
 		"tower_counts_by_type": counts_by_type,
@@ -388,6 +440,8 @@ func build_run_payload(outcome: String = "snapshot", report: LossReport = null) 
 			"rites_drawn": _rites_drawn_total(),
 			"settlements": _meter_settlements(),
 			"ledger_reckonings": _ledger_reckonings(),
+			"rogues_killed": _rogues_killed(),
+			"peak_rogue_level": peak_rogue_level,
 			"reckonings": reckonings_triggered,
 		},
 		"command_digest": build_compact_command_digest(cmd_log),
