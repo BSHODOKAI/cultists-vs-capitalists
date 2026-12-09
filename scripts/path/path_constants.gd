@@ -139,6 +139,21 @@ const SCORE_TURN_REPEAT_PENALTY: float = 40.0
 const SCORE_LOOP_BACK_WEIGHT: float = 3.5
 const SCORE_DRIFT_PENALTY_PER_HEX: float = 8.0
 
+# --- District (biome) growth bias ---------------------------------------------
+## Score for a growth whose spawn end lands in a district the lane has NOT been in yet: the road
+## follows the city out, so ARRIVING somewhere new is progress (`ROADMAP.md` §16). Sized deliberately
+## below the overlap term's range reward (50) — it is a TIE-BREAKER among routes the H1-H5 rules
+## already accept, never a reason to accept a route they would otherwise reject.
+##
+## It is per-ARRIVAL and not per-hex, and that distinction was measured, not assumed: a per-hex bonus
+## for "hexes outside the current district" rewarded routes that SKIM a seam (many fresh hexes, spawn
+## end still inside), which cost 2.1 overlap hexes per growth and delayed a crossing on 1 of 6 seeds
+## (`tests/test_district_growth_bias.gd`, which is what caught it).
+const SCORE_DISTRICT_NEW_GROUND: float = 30.0
+## Penalty for returning to a district the lane has already been in: a run that steps across a seam and
+## back every other growth reads as indecision rather than as travel.
+const SCORE_DISTRICT_REVISIT_PENALTY: float = 40.0
+
 # --- Preview constants -------------------------------------------------------
 ## Number of waves before the boss wave that the next extension is previewed
 ## (e.g. wave 8 for the wave-10 boss).

@@ -155,19 +155,40 @@ const TILES: Dictionary = {
 
 static var _cache: Dictionary = {}
 
+## Which biome the kit in [constant TILES] belongs to. **A tile may only be drawn on ground of its own
+## biome.** Every tile registered so far is part of the Urban Center kit, so this is the default for an
+## entry that does not say otherwise; a second district's kit sets `"biome"` in its own entry.
+##
+## The filter is load-bearing rather than tidiness: a new district's `BiomeData` starts by reusing the
+## existing archetype ids (that is how a district gets ground at all before its own kit exists), and
+## without this the Cooling Basin would grow urban skyscrapers over its own salt flats.
+const TILE_BIOME: String = "urban_center"
+
 
 static func has_authored(archetype_id: String) -> bool:
 	return TILES.has(archetype_id)
+
+
+## True when [param archetype_id] is authored AND belongs to [param biome_id]. An EMPTY
+## [param biome_id] means "do not judge the biome" — the icon renderer, the ghost preview and the
+## capture harness ask for an archetype without knowing where it will end up standing.
+static func is_authored_for_biome(archetype_id: String, biome_id: String = "") -> bool:
+	if not TILES.has(archetype_id):
+		return false
+	if biome_id.is_empty():
+		return true
+	return String((TILES[archetype_id] as Dictionary).get("biome", TILE_BIOME)) == biome_id
 
 
 static func clear_cache() -> void:
 	_cache.clear()
 
 
-## Returns { mesh: ArrayMesh, material: Material, foundation: String }, or {} when the archetype
-## is not authored or its GLB is unavailable (in which case a procedural fallback is expected).
-static func get_entry(archetype_id: String) -> Dictionary:
-	if not TILES.has(archetype_id):
+## Returns { mesh: ArrayMesh, material: Material, foundation: String }, or {} when the archetype is
+## not authored, is authored for a DIFFERENT biome than [param biome_id], or its GLB is unavailable
+## (in which case a procedural fallback is expected).
+static func get_entry(archetype_id: String, biome_id: String = "") -> Dictionary:
+	if not is_authored_for_biome(archetype_id, biome_id):
 		return {}
 	if _cache.has(archetype_id):
 		return _cache[archetype_id] as Dictionary

@@ -99,6 +99,9 @@ var leaks_last_wave: int = 0
 ## Rolling history of unit IDs used in the last N waves (Array of Array[String]).
 var wave_unit_history: Array[Array] = []
 
+## Lane 0: the main lane, whose ground claim drives the interval roll.
+const MAIN_LANE_ID: int = 0
+
 ## Deterministic faction schedule cache: interval_index (int) -> faction_id (String).
 var _faction_schedule: Dictionary = {}
 var _schedule_rng: RandomNumberGenerator
@@ -108,6 +111,22 @@ var _highest_scheduled_interval: int = 0
 ## Most recently revealed next-faction logo (populated when a boss dies).
 var revealed_next_faction_id: String = ""
 var revealed_next_faction_logo: String = ""
+
+## Per-lane district claims: lane_id (int) -> { "operator": String, "secondary": String }. Set by
+## `GameState` from the district field after every growth commit and at run start; lane 0 is the main
+## lane, whose claim drives the interval roll.
+##
+## The director deliberately knows nothing about districts: it is told "this lane's ground prefers these
+## two factions, at these weights" and applies that to its own roll. That keeps the map layer out of the
+## director and, more importantly, keeps the preference a WEIGHTING rather than a rule the director
+## would have to enforce (a lock here would make a run's enemies a function of its map).
+var lane_district_claims: Dictionary = {}
+## A/B lever for the affinity, so an experiment can compare identical seeds with it on and off
+## (`tests/test_district_affinity.gd`). Ignored while no claim names a fieldable operator.
+var district_affinity_enabled: bool = true
+## One entry per scheduled interval: which claim it was rolled under and what it chose. Read by telemetry
+## and by the guard test; never by the roll itself.
+var faction_affinity_log: Array[Dictionary] = []
 
 ## Last generated WaveRoster for inspection.
 var last_roster: WaveRoster = null
@@ -180,6 +199,7 @@ func reset(new_seed: int = -1) -> void:
 
 func _reset_faction_schedule() -> void:
 	_faction_schedule.clear()
+	faction_affinity_log.clear()
 	_schedule_rng = RandomNumberGenerator.new()
 	_schedule_rng.seed = compute_schedule_seed(run_seed)
 	_last_scheduled_regular_faction = ""
@@ -240,6 +260,14 @@ func compute_boss_index(wave_number: int) -> int:
 ##   • Every 5th interval (5, 10, 15...) is MIXED ("coalition").
 ##   • Each FACTION interval picks by seeded RNG from the 4 regular factions,
 ##     excluding the last regular faction used (so no consecutive repeats ever occur).
+##   • With a district active, that pick is WEIGHTED toward the district's operator (see
+##     [member front_district_operator]) — still over every eligible faction, so the guarantee above
+##     holds unchanged and an exclusion never appears.
+##
+## The roll happens when the schedule extends, which `GameState` drives from committed ground (at run
+## start and after each growth commit, via the POST_BOSS faction reveal). That timing is what keeps the
+## affinity replay-safe: the schedule depends on the player's COMMANDS, never on when the UI happened to
+## ask for a preview.
 func get_faction_for_interval(interval_index: int) -> String:
 	var target_idx: int = maxi(1, interval_index)
 	while _highest_scheduled_interval < target_idx + 1:
@@ -252,11 +280,83 @@ func get_faction_for_interval(interval_index: int) -> String:
 			for fac: String in _UnitData.VALID_REGULAR_FACTIONS:
 				if idx == 1 or fac != _last_scheduled_regular_faction:
 					candidates.append(fac)
-			var pick_i: int = _schedule_rng.randi_range(0, candidates.size() - 1)
-			var chosen: String = candidates[pick_i]
+			var chosen: String = _pick_scheduled_faction(candidates)
 			_faction_schedule[idx] = chosen
 			_last_scheduled_regular_faction = chosen
+			faction_affinity_log.append({
+				"interval": idx,
+				"operator": lane_operator(MAIN_LANE_ID),
+				"secondary": lane_secondary(MAIN_LANE_ID),
+				"chosen": chosen,
+			})
 	return String(_faction_schedule[target_idx])
+
+
+## The one roll behind [method get_faction_for_interval]: uniform when no district is active, weighted
+## toward its operator when one is.
+##
+## The two paths are kept SEPARATE rather than folded into one weighted call on purpose: with no
+## affinity the stream must be the exact one this game shipped before districts existed, so every
+## recorded schedule, replay and baseline still reproduces byte for byte.
+func _pick_scheduled_faction(candidates: Array[String]) -> String:
+	if candidates.is_empty():
+		return ""
+	if not _district_affinity_active(lane_operator(MAIN_LANE_ID)):
+		return candidates[_schedule_rng.randi_range(0, candidates.size() - 1)]
+	var weights: Array[float] = []
+	var total: float = 0.0
+	for fac: String in candidates:
+		var w: float = _faction_weight(fac)
+		weights.append(w)
+		total += w
+	var roll: float = _schedule_rng.randf() * total
+	var acc: float = 0.0
+	for i in range(candidates.size()):
+		acc += weights[i]
+		if roll < acc:
+			return candidates[i]
+	return candidates[candidates.size() - 1]
+
+
+## True when a district claim is actually in play for [param operator]: the affinity is on, a claim
+## named an operator, and that operator is a faction the director can field at all (a typo in a `.tres`
+## must not produce a faction-less schedule).
+func _district_affinity_active(operator: String) -> bool:
+	if not district_affinity_enabled or operator.is_empty():
+		return false
+	return _UnitData.VALID_REGULAR_FACTIONS.has(operator)
+
+
+## Sets the district claim on each lane. `claims` maps lane_id (int) to
+## `{ "operator": String, "secondary": String }`; a lane with no entry is unclaimed ground and rolls
+## uniformly. Lane 0 is the main lane.
+func set_lane_district_claims(claims: Dictionary) -> void:
+	lane_district_claims = claims.duplicate(true)
+
+
+## The operator faction claiming [param lane_id]'s ground, or "" when the ground is unclaimed.
+func lane_operator(lane_id: int) -> String:
+	return String((lane_district_claims.get(lane_id, {}) as Dictionary).get("operator", ""))
+
+
+## The second contractor on [param lane_id]'s ground, or "".
+func lane_secondary(lane_id: int) -> String:
+	return String((lane_district_claims.get(lane_id, {}) as Dictionary).get("secondary", ""))
+
+
+## The weight a candidate faction carries under the ground's claim (see
+## [member DirectorBalanceData.district_operator_weight]).
+func _faction_weight(fac: String) -> float:
+	return _faction_weight_for(fac, lane_operator(MAIN_LANE_ID), lane_secondary(MAIN_LANE_ID))
+
+
+## The weight a faction carries under a NAMED claim — the main lane's, or a fork lane's own.
+func _faction_weight_for(fac: String, operator: String, secondary: String) -> float:
+	if fac == operator:
+		return maxf(0.0, balance.district_operator_weight)
+	if not secondary.is_empty() and fac == secondary:
+		return maxf(0.0, balance.district_secondary_operator_weight)
+	return maxf(0.0, balance.district_other_weight)
 
 
 func get_faction_for_wave(wave_number: int) -> String:
@@ -271,7 +371,17 @@ func get_next_interval_faction_for_wave(wave_number: int) -> String:
 ##   • Lane 0 (or any lane at wave <= fork_secondary_faction_start_wave = 50) uses the active main faction.
 ##   • At wave > 50 (after the first Coalition boss), fork lanes (lane_id >= 1) deterministically
 ##     roll a distinct secondary corporate faction per interval.
-func get_fork_faction_for_wave(wave_number: int, lane_id: int, main_faction_override: String = "") -> String:
+##
+## With a district claim in play for that lane, the roll is weighted toward it exactly as the main
+## interval's roll is, so a fork that runs through somebody's ground leans toward the faction that owns
+## it. The lane keeps its OWN claim rather than the main lane's (see
+## [method set_lane_district_claims]): a fork can open in the Belt while the main road is in the Basin,
+## and the two should not be forced to agree.
+func get_fork_faction_for_wave(
+	wave_number: int,
+	lane_id: int,
+	main_faction_override: String = ""
+) -> String:
 	var primary: String = main_faction_override if not main_faction_override.is_empty() else get_faction_for_wave(wave_number)
 	if lane_id <= 0 or wave_number <= balance.fork_secondary_faction_start_wave:
 		return primary
@@ -289,7 +399,25 @@ func get_fork_faction_for_wave(wave_number: int, lane_id: int, main_faction_over
 		return primary
 	var fork_rng := RandomNumberGenerator.new()
 	fork_rng.seed = compute_schedule_seed(run_seed) + interval_idx * 4099 + lane_id * 997
-	return candidates[fork_rng.randi_range(0, candidates.size() - 1)]
+	var claim_operator: String = lane_operator(lane_id)
+	var weighted: bool = _district_affinity_active(claim_operator)
+	if not weighted:
+		return candidates[fork_rng.randi_range(0, candidates.size() - 1)]
+	var weights: Array[float] = []
+	var total: float = 0.0
+	for fac: String in candidates:
+		var wgt: float = _faction_weight_for(fac, claim_operator, lane_secondary(lane_id))
+		weights.append(wgt)
+		total += wgt
+	if total <= 0.0:
+		return candidates[fork_rng.randi_range(0, candidates.size() - 1)]
+	var roll: float = fork_rng.randf() * total
+	var acc: float = 0.0
+	for i in range(candidates.size()):
+		acc += weights[i]
+		if roll < acc:
+			return candidates[i]
+	return candidates[candidates.size() - 1]
 
 
 ## Computes the fraction of regular wave budget/units routed to fork [param lane_id],

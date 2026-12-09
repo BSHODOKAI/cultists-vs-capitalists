@@ -25,6 +25,8 @@ const _DirectorBalance = preload("res://scripts/director/director_balance_data.g
 const _UnitLibrary = preload("res://scripts/units/unit_library.gd")
 const _UnitLeveling = preload("res://scripts/units/unit_leveling.gd")
 const _BiomeLibrary = preload("res://scripts/world/biome_library.gd")
+const _DistrictMap = preload("res://scripts/world/district_map.gd")
+const _RevealField = preload("res://scripts/world/reveal_field.gd")
 const _EventLibrary = preload("res://scripts/events/event_library.gd")
 const _RunEventSystem = preload("res://scripts/events/run_event_system.gd")
 const _ObjectiveLibrary = preload("res://scripts/objectives/objective_library.gd")
@@ -114,6 +116,13 @@ signal selected_tower_changed(tower: TowerInstance)
 signal build_mode_changed(tower_def: TowerData)
 signal camera_focus_requested(world_pos: Vector3, label: String)
 signal biome_changed(biome: BiomeData)
+## The district the run's FRONT (the main lane's spawn end) stands in has changed — the run has grown
+## into another place. `biome` is that district's data, or null when the district has none.
+##
+## Separate from [signal biome_changed], which is the run-wide biome: a run keeps its biome (the ground it
+## started in, and the fallback for anything that asks), while the FRONT travels. The ambience mix follows
+## this one, because the score belongs to the ground the fighting is on.
+signal front_district_changed(district_id: String, biome: BiomeData)
 signal command_recorded(entry: Dictionary)
 signal wave_strategy_evaluated(wave_number: int, digest: Dictionary)
 signal run_about_to_restart(previous_wave: int)
@@ -155,6 +164,17 @@ var current_interval: int = 1
 var active_faction: String = "swarm_syndicate"
 var active_biome_id: String = _BiomeLibrary.DEFAULT_BIOME_ID
 var active_biome: BiomeData = null
+## Which district (biome) each hex belongs to, for the whole run. A PURE function of [member run_seed]
+## (see [DistrictMap]): it is never mutated by gameplay, so a replay reproduces it exactly, and it is
+## safe for the terrain view, the camera and the director's affinity roll to read the same instance.
+var district_map: DistrictMap = null
+## Which ground the player has mapped. Derived from the committed lanes + the current preview, and
+## **presentation only**: nothing in the simulation reads it, so it cannot affect determinism. It
+## lives here rather than in the view because more than one view needs it (terrain, camera bounds).
+var reveal_field: RevealField = null
+## The district the run's FRONT stood in at the last check — the main lane's spawn end. See
+## [signal front_district_changed].
+var front_district_id: String = ""
 var max_lives: int = _C.STARTING_LIVES
 var god_mode: bool = false
 var auto_start_waves: bool = false
@@ -337,6 +357,10 @@ func start_new_run(seed_val: int = -1) -> void:
 	_spawn_cursor = 0
 	_all_scheduled_spawned = false
 	_boss_died_this_wave = false
+	# The front belongs to the RUN, not to the process: without this a new run would inherit the previous
+	# run's district, keep the previous score, and stay silent about the change (`test_district_transition`
+	# caught it, and it is exactly the kind of state that only shows up on the second run).
+	front_district_id = ""
 	current_wave = 0
 	current_interval = 1
 	debug_tainted = god_mode or debug_start_offerings >= 0 or debug_start_scrap >= 0
@@ -351,13 +375,30 @@ func start_new_run(seed_val: int = -1) -> void:
 
 	# Bootstrap the initial path (INITIAL_PATH_LENGTH hexes) as extension 0
 	path_generator.generate_initial_path(Vector2i.ZERO, INITIAL_PATH_LENGTH)
+
+	# The district field and the mapped ground, both derived (never authored, never mutated):
+	# `district_map` is a pure function of the seed AND of the opening path (which is itself derived
+	# from the seed), and `reveal_field` is refreshed below and at every growth/preview. Both are
+	# presentation, so a replay rebuilds them identically.
+	#
+	# The opening path is passed as the core's anchors, so the district the run opens in is the city on
+	# every seed — see `MapBalanceData.core_anchor_radius`.
+	district_map = _DistrictMap.from_library(run_seed, null, path_generator.path_hexes)
+	reveal_field = _RevealField.new()
+	# Growth reads the same field, so the road follows the city out (see `PathGenerator._score_candidate`
+	# term 5). A null map — every headless harness — leaves growth exactly as it was.
+	path_generator.district_map = district_map
 	# The Sanctum's footprint is reserved before anything renders or steps a tick, so terrain never
 	# draws a district under the base and the path can never run through it.
 	_sync_base_footprint()
+	refresh_reveal()
 
 	unit_leveling = _UnitLeveling.new()
 	coverage_tracker = _CoverageTracker.new()
 	director = _WaveDirector.new(run_seed, null, [], unit_leveling, coverage_tracker)
+	# The run OPENED somewhere, and the first interval should already know where: `refresh_reveal` above
+	# ran before the director existed, so the claims are pushed once here as well as on every commit.
+	_sync_director_district_claims()
 	run_event_system = _RunEventSystem.new(
 		_RunEventSystem.compute_event_seed(run_seed),
 		_EventLibrary.load_events(),
@@ -503,6 +544,10 @@ func _enter_intermission() -> void:
 		# H4 lookahead each), which is the single most expensive thing an intermission does.
 		RunDiagnostics.crumb("path_preview:ext=%d:w%d" % [path_generator.extension_index, next_wave])
 		var preview_res: Dictionary = path_generator.preview_next_extension(upcoming_boss_wave)
+		# The preview is a SURVEY: mapping its band here is what makes the destination a place the
+		# player can look at before committing to it. Inside the crumb, because mapping walks every
+		# committed lane hex against a reveal disk.
+		refresh_reveal()
 		RunDiagnostics.end_crumb()
 		_log_event("path_preview_generated", {
 			"wave": next_wave,
@@ -1065,6 +1110,102 @@ func _sync_base_footprint() -> void:
 	hex_grid.set_base_hexes(footprint)
 
 
+## Re-maps the ground around everything the player can currently see: every committed lane, the
+## Sanctum's footprint, and the current preview (which is the survey of where the road would go).
+##
+## [RevealField.refresh] is monotone, so calling this more often than strictly needed is harmless —
+## which is why it is called after each growth and after each preview selection rather than being
+## threaded through the path generator. It is PRESENTATION ONLY: nothing in the simulation reads it.
+func refresh_reveal() -> void:
+	if reveal_field == null or path_generator == null or hex_grid == null:
+		return
+	var committed: Array = path_generator.get_all_path_hexes()
+	var ghost: Array = path_generator.ghost_path_hexes
+	var base: Array = hex_grid.get_base_hexes()
+	reveal_field.refresh(committed, ghost, base)
+	_sync_director_district_claims()
+
+
+## Tells the director which district each lane's ground stands in, so its faction rolls are weighted
+## toward the operator of the ground the run has grown into (`ROADMAP.md` §16).
+##
+## Called from [method refresh_reveal], which runs at run start, at every growth commit and at the
+## preview — i.e. exactly the moments the committed ground changes. The director is handed FACTIONS,
+## never districts: what it needs to know is "this lane's ground prefers these two", and the weighting
+## stays the director's own business.
+##
+## Determinism: the claims are a pure function of the committed path, which is a pure function of the
+## seed plus the player's logged commands, so a replay re-derives the identical claims at the identical
+## moment — the interval roll happens at POST_BOSS, after the commit it is weighted by.
+func _sync_director_district_claims() -> void:
+	if director == null or district_map == null or path_generator == null:
+		return
+	var claims: Dictionary = {}
+	for lane_id: int in range(path_generator.get_lane_count()):
+		var lane: Array = path_generator.lanes[lane_id] as Array
+		if lane.is_empty():
+			continue
+		var spawn_hex: Vector2i = lane[lane.size() - 1] as Vector2i
+		var district_id: String = district_map.district_id_at(spawn_hex)
+		if district_id.is_empty():
+			continue
+		claims[lane_id] = {
+			"district": district_id,
+			"operator": district_map.operator_for(district_id),
+			"secondary": district_map.secondary_operator_for(district_id),
+		}
+	director.set_lane_district_claims(claims)
+	_announce_front_district()
+
+
+## Emits [signal front_district_changed] when the MAIN lane's ground has moved to another district. The
+## front is the lane the player is watching, and the one whose budget carries the wave.
+func _announce_front_district() -> void:
+	var front: String = get_front_district_id()
+	if front == front_district_id:
+		return
+	front_district_id = front
+	var b: BiomeData = null
+	if district_map != null:
+		b = district_map.biome_at(get_front_hex())
+	front_district_changed.emit(front, b)
+
+
+## The main lane's spawn end: the hex the run's frontier is at, and the one the front queries read.
+func get_front_hex() -> Vector2i:
+	if path_generator == null or path_generator.lanes.is_empty():
+		return Vector2i.ZERO
+	var lane: Array = path_generator.lanes[0] as Array
+	if lane.is_empty():
+		return Vector2i.ZERO
+	return lane[lane.size() - 1] as Vector2i
+
+
+## The district the run's front (the main lane's spawn end) stands in, or "" when there is none. The
+## identity query the HUD, telemetry and the audio mix ask; the RENDERED ground is
+## `TerrainView.resolve_display_biome_for_hex`, which may wear a neighbour's look at a seam.
+func get_front_district_id() -> String:
+	if district_map == null or path_generator == null or path_generator.lanes.is_empty():
+		return ""
+	var lane: Array = path_generator.lanes[0] as Array
+	if lane.is_empty():
+		return ""
+	return district_map.district_id_at(lane[lane.size() - 1] as Vector2i)
+
+## How much MAPPED ground each district has, as `{ district_id: hex_count }`.
+##
+## The one place a run can answer "which places did I actually visit, and for how long" — telemetry reads
+## it at run end. O(mapped hexes), so it is for reporting moments only, never per frame.
+func get_district_composition() -> Dictionary:
+	var out: Dictionary = {}
+	if district_map == null or reveal_field == null:
+		return out
+	for h: Vector2i in reveal_field.revealed_hexes():
+		var id: String = district_map.district_id_at(h)
+		out[id] = int(out.get(id, 0)) + 1
+	return out
+
+
 ## Validates placement at [param hex] for [param tower_id_or_def] and returns
 ## { "ok": bool, "reason": String, "cost": int }.
 func validate_placement(hex: Vector2i, tower_id_or_def: Variant = null) -> Dictionary:
@@ -1423,6 +1564,9 @@ func request_select_fork_candidate(candidate_index: int) -> bool:
 		"condemned_count": (cand.get("condemned_hexes", []) as Array).size(),
 	})
 	fork_candidate_selected.emit(path_generator.selected_fork_candidate_index, cand)
+	# Switching routes re-surveys: the newly selected candidate's band is now the ground the player is
+	# being shown. Reveal only ever ADDS, so the abandoned route's band stays mapped.
+	refresh_reveal()
 	path_preview_ready.emit(cand)
 	return true
 
@@ -1431,6 +1575,8 @@ func request_select_fork_candidate(candidate_index: int) -> bool:
 ## into that lane's 100% Kill Bounty Pool, and syncs all lanes to TowerSystem.
 func _commit_growth_and_crush() -> Dictionary:
 	var growth_res: Dictionary = path_generator.commit_extension()
+	# Committed ground is mapped ground: the road's arrival is what opens the district it entered.
+	refresh_reveal()
 	var is_fork: bool = bool(growth_res.get("is_fork", false))
 	var lid: int = int(growth_res.get("lane_id", 0))
 	var new_hexes: Array[Vector2i] = []

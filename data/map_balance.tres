@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="MapBalanceData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/map_balance_data.gd" id="1_map_balance"]
+
+[resource]
+script = ExtResource("1_map_balance")
+core_radius = 12
+core_anchor_radius = 2
+lattice_spacing = 14
+site_jitter = 0.28
+reveal_radius = 6
+preview_reveal_radius = 5
+reveal_bound_slack = 2
+core_biome_id = "urban_center"
+seam_mix_percent = 35

@@ -61,6 +61,9 @@ var _cached_playable_rect: Dictionary = {}
 var _playable_rect_sig: Vector4i = Vector4i(-1, -1, -1, -1)
 var _playable_rect_first_hex: Vector2i = Vector2i(999999, 999999)
 var _playable_rect_last_hex: Vector2i = Vector2i(999999, 999999)
+## The reveal revision the cached rect was built at: the mapped ground grows without the path changing
+## shape at the preview step, so the path signature alone would serve a stale rect.
+var _playable_rect_reveal_rev: int = -1
 
 
 func _ready() -> void:
@@ -391,9 +394,16 @@ func _set_ground_position(new_pos: Vector3) -> void:
 	global_position = new_pos
 
 
-## Returns the world-space (x/z) bounds of the playable area — the committed path
-## and any previewed extension — expanded by [member pan_bounds_extra_hexes] to
-## cover the build zone. Returns an empty Dictionary when no path exists yet.
+## Returns the world-space (x/z) bounds of the playable area — the committed path, any previewed
+## extension, and the MAPPED GROUND around them — expanded by [member pan_bounds_extra_hexes] to cover
+## the build zone. Returns an empty Dictionary when no path exists yet.
+##
+## The reveal layer draws far more ground than the path itself (a 6-hex radius against a 3-hex pan
+## margin), so clamping to the path alone hides the outer band the player has just mapped — they can
+## see a district on screen and be unable to scroll to its edge. Following the revealed bounds keeps
+## "what you may look at" and "what exists" the same shape; the reveal's own slack
+## (`MapBalanceData.reveal_bound_slack`) keeps a strip of UNMAPPED ground in reach, so the fog stays a
+## soft edge rather than a wall the camera stops against.
 func _compute_playable_rect() -> Dictionary:
 	var gs: Node = get_node_or_null("/root/GameState")
 	if gs == null:
@@ -401,6 +411,21 @@ func _compute_playable_rect() -> Dictionary:
 	var pgen: PathGenerator = gs.get("path_generator") as PathGenerator
 	if pgen == null or pgen.path_hexes.is_empty():
 		return {}
+	var reveal: RevealField = gs.get("reveal_field") as RevealField
+	var reveal_rev: int = -1
+	var reveal_corners: Array = []
+	if reveal != null:
+		reveal_rev = reveal.revision()
+		var rb: Dictionary = reveal.bounds_with_slack()
+		if not rb.is_empty():
+			var q0: int = int(rb["min_q"])
+			var q1: int = int(rb["max_q"])
+			var r0: int = int(rb["min_r"])
+			var r1: int = int(rb["max_r"])
+			# An axial box is a world parallelogram, so its four corners bound it exactly.
+			reveal_corners = [
+				Vector2i(q0, r0), Vector2i(q1, r0), Vector2i(q0, r1), Vector2i(q1, r1),
+			]
 	var sig := Vector4i(
 		pgen.path_hexes.size(),
 		pgen.get_lane_count(),
@@ -412,11 +437,13 @@ func _compute_playable_rect() -> Dictionary:
 	if (
 		not _cached_playable_rect.is_empty()
 		and sig == _playable_rect_sig
+		and reveal_rev == _playable_rect_reveal_rev
 		and first_h == _playable_rect_first_hex
 		and last_h == _playable_rect_last_hex
 	):
 		return _cached_playable_rect
 	_playable_rect_sig = sig
+	_playable_rect_reveal_rev = reveal_rev
 	_playable_rect_first_hex = first_h
 	_playable_rect_last_hex = last_h
 	var hexes: Array = []
@@ -424,6 +451,7 @@ func _compute_playable_rect() -> Dictionary:
 	hexes.append_array(pgen.ghost_path_hexes)
 	for fc: Dictionary in pgen.fork_candidates:
 		hexes.append_array(fc.get("new_hexes", []) as Array)
+	hexes.append_array(reveal_corners)
 	if hexes.is_empty():
 		_cached_playable_rect = {}
 		return {}

@@ -12,7 +12,10 @@ environment_crossfade_duration = 5.0
 polyphony_attenuation_per_voice_db = 2.5
 global_density_attenuation_per_voice_db = 0.8
 biome_environment_playlists = {
-"urban_center": ["environment_urban", "environment_urban_2", "environment_urban_3"]
+"urban_center": ["environment_urban", "environment_urban_2", "environment_urban_3"],
+"cooling_basin": ["environment_basin_1", "environment_basin_2", "environment_basin_3"],
+"greenbelt": ["environment_greenbelt_1", "environment_greenbelt_2", "environment_greenbelt_3"],
+"write_off_belt": ["environment_belt_1", "environment_belt_2", "environment_belt_3"]
 }
 biome_environment_cues = {
 "urban_center": "environment_urban"
@@ -94,6 +97,96 @@ cues = {
 "max_voices": 1,
 "min_interval": 0.0,
 "path": "res://assets/generated/audio/ambient_urban_center_03.mp3",
+"pitch_max": 1.0,
+"pitch_min": 1.0,
+"volume_db": -14.0
+},
+"environment_basin_1": {
+"active_duration": 22.0,
+"loop": true,
+"max_voices": 1,
+"min_interval": 0.0,
+"path": "res://assets/generated/music/ambient_cooling_basin_01.mp3",
+"pitch_max": 1.0,
+"pitch_min": 1.0,
+"volume_db": -14.0
+},
+"environment_basin_2": {
+"active_duration": 22.0,
+"loop": true,
+"max_voices": 1,
+"min_interval": 0.0,
+"path": "res://assets/generated/music/ambient_cooling_basin_02.mp3",
+"pitch_max": 1.0,
+"pitch_min": 1.0,
+"volume_db": -14.0
+},
+"environment_basin_3": {
+"active_duration": 22.0,
+"loop": true,
+"max_voices": 1,
+"min_interval": 0.0,
+"path": "res://assets/generated/music/ambient_cooling_basin_03.mp3",
+"pitch_max": 1.0,
+"pitch_min": 1.0,
+"volume_db": -14.0
+},
+"environment_greenbelt_1": {
+"active_duration": 22.0,
+"loop": true,
+"max_voices": 1,
+"min_interval": 0.0,
+"path": "res://assets/generated/music/ambient_greenbelt_01.mp3",
+"pitch_max": 1.0,
+"pitch_min": 1.0,
+"volume_db": -14.0
+},
+"environment_greenbelt_2": {
+"active_duration": 22.0,
+"loop": true,
+"max_voices": 1,
+"min_interval": 0.0,
+"path": "res://assets/generated/music/ambient_greenbelt_02.mp3",
+"pitch_max": 1.0,
+"pitch_min": 1.0,
+"volume_db": -14.0
+},
+"environment_greenbelt_3": {
+"active_duration": 22.0,
+"loop": true,
+"max_voices": 1,
+"min_interval": 0.0,
+"path": "res://assets/generated/music/ambient_greenbelt_03.mp3",
+"pitch_max": 1.0,
+"pitch_min": 1.0,
+"volume_db": -14.0
+},
+"environment_belt_1": {
+"active_duration": 22.0,
+"loop": true,
+"max_voices": 1,
+"min_interval": 0.0,
+"path": "res://assets/generated/music/ambient_write_off_belt_01.mp3",
+"pitch_max": 1.0,
+"pitch_min": 1.0,
+"volume_db": -14.0
+},
+"environment_belt_2": {
+"active_duration": 22.0,
+"loop": true,
+"max_voices": 1,
+"min_interval": 0.0,
+"path": "res://assets/generated/music/ambient_write_off_belt_02.mp3",
+"pitch_max": 1.0,
+"pitch_min": 1.0,
+"volume_db": -14.0
+},
+"environment_belt_3": {
+"active_duration": 22.0,
+"loop": true,
+"max_voices": 1,
+"min_interval": 0.0,
+"path": "res://assets/generated/music/ambient_write_off_belt_03.mp3",
 "pitch_max": 1.0,
 "pitch_min": 1.0,
 "volume_db": -14.0

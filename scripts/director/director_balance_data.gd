@@ -264,3 +264,18 @@ func get_max_bonus_levels_for_wave(wave_number: int) -> int:
 @export var fork_readiness_ramp_wave_2: float = FORK_READINESS_RAMP_WAVE_2
 @export var fork_extra_units_per_lane: int = FORK_EXTRA_UNITS_PER_LANE
 @export var fork_secondary_faction_start_wave: int = FORK_SECONDARY_FACTION_START_WAVE
+
+@export_group("District affinity")
+## Weight given to the faction that OPERATES the district the run's front is standing in, when an
+## interval's faction is rolled (`ROADMAP.md` §16).
+##
+## A PREFERENCE, never a lock: the roll is still over every eligible regular faction, so a Basin run can
+## still meet the Syndicate and a run that never leaves the city still meets all four. What the weights
+## change is the odds, so the ground a run grows into reads as somebody's territory — the place and the
+## enemy agree instead of being two unrelated rolls.
+@export var district_operator_weight: float = 3.0
+## Weight for the district's second contractor (a weaker claim than the operator's).
+@export var district_secondary_operator_weight: float = 2.0
+## Weight for every other regular faction while a district is active. Never 0: an exclusion would turn
+## a preference into a lock and make a run's enemies a function of its map.
+@export var district_other_weight: float = 1.0

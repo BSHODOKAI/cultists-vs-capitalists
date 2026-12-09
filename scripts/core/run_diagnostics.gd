@@ -210,8 +210,23 @@ func _context_suffix() -> String:
 		var last_event: Variant = _last_of(gs.get("event_log"))
 		if last_event != null:
 			parts.append("last_event %s" % _event_label(last_event))
+		# Which district the run had grown into. A run that dies silently in a place nobody has seen
+		# yet is a different report from one that dies in the opening city, and this is the only line
+		# that would say so.
+		var front: Variant = _front_district(gs)
+		if front != null and not String(front).is_empty():
+			parts.append("district %s" % String(front))
 	parts.append("mem %.0f MB" % (float(OS.get_static_memory_usage()) / 1048576.0))
 	return " | ".join(parts)
+
+
+## The district the run's front stands in, or null when this run has no district field (a headless
+## harness, or a run recorded before districts existed) — null so the caller omits the field rather than
+## reporting an empty place.
+func _front_district(gs: Node) -> Variant:
+	if not gs.has_method("get_front_district_id"):
+		return null
+	return gs.call("get_front_district_id")
 
 
 ## Size of any container a system happens to use (Array, Dictionary, Packed*), or -1 for

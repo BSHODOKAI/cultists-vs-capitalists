@@ -9,6 +9,7 @@ const _AudioCueSystem = preload("res://scripts/audio/audio_cue_system.gd")
 const _AudioSettings = preload("res://scripts/audio/audio_settings.gd")
 const _SoundManager = preload("res://scripts/audio/sound_manager.gd")
 const _EventLibrary = preload("res://scripts/events/event_library.gd")
+const _BiomeLibrary = preload("res://scripts/world/biome_library.gd")
 
 
 # --- Test 1: Resource & Stream Validation ------------------------------------
@@ -268,6 +269,10 @@ func test_05_sound_manager_in_main_scene_and_urban_environment_loop() -> void:
 		bal != null and bal.get_environment_playlist_for_biome("urban_center").size() == 3,
 		"urban_center biome must define a 3-movement crossfading ambience playlist"
 	)
+	assert(
+		bal != null and bal.get_environment_playlist_for_biome("urban_center").size() >= 3,
+		"the ambient score is a PLAYLIST: fewer than 3 movements cannot crossfade"
+	)
 
 	# Trigger construction & upgrade via GameState and verify SoundManager logs the cues
 	var gs: Node = get_node_or_null("/root/GameState")
@@ -487,3 +492,35 @@ func test_08_biome_ambience_crossfades_between_playlist_tracks() -> void:
 
 	remove_child(sm)
 	sm.free()
+
+
+## EVERY registered district must ship its own movements. A district that fell back to the city's bed
+## would make the one transition the player is meant to HEAR arrive silently — the map would change and
+## the sound would not. This is the guard for the ambience half of `ROADMAP.md` §16.
+func test_10_every_district_has_its_own_ambient_movements() -> void:
+	var bal: AudioBalanceData = load(_AudioBalance.DEFAULT_RESOURCE_PATH) as AudioBalanceData
+	assert(bal != null, "The shipped audio balance must load")
+	var biomes: Array[BiomeData] = _BiomeLibrary.load_biomes()
+	assert(biomes.size() >= 4, "the district catalogue must hold several places (got %d)" % biomes.size())
+	for b: BiomeData in biomes:
+		var playlist: Array = bal.get_environment_playlist_for_biome(b.id)
+		assert(playlist.size() >= 3,
+			"district '%s' must define a 3-movement ambience playlist (got %d)" % [b.id, playlist.size()])
+		for entry: Variant in playlist:
+			var cue_id: String = String(entry)
+			var cfg: Dictionary = bal.get_cue_config(cue_id)
+			assert(not cfg.is_empty(),
+				"district '%s' names cue '%s', which is not configured" % [b.id, cue_id])
+			var path: String = String(cfg.get("path", ""))
+			assert(not path.is_empty() and ResourceLoader.exists(path),
+				"district '%s' cue '%s' points at a missing file: %s" % [b.id, cue_id, path])
+			assert(bool(cfg.get("loop", false)),
+				"district '%s' cue '%s' must be a seamless loop for the bed to crossfade" % [b.id, cue_id])
+		# Two districts sharing a movement would undo the point of per-district scores.
+		for other: BiomeData in biomes:
+			if other.id == b.id:
+				continue
+			var other_list: Array = bal.get_environment_playlist_for_biome(other.id)
+			for entry2: Variant in playlist:
+				assert(not other_list.has(entry2),
+					"districts '%s' and '%s' share the movement '%s'" % [b.id, other.id, String(entry2)])

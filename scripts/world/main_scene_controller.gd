@@ -12,6 +12,7 @@ const _HexMath = preload("res://scripts/core/hex_math.gd")
 const _TowerFactory = preload("res://scripts/world/tower_factory.gd")
 const _EnemyVisualPool = preload("res://scripts/world/enemy_visual_pool.gd")
 const _SoundManager = preload("res://scripts/audio/sound_manager.gd")
+const _PlaceholderModels = preload("res://scripts/world/placeholder_models.gd")
 
 @onready var game_world: Node3D = $GameWorld
 @onready var terrain_view: TerrainView = $GameWorld/TerrainView
@@ -379,6 +380,42 @@ func _on_state_changed(old_state: int, new_state: int) -> void:
 		if effects_view != null:
 			effects_view.clear_all()
 		_rebuild_world_views()
+	# 1 == RunState.INTERMISSION. The roster is locked at the END of `_enter_intermission`, which emits the
+	# state change FIRST, so the warm-up runs deferred — by then the roster it reads is the real one.
+	if new_state == 1:
+		call_deferred("_prewarm_roster_unit_models")
+
+
+## Builds the placeholder mesh of every unit the LOCKED roster will spawn, during the intermission.
+##
+## Enemy meshes are built lazily on first request, inside the frame the first unit of that type spawns —
+## measured at ~10 ms each, which made a four-type wave start a 60-67 ms frame. Warming them here costs the
+## same total work at a moment when nothing is moving, and it is bounded per (unit type, faction colour):
+## a later wave of a faction already seen is fully cached, so this is a first-contact cost, not a per-wave
+## one. The boss is warmed too — it is bought outside the budget, so it is not in `entries`.
+func _prewarm_roster_unit_models() -> void:
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs == null:
+		return
+	var roster: WaveRoster = gs.get("locked_roster") as WaveRoster
+	if roster == null:
+		return
+	var theme: VisualThemeData = theme_data if theme_data != null else load("res://data/visual_theme.tres") as VisualThemeData
+	if theme == null:
+		return
+	var faction_by_unit: Dictionary = {}
+	for entry: Dictionary in roster.entries:
+		faction_by_unit[String(entry.get("unit_id", ""))] = String(entry.get("faction", ""))
+	var warmed: Dictionary = {}
+	for scheduled: Dictionary in roster.spawn_schedule:
+		var unit_id: String = String(scheduled.get("unit_id", ""))
+		if unit_id.is_empty() or warmed.has(unit_id):
+			continue
+		warmed[unit_id] = true
+		var faction: String = String(faction_by_unit.get(unit_id, roster.active_faction))
+		_PlaceholderModels.get_unit_mesh(unit_id, theme.get_faction_color(faction))
+	if roster.is_boss_wave and not roster.boss_id.is_empty():
+		_PlaceholderModels.get_unit_mesh(roster.boss_id, theme.get_faction_color(roster.active_faction))
 
 
 func _rebuild_world_views() -> void:

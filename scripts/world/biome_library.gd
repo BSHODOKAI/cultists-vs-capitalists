@@ -1,7 +1,13 @@
 ## BiomeLibrary
 ##
-## Central catalog loader for map biomes. Currently ships with the "urban_center"
-## biome while providing the framework for additional biomes in future milestones.
+## Central catalog loader for map biomes. `urban_center` is the core and the default; the other three
+## are the districts a run grows into, and each is a place with its own palette, operator and — once
+## their authored tile kits land — its own architecture (see `ROADMAP.md` §16).
+##
+## They currently reuse `urban_center`'s archetype IDS, so their ground is drawn from the urban kit in
+## their own palette. That is deliberate and temporary: the ids are the seam between "which district is
+## this" and "what is built here", and changing that seam later is a data-only change. What it means
+## TODAY is that two districts look distinct by colour and identical by silhouette.
 class_name BiomeLibrary
 extends RefCounted
 
@@ -9,6 +15,9 @@ const DEFAULT_BIOME_ID: String = "urban_center"
 
 const BIOME_PATHS: Array[String] = [
 	"res://data/biomes/urban_center.tres",
+	"res://data/biomes/cooling_basin.tres",
+	"res://data/biomes/greenbelt.tres",
+	"res://data/biomes/write_off_belt.tres",
 ]
 
 

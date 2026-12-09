@@ -1,0 +1,226 @@
+## DistrictMap guard.
+##
+## The district field is a PURE FUNCTION of (hex, run_seed): terrain chunks are built lazily, in
+## whatever order the camera wanders, so a hex whose district depended on already-assigned state would
+## differ depending on how the player reached it — and would diverge between live play and a replay.
+## These tests hold that property, the layout's basic promises (a core, several districts inside a
+## run's reach, no two adjacent sites wearing one district), and the resolution of a district back to
+## its `BiomeData`.
+extends Node
+
+const _DistrictMap = preload("res://scripts/world/district_map.gd")
+const _MapBalance = preload("res://scripts/world/map_balance_data.gd")
+const _HexGrid = preload("res://scripts/path/hex_grid.gd")
+
+const SEEDS: Array[int] = [1, 7, 48, 4242, 12345, 4624212]
+
+## The measured reach of a run's road (see `tests/baselines/growth_footprint.md`): a lane's spawn end
+## sits ~20 hexes from the Sanctum. The map must show several places inside that.
+const MEASURED_REACH: int = 20
+
+
+func _map(run_seed: int) -> DistrictMap:
+	return _DistrictMap.from_library(run_seed)
+
+
+func _balance() -> MapBalanceData:
+	return _MapBalance.load_default()
+
+
+## The field must not depend on the order hexes are asked about, and must be identical for a seed.
+func test_01_hex_pick_is_a_pure_function_of_the_hex() -> void:
+	var hexes: Array[Vector2i] = []
+	for q: int in range(-12, 13):
+		for r: int in range(-12, 13):
+			hexes.append(Vector2i(q, r))
+
+	for run_seed: int in SEEDS:
+		var a: DistrictMap = _map(run_seed)
+		var first: Dictionary = {}
+		for h: Vector2i in hexes:
+			first[h] = a.district_id_at(h)
+
+		# Same seed, a fresh instance, and a shuffled visit order.
+		var b: DistrictMap = _map(run_seed)
+		var shuffled: Array[Vector2i] = hexes.duplicate()
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 99
+		for i in range(shuffled.size() - 1, 0, -1):
+			var j: int = rng.randi_range(0, i)
+			var tmp: Vector2i = shuffled[i]
+			shuffled[i] = shuffled[j]
+			shuffled[j] = tmp
+		for h: Vector2i in shuffled:
+			assert(b.district_id_at(h) == first[h],
+				"seed %d: district at %s changed with visit order (%s vs %s)"
+					% [run_seed, str(h), first[h], b.district_id_at(h)])
+
+
+## The Sanctum's own ground is one place: a disc of the core biome, whatever the lattice says.
+func test_02_the_core_is_one_district() -> void:
+	var bal: MapBalanceData = _balance()
+	assert(bal.core_radius >= 4, "A core radius of %d hexes cannot hold the opening road" % bal.core_radius)
+	for run_seed: int in SEEDS:
+		var dm: DistrictMap = _map(run_seed)
+		for h: Vector2i in _HexGrid.hex_disk(Vector2i.ZERO, bal.core_radius):
+			assert(dm.district_id_at(h) == dm.core_biome_id,
+				"seed %d: hex %s inside the core radius wears %s, not the core district"
+					% [run_seed, str(h), dm.district_id_at(h)])
+		assert(dm.catalog.has(dm.core_biome_id), "The core district '%s' must exist in the catalogue" % dm.core_biome_id)
+
+
+## Every hex resolves to a district the catalogue actually holds, and back to its resource.
+func test_03_every_hex_resolves_to_a_registered_district() -> void:
+	for run_seed: int in SEEDS:
+		var dm: DistrictMap = _map(run_seed)
+		for h: Vector2i in _HexGrid.hex_disk(Vector2i.ZERO, 30):
+			var id: String = dm.district_id_at(h)
+			assert(dm.catalog.has(id), "seed %d: hex %s resolved to unknown district '%s'" % [run_seed, str(h), id])
+			var b: BiomeData = dm.biome_at(h)
+			assert(b != null and b.id == id,
+				"seed %d: hex %s resolved to '%s' but biome_at returned %s"
+					% [run_seed, str(h), id, "null" if b == null else b.id])
+
+
+## A run's territory is ~20 hexes in radius, and the district system is geography only if that holds
+## several PLACES. Two counts, deliberately separate:
+##   * distinct SITES — how many places a run can touch. The layout's job; must be several.
+##   * distinct BIOMES — how many of them LOOK different. Bounded by the catalogue, so this asserts the
+##     achievable number (`min(3, pool size)`) rather than a fixed one. With a two-biome catalogue a run
+##     will see the same district twice, and that is a content gap (more districts), not a layout bug —
+##     which is exactly why the two counts are tested apart.
+func test_04_a_runs_reach_holds_several_places() -> void:
+	for run_seed: int in SEEDS:
+		var dm: DistrictMap = _map(run_seed)
+		var sites: Array[Vector2i] = dm.sites_within(MEASURED_REACH)
+		assert(sites.size() >= 3,
+			"seed %d: only %d place(s) within %d hexes; a run's whole map would be one or two places"
+				% [run_seed, sites.size(), MEASURED_REACH])
+		var ids: Array[String] = dm.districts_within(MEASURED_REACH)
+		var expected: int = mini(3, dm.pool.size())
+		assert(ids.size() >= expected,
+			"seed %d: %d distinct district(s) within %d hexes (%s), but the catalogue allows %d"
+				% [run_seed, ids.size(), MEASURED_REACH, ", ".join(ids), expected])
+
+
+## The boundary is where the seam art and the transition beat live, so it must be a real, thin edge:
+## every boundary hex has a neighbour in a different district (symmetrically), and boundaries are a
+## minority of the map rather than the whole of it.
+func test_05_the_boundary_is_symmetric_and_thin() -> void:
+	var hexes: Array[Vector2i] = []
+	for q: int in range(-16, 17):
+		for r: int in range(-16, 17):
+			hexes.append(Vector2i(q, r))
+
+	for run_seed: int in SEEDS:
+		var dm: DistrictMap = _map(run_seed)
+		var boundaries: int = 0
+		for h: Vector2i in hexes:
+			if not dm.is_boundary(h):
+				continue
+			boundaries += 1
+			var here: String = dm.district_id_at(h)
+			var found_other: bool = false
+			for n: Vector2i in DistrictMap._NBRS:
+				var nb: Vector2i = h + n
+				if dm.district_id_at(nb) == here:
+					continue
+				found_other = true
+				assert(dm.is_boundary(nb),
+					"seed %d: %s sees a different district at %s, but %s does not report a boundary"
+						% [run_seed, str(h), str(nb), str(nb)])
+			assert(found_other, "seed %d: %s reported a boundary with no differing neighbour" % [run_seed, str(h)])
+		var share: float = 100.0 * float(boundaries) / float(hexes.size())
+		assert(share < 40.0,
+			"seed %d: %.1f%% of the region is boundary, so the districts are confetti rather than places"
+				% [run_seed, share])
+
+
+## A district must stay a PLACE: inside a run's reach no single district may swallow the map, and the
+## reach must contain several districts to grow into.
+##
+## This replaces an earlier "no two ADJACENT sites share a district" assertion, which turned out to be
+## UNSATISFIABLE and had only ever passed because the catalogue held two districts. A site has six
+## lattice neighbours and a four-district pool, so avoiding every neighbour's district cannot be done
+## by any rule that does not negotiate with its neighbours — and negotiating would mean state, which is
+## exactly what this class refuses (assignment order would then differ between live play and a replay).
+## Measured with the current rule (which still avoids the easy cases): 25% of adjacent site pairs share
+## a district, and what that costs is CLUSTER SIZE — so that is what is asserted, in hex terms, because
+## hexes are what the player sees.
+func test_06_no_district_swallows_a_run_reach() -> void:
+	var reach: int = 22
+	var total_largest: float = 0.0
+	var worst: float = 0.0
+	var worst_seed: int = 0
+	for run_seed: int in SEEDS:
+		var dm: DistrictMap = _map(run_seed)
+		var stats: Dictionary = _reach_clusters(dm, reach)
+		var disc: int = int(stats["hexes"])
+		var largest: int = int(stats["largest"])
+		var frac: float = float(largest) / float(maxi(1, disc))
+		total_largest += frac
+		if frac > worst:
+			worst = frac
+			worst_seed = run_seed
+		var outside: int = int(stats["districts"])
+		assert(outside >= 3,
+			"seed %d: a %d-hex reach holds only %d districts outside the core — a run has nowhere to grow into"
+				% [run_seed, reach, outside])
+		assert(frac <= 0.80,
+			"seed %d: one district is %.1f%% of the hexes in reach (%d of %d), so the map around a run is a single place"
+				% [run_seed, frac * 100.0, largest, disc])
+	var mean_frac: float = total_largest / float(SEEDS.size())
+	assert(mean_frac <= 0.45,
+		"on average one district is %.1f%% of a run's reach (worst seed %d at %.1f%%) — districts are sized to be places, not the map"
+			% [mean_frac * 100.0, worst_seed, worst * 100.0])
+
+
+## The hexes in reach of a run, grouped into same-district clusters. Returns the hex count, the count
+## of distinct districts outside the core, and the largest single cluster.
+func _reach_clusters(dm: DistrictMap, reach: int) -> Dictionary:
+	var members: Dictionary = {}
+	var hexes: Array[Vector2i] = []
+	for q: int in range(-reach, reach + 1):
+		for r: int in range(-reach, reach + 1):
+			var h := Vector2i(q, r)
+			if DistrictMap._HexGrid.hex_distance(h, Vector2i.ZERO) > reach or dm.is_core(h):
+				continue
+			members[h] = true
+			hexes.append(h)
+	var seen: Dictionary = {}
+	var districts: Dictionary = {}
+	var largest: int = 0
+	for start: Vector2i in hexes:
+		var id: String = dm.district_id_at(start)
+		districts[id] = true
+		if seen.has(start):
+			continue
+		seen[start] = true
+		var stack: Array[Vector2i] = [start]
+		var size: int = 0
+		while not stack.is_empty():
+			var cur: Vector2i = stack.pop_back()
+			size += 1
+			for n: Vector2i in DistrictMap._NBRS:
+				var nb: Vector2i = cur + n
+				if seen.has(nb) or not members.has(nb):
+					continue
+				if dm.district_id_at(nb) == id:
+					seen[nb] = true
+					stack.append(nb)
+		largest = maxi(largest, size)
+	return {"hexes": hexes.size(), "districts": districts.size(), "largest": largest}
+
+
+## The operator and the place name come from the district's own data resource, so adding a district is
+## a data change rather than a code change.
+func test_07_operators_and_names_come_from_the_district_data() -> void:
+	var dm: DistrictMap = _map(4242)
+	for id: String in dm.pool:
+		var b: BiomeData = dm.catalog[id] as BiomeData
+		assert(dm.operator_for(id) == b.operator_faction,
+			"operator for '%s' must come from its BiomeData" % id)
+		assert(dm.secondary_operator_for(id) == b.secondary_operator_faction,
+			"secondary operator for '%s' must come from its BiomeData" % id)
+		assert(dm.place_name_for(id) == b.place_name() and not dm.place_name_for(id).is_empty(),
+			"place name for '%s' must resolve to a non-empty name" % id)

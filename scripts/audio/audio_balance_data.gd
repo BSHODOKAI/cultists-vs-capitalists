@@ -33,6 +33,17 @@ const CUE_BOSS_SPECIAL_ABILITY: String = "boss_special_ability"
 const CUE_ENVIRONMENT_URBAN: String = "environment_urban"
 const CUE_ENVIRONMENT_URBAN_2: String = "environment_urban_2"
 const CUE_ENVIRONMENT_URBAN_3: String = "environment_urban_3"
+## District ambience movements. Three per district, crossfading within the district, in the same register
+## as the city's set: the SCORE for the ground a run has grown into (`ROADMAP.md` §16).
+const CUE_ENVIRONMENT_BASIN_1: String = "environment_basin_1"
+const CUE_ENVIRONMENT_BASIN_2: String = "environment_basin_2"
+const CUE_ENVIRONMENT_BASIN_3: String = "environment_basin_3"
+const CUE_ENVIRONMENT_GREENBELT_1: String = "environment_greenbelt_1"
+const CUE_ENVIRONMENT_GREENBELT_2: String = "environment_greenbelt_2"
+const CUE_ENVIRONMENT_GREENBELT_3: String = "environment_greenbelt_3"
+const CUE_ENVIRONMENT_BELT_1: String = "environment_belt_1"
+const CUE_ENVIRONMENT_BELT_2: String = "environment_belt_2"
+const CUE_ENVIRONMENT_BELT_3: String = "environment_belt_3"
 
 # --- Additional Discovered Gameplay & UI Cues --------------------------------
 const CUE_WAVE_STARTED: String = "wave_started"
@@ -87,8 +98,14 @@ const DEFAULT_RESOURCE_PATH: String = "res://data/audio_balance.tres"
 
 ## Biome ID -> ordered list of environment cue IDs played back-to-back as a
 ## crossfading playlist (the ambient score for that biome).
+##
+## EVERY registered district needs one: a district that fell back to the city's bed would make the one
+## transition the player is meant to FEEL arrive silently, and `test_audio_system.gd` now asserts it.
 @export var biome_environment_playlists: Dictionary = {
 	"urban_center": [CUE_ENVIRONMENT_URBAN, CUE_ENVIRONMENT_URBAN_2, CUE_ENVIRONMENT_URBAN_3],
+	"cooling_basin": [CUE_ENVIRONMENT_BASIN_1, CUE_ENVIRONMENT_BASIN_2, CUE_ENVIRONMENT_BASIN_3],
+	"greenbelt": [CUE_ENVIRONMENT_GREENBELT_1, CUE_ENVIRONMENT_GREENBELT_2, CUE_ENVIRONMENT_GREENBELT_3],
+	"write_off_belt": [CUE_ENVIRONMENT_BELT_1, CUE_ENVIRONMENT_BELT_2, CUE_ENVIRONMENT_BELT_3],
 }
 
 ## Biome ID -> single environment cue ID mapping (legacy/fallback when a biome
@@ -408,6 +425,101 @@ static func build_default_cues() -> Dictionary:
 		},
 		CUE_ENVIRONMENT_URBAN_3: {
 			"path": "res://assets/generated/audio/ambient_urban_center_03.mp3",
+			"volume_db": -14.0,
+			"min_interval": 0.0,
+			"max_voices": 1,
+			"pitch_min": 1.0,
+			"pitch_max": 1.0,
+			"active_duration": 22.0,
+			"loop": true,
+		},
+
+		# 11a. District Scores — one movement set per district, generated in the same register as the
+		# city's (slow analog pads, sub-bass drone, a faint liturgical bleed) so that crossing a seam
+		# changes the place without changing the world. The district the run's FRONT stands in selects the
+		# playlist (`SoundManager.play_environment_for_biome`), and the crossfade is the transition.
+		CUE_ENVIRONMENT_BASIN_1: {
+			"path": "res://assets/generated/music/ambient_cooling_basin_01.mp3",
+			"volume_db": -14.0,
+			"min_interval": 0.0,
+			"max_voices": 1,
+			"pitch_min": 1.0,
+			"pitch_max": 1.0,
+			"active_duration": 22.0,
+			"loop": true,
+		},
+		CUE_ENVIRONMENT_BASIN_2: {
+			"path": "res://assets/generated/music/ambient_cooling_basin_02.mp3",
+			"volume_db": -14.0,
+			"min_interval": 0.0,
+			"max_voices": 1,
+			"pitch_min": 1.0,
+			"pitch_max": 1.0,
+			"active_duration": 22.0,
+			"loop": true,
+		},
+		CUE_ENVIRONMENT_BASIN_3: {
+			"path": "res://assets/generated/music/ambient_cooling_basin_03.mp3",
+			"volume_db": -14.0,
+			"min_interval": 0.0,
+			"max_voices": 1,
+			"pitch_min": 1.0,
+			"pitch_max": 1.0,
+			"active_duration": 22.0,
+			"loop": true,
+		},
+		CUE_ENVIRONMENT_GREENBELT_1: {
+			"path": "res://assets/generated/music/ambient_greenbelt_01.mp3",
+			"volume_db": -14.0,
+			"min_interval": 0.0,
+			"max_voices": 1,
+			"pitch_min": 1.0,
+			"pitch_max": 1.0,
+			"active_duration": 22.0,
+			"loop": true,
+		},
+		CUE_ENVIRONMENT_GREENBELT_2: {
+			"path": "res://assets/generated/music/ambient_greenbelt_02.mp3",
+			"volume_db": -14.0,
+			"min_interval": 0.0,
+			"max_voices": 1,
+			"pitch_min": 1.0,
+			"pitch_max": 1.0,
+			"active_duration": 22.0,
+			"loop": true,
+		},
+		CUE_ENVIRONMENT_GREENBELT_3: {
+			"path": "res://assets/generated/music/ambient_greenbelt_03.mp3",
+			"volume_db": -14.0,
+			"min_interval": 0.0,
+			"max_voices": 1,
+			"pitch_min": 1.0,
+			"pitch_max": 1.0,
+			"active_duration": 22.0,
+			"loop": true,
+		},
+		CUE_ENVIRONMENT_BELT_1: {
+			"path": "res://assets/generated/music/ambient_write_off_belt_01.mp3",
+			"volume_db": -14.0,
+			"min_interval": 0.0,
+			"max_voices": 1,
+			"pitch_min": 1.0,
+			"pitch_max": 1.0,
+			"active_duration": 22.0,
+			"loop": true,
+		},
+		CUE_ENVIRONMENT_BELT_2: {
+			"path": "res://assets/generated/music/ambient_write_off_belt_02.mp3",
+			"volume_db": -14.0,
+			"min_interval": 0.0,
+			"max_voices": 1,
+			"pitch_min": 1.0,
+			"pitch_max": 1.0,
+			"active_duration": 22.0,
+			"loop": true,
+		},
+		CUE_ENVIRONMENT_BELT_3: {
+			"path": "res://assets/generated/music/ambient_write_off_belt_03.mp3",
 			"volume_db": -14.0,
 			"min_interval": 0.0,
 			"max_voices": 1,

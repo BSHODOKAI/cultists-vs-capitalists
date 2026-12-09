@@ -285,8 +285,38 @@ func _on_wave_strategy_evaluated(wave_number: int, digest: Dictionary) -> void:
 		"counter_abilities_fired": int(digest.get("counter_abilities_fired", 0)),
 		"intermission_churn_ratio": float(digest.get("intermission_churn_ratio", 0.0)),
 		"strategy_flags": digest.get("strategy_flags", []),
+		# The ground the wave happened on. `district` is where the run's front stood at wave end, and
+		# `district_operator` is the faction that ground prefers — so a run's faction history can be read
+		# against the ground it was fought over rather than inferred from the map afterwards.
+		"district": _front_district_id(),
+		"district_operator": _front_district_operator(),
 		"debug_tainted": bool(_gs.get("debug_tainted")),
 	})
+
+
+## The district the run's front is standing in, as `GameState` resolves it ("" when this run has no
+## district field — a headless harness, or a replay of a run recorded before districts existed).
+func _front_district_id() -> String:
+	if _gs == null or not _gs.has_method("get_front_district_id"):
+		return ""
+	return String(_gs.call("get_front_district_id"))
+
+
+## The faction that ground prefers — the same claim the director weighted its faction roll by, so a
+## wave's faction can be read against the ground rather than assumed from it.
+func _front_district_operator() -> String:
+	var dir: WaveDirector = _gs.get("director") as WaveDirector if _gs != null else null
+	if dir == null:
+		return ""
+	return dir.lane_operator(0)
+
+
+## How much MAPPED ground each district had at the end of the run, `{ district_id: hex_count }`, or `{}`
+## when the run had no district field (a headless harness, or a replay recorded before districts).
+func _district_composition() -> Dictionary:
+	if _gs == null or not _gs.has_method("get_district_composition"):
+		return {}
+	return _gs.call("get_district_composition") as Dictionary
 
 
 func _on_boss_killed(wave_number: int) -> void:
@@ -381,6 +411,11 @@ func finalize_active_run(outcome: String, report: LossReport = null) -> String:
 		"reckonings": reckonings_triggered,
 		"debug_tainted": bool(_gs.get("debug_tainted")),
 		"tower_counts_by_type": counts_by_type,
+		# Which places the run actually reached, and how much of the map each one was. `district` on each
+		# wave says where the front stood; this says what the run's world ended up made of, so a run's
+		# faction and difficulty history can be read against the ground it happened on.
+		"district_composition": _district_composition(),
+		"front_district": _front_district_id(),
 		"damage_last_10s": dmg_10s,
 		"dominant_strategies": fb.get("dominant_strategies", []),
 		"strategy_scores": fb.get("strategy_scores", {}),

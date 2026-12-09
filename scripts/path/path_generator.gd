@@ -103,6 +103,18 @@ var condemn_max_hexes: int = _C.CONDEMN_MAX_HEXES
 var score_condemn_penalty_per_hex: float = _C.SCORE_CONDEMN_PENALTY_PER_HEX
 var forks_enabled: bool = true
 
+## The run's district field (which biome each hex belongs to), or null. Injected by `GameState`.
+##
+## A NULL map means EVERYTHING below contributes zero, which is what keeps the headless balance
+## harnesses, the `DirectorSimulator` and the path tests running the exact physics they always did:
+## the bias only exists in a real run.
+var district_map: DistrictMap = null
+## A/B lever for the district bias, so an experiment can compare identical seeds with it on and off
+## (`tests/test_district_growth_bias.gd`). Ignored when [member district_map] is null.
+var district_bias_enabled: bool = true
+## Districts a lane's spawn end has already ended up in. See [constant PathConstants.SCORE_DISTRICT_NEW_GROUND].
+var _visited_districts: Dictionary = {}
+
 ## Logs of fallback relaxations and errors for diagnostics and tests.
 var relaxation_logs: Array[String] = []
 var error_logs: Array[String] = []
@@ -180,6 +192,10 @@ func generate_initial_path(base_hex: Vector2i = Vector2i.ZERO, initial_length: i
 	extension_index = 1
 	# The floor every lane must reach: the length of the path the run started with.
 	initial_path_length = path_hexes.size()
+	# The run starts INSIDE the core district, so that district is already "visited" (see
+	# [member _visited_districts]) and the bias's first reward is for leaving it.
+	_visited_districts.clear()
+	_note_frontier_districts([])
 	return path_hexes.duplicate()
 
 
@@ -209,6 +225,7 @@ func _reset_state() -> void:
 	_previous_turn_sequences.clear()
 	_pending_preview_result.clear()
 	_growth_committed_for_wave.clear()
+	_visited_districts.clear()
 	initial_path_length = 0
 	_search_ignores_obstacles = false
 	grid.clear_reserved_hexes()
@@ -1457,7 +1474,39 @@ func _score_candidate(cand: Dictionary) -> float:
 	if dist_from_center > max_drift:
 		score -= (dist_from_center - max_drift) * _C.SCORE_DRIFT_PENALTY_PER_HEX
 
+	# 5. District bias: the road follows the city out. Landing in a district this lane has never been
+	#    in is progress; returning to one it has is indecision. Both are SOFT — every H1-H5 rule has
+	#    already accepted this route before it is scored, so the bias can only reorder valid choices.
+	score += _district_bias_score(new_hexes, old_spawn)
+
 	return score
+
+
+## The district term of [method _score_candidate]. Returns 0.0 when there is no district map, which is
+## the case in every headless harness and test that does not explicitly inject one.
+##
+## Scored on the ARRIVAL (the spawn end) only. A per-hex term was tried and removed: it rewarded skimming
+## a seam — plenty of "fresh" hexes with the spawn end still inside — which cost overlap corridors and
+## sometimes delayed the crossing outright. See [constant PathConstants.SCORE_DISTRICT_NEW_GROUND].
+func _district_bias_score(new_hexes: Array[Vector2i], old_spawn: Vector2i) -> float:
+	if district_map == null or not district_bias_enabled or new_hexes.is_empty():
+		return 0.0
+	var home: String = _district_id_at(old_spawn)
+	if home.is_empty():
+		return 0.0
+	var arrival: String = _district_id_at(new_hexes[new_hexes.size() - 1])
+	if arrival.is_empty() or arrival == home:
+		return 0.0
+	if _visited_districts.has(arrival):
+		return -_C.SCORE_DISTRICT_REVISIT_PENALTY
+	return _C.SCORE_DISTRICT_NEW_GROUND
+
+
+## The district at [param hex]: "" when this run has no district map.
+func _district_id_at(hex: Vector2i) -> String:
+	if district_map == null:
+		return ""
+	return district_map.district_id_at(hex)
 
 
 func _bounding_center() -> Vector2:
@@ -2121,8 +2170,31 @@ func commit_extension() -> Dictionary:
 			committed_overlaps.append(oh)
 	result["overlap_hexes"] = committed_overlaps
 
+	# The frontier's district is "visited" once a growth ends there: the district bias rewards ground
+	# the road has never reached, and refuses to reward stepping back into a place it has.
+	_note_frontier_districts(new_hexes)
+
 	path_extended.emit(result)
 	return result
+
+
+## Records the districts the FRONTIER now occupies — lane 0's spawn end, plus the committed
+## extension's own spawn end when it is a fork lane (a fork branches near home and extends outward, so
+## its spawn end is a different place entirely).
+##
+## A no-op without a district map, which is what every headless harness and path test runs without.
+func _note_frontier_districts(new_hexes: Array[Vector2i]) -> void:
+	if district_map == null:
+		return
+	var frontier: Array[Vector2i] = []
+	if not path_hexes.is_empty():
+		frontier.append(path_hexes[path_hexes.size() - 1])
+	if not new_hexes.is_empty():
+		frontier.append(new_hexes[new_hexes.size() - 1])
+	for h: Vector2i in frontier:
+		var id: String = _district_id_at(h)
+		if not id.is_empty():
+			_visited_districts[id] = true
 
 
 func _update_preview_reservations_and_overlaps() -> void:

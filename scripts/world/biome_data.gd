@@ -11,6 +11,17 @@ extends Resource
 @export var display_name: String = "Urban Center"
 @export_multiline var description: String = "Dense corporate metropolis of glass skyscrapers, neon-lit commercial avenues, industrial warehouses, tenement blocks, and paved street intersections."
 
+@export_group("District identity")
+## Short name for places where the display name is too long for the space — the Intel line that names
+## where a previewed road leads (`COOLING BASIN - SKYLINE FREIGHT CORRIDOR`). Falls back to the
+## display name when empty.
+@export var short_name: String = ""
+## The corporate operator whose land this is: the faction a run is likelier to meet on this ground
+## (a PREFERENCE in the director's roll, never a lock — `ROADMAP.md` §16).
+@export var operator_faction: String = ""
+## A second contractor with a weaker claim, used as the middle weight in the same roll.
+@export var secondary_operator_faction: String = ""
+
 @export_group("Palette")
 @export var street_asphalt_color: Color = Color(0.15, 0.16, 0.20, 1.0)
 @export var sidewalk_curb_color: Color = Color(0.30, 0.33, 0.38, 1.0)
@@ -46,6 +57,11 @@ extends Resource
 	"street_lot_plaza",
 	"street_lot_utility",
 ])
+
+
+## The name to show where the display name does not fit (see [member short_name]).
+func place_name() -> String:
+	return short_name if not short_name.is_empty() else display_name
 
 
 ## Deterministic 32-bit positive hash for a hex coordinate + salt.
@@ -97,6 +113,22 @@ func pick_street_lot_variant(run_seed: int, hex: Vector2i) -> String:
 ## Salt the pair rule hashes with, kept clear of the per-list variant salts.
 const _PAIR_RANK_SALT := 7717
 
+## The shortest variant list the spread rule can guarantee "never a run of three" for: three
+## variants run a proper colouring that no two neighbours share, and a FOURTH lets a deliberate
+## pair exist (it is the reserved variant). Below three the guarantee is impossible — a hex grid
+## contains triangles, so it has no 2-colouring at all — and a biome shipping such a list reads as
+## one tile stamped over and over. `test_biome_tile_spread.gd` asserts every registered biome meets
+## this, so a thin list is caught rather than tolerated.
+const MIN_SPREAD_VARIANT_COUNT: int = 3
+
+
+## True when [param list] is long enough for the spread rule to hold (see
+## [constant MIN_SPREAD_VARIANT_COUNT]). Static and pure, so a test or a biome validator can call it
+## without instantiating anything; the pickers themselves still work below this, they simply cannot
+## promise the spacing.
+static func variant_list_is_spreadable(list: PackedStringArray) -> bool:
+	return list.size() >= MIN_SPREAD_VARIANT_COUNT
+
 
 ## Deterministic variant index that allows identical tiles to touch, but only ever in PAIRS.
 ##
@@ -139,6 +171,13 @@ static func pick_constrained_variant(run_seed: int, hex: Vector2i, count: int, s
 	# make two neighbours collide.
 	var cls: int = posmod(hex.x - hex.y, 3)
 	var shift: int = hash_hex(run_seed, Vector2i.ZERO, salt) % 3
+	if count == 2:
+		# The colouring's class is 0..2 and a two-entry list has no index 2, so the fold has to
+		# happen HERE. Two variants cannot avoid touching duplicates (a hex grid has triangles, so
+		# it has no 2-colouring), but they can still be a legal index: folding keeps this in 0..1
+		# instead of running off the end of the list. `MIN_SPREAD_VARIANT_COUNT` is the length at
+		# which the rule actually holds, and the guard test asserts every biome meets it.
+		return posmod(cls + shift, 2)
 	return posmod(cls + shift, 3)
 
 

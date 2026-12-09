@@ -67,6 +67,24 @@ static func _add_street_foundation(
 	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.79, 0.012, -0.004, inner_pad_col)
 
 
+## The unmapped tile: the ground the player has not reached.
+##
+## ONE flat slab in a dark slate, plus a barely-lifted inner hex so the unmapped area still reads as a
+## GRID rather than as an empty plane the player could think is a rendering fault. No biome is
+## consulted, so it is identical on every district's edge, and it is one bucket no matter how much of
+## the board is unmapped.
+##
+## The values are LINEAR albedos, so they are much smaller numbers than they look: this mesh is
+## untextured, and the vertex colour IS the albedo. 0.10 was tried first and rendered as a light grey
+## bigger and louder than the city it surrounds — the unmapped field has to recede, so the road's
+## arrival is what lights the ground up.
+static func _build_unmapped(acc: _PlaceholderModels.MeshAccumulator) -> void:
+	var slab := Color(0.019, 0.021, 0.026)
+	var inner := Color(0.030, 0.033, 0.040)
+	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.96, 0.16, -0.16, slab)
+	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.86, 0.008, -0.002, inner)
+
+
 ## Returns a cached [ArrayMesh] for the given [param biome], [param archetype_id],
 ## and [param is_build_zone] state.
 static func get_tile_mesh(biome: BiomeData, archetype_id: String, is_build_zone: bool = false) -> ArrayMesh:
@@ -74,7 +92,6 @@ static func get_tile_mesh(biome: BiomeData, archetype_id: String, is_build_zone:
 	var key: String = "%s:%s:%s" % [b.id, archetype_id, "zone" if is_build_zone else "outer"]
 	if _tile_mesh_cache.has(key):
 		return _tile_mesh_cache[key] as ArrayMesh
-
 	var acc := _PlaceholderModels.MeshAccumulator.new()
 	match archetype_id:
 		"skyscraper_monolith":
@@ -109,12 +126,44 @@ static func get_tile_mesh(biome: BiomeData, archetype_id: String, is_build_zone:
 			# Ground-only street tile for a BUILDABLE hex (district) or a tower-occupied one
 			# (street lot) whose buildings/furniture are an authored GLB.
 			_build_street_foundation(acc, b, is_build_zone)
+		"unmapped":
+			# The ground the player has not reached yet. Deliberately ONE flat slab with no kerb, no
+			# markings and no biome content: unmapped ground must read as "nothing here yet", not as a
+			# darker neighbourhood, and it must cost one draw call for however much of the board it
+			# covers. `RevealField` is what turns these into real tiles as the road grows.
+			_build_unmapped(acc)
 		_:
 			_build_commercial_district(acc, b, is_build_zone)
 
 	var built: ArrayMesh = acc.build()
 	_tile_mesh_cache[key] = built
 	return built
+
+
+## Builds and caches every tile [param biome] can draw, and returns how long it took in milliseconds.
+##
+## This exists because the authored tiles are built LAZILY: the first chunk that needs one pays for
+## loading its GLB, walking it, fitting it to the hex and baking an ArrayMesh, and that bill lands inside
+## the frame drawing the chunk. Measured cold on the Urban Center's eleven archetypes: **366 ms total,
+## 21-102 ms each** — a chunk that first touches three or four of them is a single multi-hundred-millisecond
+## frame no per-frame budget can prevent, because the budget is spent BETWEEN chunks, not inside one.
+##
+## Warming is therefore done once, at the moment the world is first drawn, where a slow frame is a load
+## rather than a stutter. Both zone flags are warmed: an archetype's authored entry is shared, but its
+## street foundation differs between the build-zone and outer variants.
+static func prewarm_biome(biome: BiomeData) -> float:
+	var b: BiomeData = biome if biome != null else _BiomeLibrary.get_default_biome()
+	var arches: Array[String] = []
+	arches.append_array(b.unbuildable_variants)
+	arches.append_array(b.district_types)
+	arches.append_array(b.street_lot_variants)
+	arches.append("street_foundation")
+	arches.append("unmapped")
+	var started: int = Time.get_ticks_usec()
+	for archetype_id: String in arches:
+		get_tile_mesh(b, archetype_id, false)
+		get_tile_mesh(b, archetype_id, true)
+	return (Time.get_ticks_usec() - started) / 1000.0
 
 
 # ==============================================================================

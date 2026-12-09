@@ -144,6 +144,7 @@ func bind_to_game_state(gs: Node) -> void:
 	_connect_once(gs, "wave_started", _on_wave_started)
 	_connect_once(gs, "wave_ended", _on_wave_ended)
 	_connect_once(gs, "event_triggered", _on_event_triggered)
+	_connect_once(gs, "front_district_changed", _on_front_district_changed)
 	_connect_once(gs, "reckoning_started", _on_reckoning_started)
 	_connect_once(gs, "settlement_called", _on_settlement_called)
 	_connect_once(gs, "path_extended", _on_path_extended)
@@ -262,6 +263,26 @@ func _acquire_sfx_player_index() -> int:
 
 
 ## Starts (or switches to) the crossfading ambience playlist for [param biome_id].
+## The run has grown into another district: crossfade to ITS score (`ROADMAP.md` §16).
+##
+## This is the audible half of the transition. The bed belongs to the ground the fighting is on, so the
+## mix follows the FRONT rather than the run's starting biome — and because
+## [method play_environment_for_biome] no-ops when the requested playlist is already playing, calling it
+## on every district change costs nothing when the front moves between two cells of one district.
+##
+## A district with no playlist keeps the current bed (`play_environment_for_biome` returns false rather
+## than stopping): silence at a seam would be worse than continuity, and every registered district is
+## required to ship movements by `test_audio_system.gd`.
+func _on_front_district_changed(district_id: String, _biome: BiomeData) -> void:
+	if district_id.is_empty():
+		return
+	var switched: bool = play_environment_for_biome(district_id)
+	if not switched and _environment_playing:
+		return
+	if not switched:
+		push_warning("SoundManager: district '%s' has no ambient playlist; keeping the current bed" % district_id)
+
+
 func play_environment_for_biome(biome_id: String = "urban_center") -> bool:
 	_ensure_initialized()
 	_environment_fade_duration = maxf(0.1, float(balance.environment_crossfade_duration))

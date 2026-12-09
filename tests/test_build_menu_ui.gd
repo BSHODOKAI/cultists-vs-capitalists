@@ -198,11 +198,21 @@ func test_03_urban_center_biome_skyscrapers_districts_and_cleared_street_under_t
 	var arch_with_tower: String = terrain_view.get_hex_tile_archetype(target_hex, gs.hex_grid, gs.path_generator)
 	assert(arch_with_tower.begins_with("street_lot_"), "Tower-occupied tile must switch to a cleared street lot, got %s" % arch_with_tower)
 
-	# Blocked hexes resolve to skyscrapers
+	# Blocked hexes resolve to skyscrapers on MAPPED ground, and to the unmapped slab on ground the road
+	# has not reached. The fog rule is the reason the two cases are separate: a district's architecture
+	# must not be standing in plain sight before the player can get there.
 	var blocked_hex := Vector2i(99, 99)
 	gs.hex_grid.set_terrain_override(blocked_hex, 1)
 	var arch_blocked: String = terrain_view.get_hex_tile_archetype(blocked_hex, gs.hex_grid, gs.path_generator)
-	assert(arch_blocked.begins_with("skyscraper_"), "Unbuildable blocked tile must resolve to a skyscraper, got %s" % arch_blocked)
+	assert(arch_blocked == TerrainView.UNMAPPED_ARCHETYPE,
+		"A landmark on unmapped ground must stay hidden, got %s" % arch_blocked)
+
+	var mapped_blocked: Vector2i = _find_mapped_free_hex(gs, terrain_view)
+	assert(mapped_blocked != Vector2i(999999, 999999), "The run must map some ground near its road")
+	gs.hex_grid.set_terrain_override(mapped_blocked, 1)
+	var arch_mapped: String = terrain_view.get_hex_tile_archetype(mapped_blocked, gs.hex_grid, gs.path_generator)
+	assert(arch_mapped.begins_with("skyscraper_"),
+		"Unbuildable blocked tile on mapped ground must resolve to a skyscraper, got %s" % arch_mapped)
 
 	# Verify PathView lays a shaped roadway piece on EVERY committed path hex. There is no longer a
 	# connector per path SEGMENT: the carriageway is built from each hex's connection edges, so it runs
@@ -875,11 +885,16 @@ func test_09_currency_feedback_world_popups_topbar_deltas_and_live_ledger_toolti
 			saw_tithe_popup = true
 	assert(saw_tithe_popup, "Tithe Box payout must spawn a '+2 Off' floating popup above the tower")
 
-	# 4. Verify live ledger tooltip on TopBar includes both Enemy Kills and Tithe Boxes
+	# 4. Verify live ledger tooltip on TopBar includes both Enemy Kills and Tithe Boxes.
+	#
+	# The Tithe figure is the TRIMMED rate (+2 per 5s, down from +4 — AGENTS.md §2, and this test's own
+	# step 3 asserts the same +2 flow). This assertion kept the pre-trim +4 and so failed on a value the
+	# game no longer pays; the stale expectation was found while re-running this file for the biome work,
+	# which is unrelated to income.
 	var off_tip: String = top_bar._offerings_chip.tooltip_text
 	var scr_tip: String = top_bar._scrap_chip.tooltip_text
 	assert(
-		off_tip.contains("Enemy Kills: +15 this wave (+15 run)") and off_tip.contains("Tithe Boxes: +4 this wave (+4 run)"),
+		off_tip.contains("Enemy Kills: +15 this wave (+15 run)") and off_tip.contains("Tithe Boxes: +2 this wave (+2 run)"),
 		"Offerings tooltip must show live wave & run ledger for Kills and Tithe Boxes, got:\n%s" % off_tip
 	)
 	assert(
@@ -889,6 +904,25 @@ func test_09_currency_feedback_world_popups_topbar_deltas_and_live_ledger_toolti
 
 	main_inst.queue_free()
 	clock.manual_mode = false
+
+
+## A mapped, unoccupied, non-path hex near the road — where a BLOCKED landmark is actually drawn. The
+## reveal covers a radius around every committed lane hex, so a hex one step off the road is always in
+## it; the search is written out anyway rather than assuming which neighbour is free.
+func _find_mapped_free_hex(gs: GameStateNode, terrain_view: TerrainView) -> Vector2i:
+	var reveal: RevealField = gs.get("reveal_field") as RevealField
+	if reveal == null:
+		return Vector2i(999999, 999999)
+	for path_hex: Vector2i in gs.path_generator.path_hexes:
+		for n: Vector2i in HexGrid.hex_neighbors(path_hex):
+			if gs.hex_grid.is_path_hex(n) or gs.hex_grid.is_base_hex(n):
+				continue
+			if gs.hex_grid.is_tower_occupied(n) or gs.hex_grid.is_blocked(n):
+				continue
+			if not reveal.is_revealed(n):
+				continue
+			return n
+	return Vector2i(999999, 999999)
 
 
 

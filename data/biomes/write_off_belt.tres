@@ -1,0 +1,25 @@
+[gd_resource type="Resource" script_class="BiomeData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/biome_data.gd" id="1_biome"]
+
+[resource]
+script = ExtResource("1_biome")
+id = "write_off_belt"
+display_name = "The Write-Off Belt"
+short_name = "WRITE-OFF BELT"
+description = "Corrugated sheds, scrapyards and chemical yards that were depreciated off the books decades ago and never quite closed. Sodium light, hazard paint and a lot of armed men who are technically contractors. The Board keeps its inventory here."
+operator_faction = "iron_board"
+secondary_operator_faction = "hostile_takeover"
+street_asphalt_color = Color(0.28, 0.26, 0.24, 1)
+sidewalk_curb_color = Color(0.44, 0.41, 0.37, 1)
+build_zone_curb_color = Color(0.62, 0.45, 0.2, 1)
+road_surface_color = Color(0.24, 0.22, 0.2, 1)
+road_marking_color = Color(0.8, 0.62, 0.24, 1)
+skyscraper_glass_color = Color(0.32, 0.3, 0.28, 1)
+skyscraper_frame_color = Color(0.48, 0.4, 0.34, 1)
+window_glow_primary = Color(0.98, 0.66, 0.28, 1)
+window_glow_secondary = Color(0.85, 0.88, 0.92, 1)
+window_glow_accent = Color(0.9, 0.34, 0.22, 1)
+unbuildable_variants = PackedStringArray("skyscraper_monolith", "skyscraper_stepped", "skyscraper_twin_spire", "skyscraper_helipad")
+district_types = PackedStringArray("commercial_district", "industrial_district", "residential_district", "plaza_district")
+street_lot_variants = PackedStringArray("street_lot_crosswalk", "street_lot_plaza", "street_lot_utility")

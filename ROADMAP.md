@@ -408,10 +408,126 @@ The same upkeep applies: keep a tower in claim range to hold the site. Under cor
 - Lock assignments once per interval, using a seeded draw that preview and UI queries cannot perturb. The Director currently caches future schedule entries; a prototype must resolve the affected assignment from committed ground before the post-boss announcement or first roster of that interval. A speculative schedule lookup must never bind the choice, and a committed route must never rewrite a locked wave.
 - Keep budgets, boss cadence, tower rules, events, terrain blockage, and roster constraints unchanged. The effect should be a planning signal (e.g. consider anti-air in the Basin), not a guarantee or an additional enemy stat bonus.
 
+### Do districts touch the cult's own towers? (deferred ideation)
+
+The first slice ships a district as **place + operator affinity + ground**: it changes what the player
+sees and who is likelier to arrive, and deliberately leaves the cult's tools alone. These are the
+levers to revisit once the seam reads well, each with what it would cost. **None of them is a
+commitment**, and the guardrails from §8 (Creeds) and §13 (gating) apply to all of them: a district
+effect must name what it costs, it may never be unbought power, and it may never open a coverage hole
+the director can exploit.
+
+- **Per-district buildable density** (`blocked_fraction` by district) — chokepoints in the Belt, open
+  ground in the Basin. The most promising of these, because it makes geography *tactical* rather than
+  decorative. It is also the most expensive: it edits the simulation (path generation, tower
+  placement, `CoverageTracker`, every pacing baseline), so it needs its own balance pass and a re-take
+  of the phase-2 baselines rather than a value tweak.
+- **A district that runs the ritual hot or cold** — Corruption per kill scaled up or down by place.
+  The most on-theme lever available: the bargain itself changes with the ground. It moves the
+  settlement cycle's arithmetic, so it has to be priced against `settlement_feed_per_wave_cap` and the
+  cycle length, not bolted on.
+- **Per-district potency of the three site kinds** — a stronger ley line in the Greenbelt, a weaker
+  reservoir in the Basin. Attractive, but it hands build power to map RNG, which is exactly why §16's
+  first slice forbids a site multiplier and keeps the site's *kind* separate from its presentation.
+- **District income: a tax or a payout** (salvage Scrap in the Belt, an Offering skim downtown). Cheap
+  to reason about because every currency already routes through `GameState.spend`, and easy to make
+  anti-fun if it is large.
+- **Small range/accuracy nudges** (dust in the Basin, canopy in the Greenbelt, salt haze). The only
+  version of a combat effect that does not touch targeting. Anything that changes what a tower can
+  *see* runs into §13's hole punishment and the bible's rule that no terrain makes an enemy
+  untargetable.
+
+**Open questions.** Does a district effect need to be visible on the ground to be fair (i.e. can the
+player read it without the Intel panel)? Should a district effect be a *bargain* (a cost and a gift in
+the same place) rather than a flat modifier? And does per-district density make the director's
+counter-picking unfair, since coverage depends on ground the player does not choose?
+
 ### Prototype and acceptance checks
 
 1. **Prove the seam: Urban Center → Cooling Basin.** Use seeded district lookup per hex rather than the current run-wide biome. Keep the existing chunk renderer and batch by biome plus archetype where they meet. Build a minimal kit: dry canal roadbed and matching connectors, open salt flats, blocked intake works, cleared tower pad, an urban-edge transition, three site landmarks, and Skyline freight signage. Keep path arrows, construction overlays, and objective state glyphs legible at normal zoom; don't spawn a node per tile.
 2. **Prove the director hook in the same slice.** Compare identical seeds with affinity on and off. Skyline should appear more often at eligible Basin spawns, never bypass a faction exclusion or replace Coalition, and the Intel assignment must match the locked roster. Check roster constraints, early-wave parity, and seeded replay across preview, commit, and fork selections. In a live playtest, check whether players recognize the Basin's landmarks and consider anti-air because of the confirmed assignment rather than assuming every Basin wave is Skyline.
-3. **Expand after the slice reads well.** Greenbelt next for canopy/firebreak contrast; Write-Off Belt after its inhabited salvage look is unmistakable next to the Basin. Defer biome-wide hazards and unique faction-site rules. If districts still need more tactical identity, prototype one bespoke site before modifying a whole biome.
+3. **Work inside the growth window, and size districts from the measurement.** A run's territory is
+   small — roughly 35 hexes across, with the frontier ~20 hexes from the Sanctum, and a lattice wider
+   than ~20 hexes never gets crossed at all. Measured 2026-12 in
+   [`tests/baselines/growth_footprint.md`](tests/baselines/growth_footprint.md): pin the Sanctum's core
+   as a disc of ~12–14 hexes (first crossing lands around wave 20), and expect 4–6 districts inside the
+   reach, not a tour of the whole map.
+4. **Growth stops at depth, and the slice must degrade honestly past it.** From ~wave 73 the growth
+   search exhausts its fallbacks (clean → lower overlap → shorter extension → condemn →
+   `skip_growth`) on 9 of 10 seeds and the path freezes: no new ground, no new overlaps, no new sites.
+   That is **pre-existing and unrelated to biomes** (an empty map stalls earlier), and
+   `test_growth_condemnation.gd::test_05` misses it only because it stops testing 12 growths in. **Decided
+   2026-12: documented, not fixed in this workstream** — a deep run's ground has stopped changing, which
+   is an honest reading of a map that is full (H3 separation is a hard constraint by design). The
+   district system is therefore built to work inside the growth window (waves 10–75) and to freeze
+   *legibly* after it — the reveal frontier simply stops advancing, and nothing in the slice assumes the
+   road always travels. Revisit only if a designed late-game answer is wanted.
+5. **Expand after the slice reads well.** Greenbelt next for canopy/firebreak contrast; Write-Off Belt after its inhabited salvage look is unmistakable next to the Basin. Defer biome-wide hazards and unique faction-site rules. If districts still need more tactical identity, prototype one bespoke site before modifying a whole biome.
 
 **Later candidate:** **The Premium Floodplain** — rooftop roads and breakwater shadows in a district that flooded because private levees rerouted the water downhill.
+
+### Status (2026-12)
+
+Built and guarded: the district field (`DistrictMap`, `MapBalanceData`), the reveal layer
+(`RevealField`, the `unmapped` tile), per-hex biome resolution with biome-scoped authored tiles, direction
+bias in growth, the anchored core, camera bounds that follow the mapped ground, the seam band, the
+district affinity (main interval + per-lane forks), per-district ambience movement sets, district telemetry
+and diagnostics. Guards: `test_district_map`, `test_reveal_field`, `test_terrain_biome_resolution`,
+`test_district_growth_bias`, `test_camera_reveal_bounds`, `test_district_affinity`,
+`test_district_transition`, plus `test_audio_system::test_10`.
+
+Two things to know before extending it:
+
+- **The three new districts have no tile KIT yet** (palette and operator only, reusing the Urban Center's
+  archetype ids). The seam reads in pixels — verified with `graphics_generation/districts/capture_districts`
+  — because the palette and the seam blend do the work, but the silhouettes are still the city's. That is
+  the deferred art pass, not a bug.
+- **The wave-45 three-lane perf scenario is over budget, and was before this workstream** (18.77 ms against
+  a 16.67 ms assertion). After the stutter work below it measures **18.83 ms** (down from 21.04 ms with the
+  districts in, and sim-bound: sim 17.25 ms vs render 1.57 ms). See
+  [`tests/baselines/growth_footprint.md`](tests/baselines/growth_footprint.md) for the attribution table.
+
+### Stutter: panning and the growth moment (2026-12, measured)
+
+The reported symptoms were stuttering while scrolling the camera and occasionally at a wave boundary. Both
+were measured with `run_scene` + `speed: true` before anything was changed, and re-measured with the
+identical inputs after — the numbers below are those runs, not estimates.
+
+| Scenario | Before | After |
+|---|---|---|
+| Camera pan, 14 s (7 timed inputs) | 73 FPS avg, **12 FPS** 1% low, **284.7 ms** worst, 5 stutters | **99** avg, **66** 1% low, **24.7 ms** worst, none |
+| Idle 26 s (the run that froze mid-run) | 91 avg, 42 1% low, **840.9 ms** worst | **99** avg, **69** 1% low, **22.4 ms** worst, none |
+| Two waves started + ended at 3× | 69 avg, 31 1% low, 66.9 ms worst | **99** avg, **68** 1% low, **37.5 ms** worst, none |
+
+Four causes, each fixed where it actually was:
+
+1. **The district resolver, per hex, several times per hex.** `is_core` looped every core anchor with a
+   `hex_distance` each (5,479 calls/frame while panning), and `district_id_at` re-ran a 9-cell nearest-site
+   search for the same hex (and its neighbours) on every ask — 18,426 `hash_hex` calls/frame. Fixed with a
+   precomputed anchor SET, a memoised `district_id_at` (`MAX_ID_CACHE_ENTRIES`), a single-pass
+   `seam_direction(hex, start)` replacing the boundary test plus a second direction scan, and a chunk
+   builder that resolves each hex's display biome **once** instead of twice.
+2. **Whole chunk blocks built inside one frame.** A camera crossing a boundary asks for a 3×3 block and a
+   growth asks for every drawn chunk its new ground reached; both were built synchronously. `TerrainView`
+   now QUEUES them and spends a per-frame budget (`MAX_CHUNK_BUILDS_PER_FRAME` + `CHUNK_BUILD_BUDGET_MSEC`,
+   nearest-to-camera first), with `build_all_pending_chunks()` as the explicit harness escape hatch — a
+   capture or benchmark still gets a complete world in one call. Guarded by
+   `test_terrain_chunk_amortization` (4).
+3. **Authored tile meshes built lazily inside chunk frames** — 366 ms cold for the Urban Center's eleven
+   archetypes, 21–102 ms each, which no between-chunks budget can bound. Now prewarmed once when the world
+   is first drawn (`BiomeTileModels.prewarm_biome`, logged when it costs over 50 ms) — the same work during
+   the load that is already happening instead of inside a pan.
+4. **Enemy meshes built lazily inside the spawn frame** (~10 ms per unit type; a four-type wave start was a
+   60–67 ms frame). `MainSceneController._prewarm_roster_unit_models()` warms the locked roster's meshes
+   during the intermission — deferred, because `_enter_intermission` emits the state change before it locks
+   the roster.
+
+**The growth commit itself is not the hitch**, which is worth knowing before optimizing it: the extension
+SEARCH is 27–45 ms, but the shipped game runs it at the PREVIEW intermission (2 waves before the boss) and
+`commit_extension` reuses `_pending_preview_result`. The reveal halo is ~1 ms (0.02 ms per committed hex).
+A harness that forces growth with no pending preview pays the search inline — that is a harness artifact,
+not the game's frame.
+
+**Still open:** the wave-45 assertion above (sim-bound combat cost, pre-existing), and the preview
+intermission's one-frame search (27–45 ms, once per five waves, at a quiet moment — deliberately left as a
+load-style cost rather than split across frames, which would put determinism at risk for a single frame).
