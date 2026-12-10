@@ -19,6 +19,7 @@ const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd
 const _DistrictMap = preload("res://scripts/world/district_map.gd")
 const _RevealField = preload("res://scripts/world/reveal_field.gd")
 const _ContinuousGround = preload("res://scripts/world/continuous_ground.gd")
+const _PatchLayout = preload("res://scripts/world/patch_layout.gd")
 const _GROUND_SHADER = preload("res://shaders/ground_blend.gdshader")
 
 ## Seamless paving texture for the authored tiles' constructed plaza base.
@@ -262,7 +263,8 @@ func _apply_build_dim_to_authored() -> void:
 		if not is_instance_valid(chunk):
 			continue
 		for child: Node in (chunk as Node).get_children():
-			if child is MultiMeshInstance3D and child.has_meta("authored_tile"):
+			if child is MultiMeshInstance3D \
+					and (child.has_meta("authored_tile") or child.has_meta("patch_fabric")):
 				(child as MultiMeshInstance3D).transparency = t
 			elif child is MeshInstance3D and child.has_meta("continuous_ground"):
 				(child as MeshInstance3D).transparency = t
@@ -646,6 +648,10 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 	# unaffected: they stand ON the ground either way, which is the split the overhaul is built around.
 	var continuous: bool = uses_continuous_ground()
 	var ground_entries: Array = []
+	# Anchor hex -> kit, for the compositions THIS chunk owns. Filled by the hex loop below, which is
+	# the only place a hex is resolved; a chunk draws a composition exactly when it holds its anchor, so
+	# nothing is drawn twice and nothing is split across a boundary.
+	var fabric_patches: Dictionary = {}
 
 	var chunk_root: Node3D
 	if _chunk_nodes.has(chunk_coord) and is_instance_valid(_chunk_nodes[chunk_coord]):
@@ -715,6 +721,20 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 		if continuous and not is_unmapped:
 			ground_entries.append({"hex": h, "cue": 1.0 if in_zone else 0.0})
 
+		# DISTRICT FABRIC (`PatchLayout`, `ROADMAP.md` §17): where a composition stands, the per-hex tile
+		# is not drawn at all. The block is — after this loop, by the chunk that owns its anchor — and the
+		# GROUND still is, from the surface contributed just above. This is what removes the city tiles'
+		# baked hex rims from the map, which no colour setting could: the rims are in the tile art.
+		#
+		# Only while the continuous surface is on. With it off, a suppressed hex is a hex with no ground
+		# under it, and the per-hex renderer has nothing else to fill it with — a hole in the world.
+		if continuous and district_map != null and not district_map.patches.is_empty():
+			var placed: Dictionary = _PatchLayout.placement_for(h, district_map, grid, pgen)
+			if not placed.is_empty():
+				if (placed["anchor"] as Vector2i) == h:
+					fabric_patches[h] = placed["kit"] as PatchKitData
+				continue
+
 		var inst_col: Color = Color.WHITE
 		if is_unmapped:
 			# The unmapped slab carries its own value: the BLOCKED/outer dimming below would lift it
@@ -757,6 +777,15 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 				var base_col: Color = Color.WHITE
 				if found_id == _BiomeTileModels.DISTRICT_GROUND_ARCHETYPE:
 					base_col = ground_jitter
+				# In CONTINUOUS mode a foundation pad sits on the one surface, so it has to take that
+				# surface's own off-band dimming. Without this a building's pad is the brightest thing in
+				# a dim field, and the only places the surface is actually VISIBLE — the ground a
+				# composition stands on — read as patches of dirt rather than as the same city floor
+				# (measured in `districts_v42_fabric_city_close`). In per-hex mode the dim stays off the
+				# pad: there each hex is its own island, and a dim island reads as a hole, which is the
+				# finding that moved the cue into the surface in the first place.
+				if continuous:
+					base_col *= inst_col
 				_append_bucket(buckets, hex_biome.id, found_id, in_zone, false, xform, base_col)
 			_append_bucket(buckets, hex_biome.id, archetype_id, in_zone, true, xform, Color.WHITE)
 			continue
@@ -772,6 +801,9 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 
 	if continuous and not ground_entries.is_empty():
 		_add_continuous_ground(chunk_root, ground_entries, district_map)
+
+	if not fabric_patches.is_empty():
+		_add_patch_fabric(chunk_root, fabric_patches)
 
 	for bucket: Dictionary in buckets.values():
 		var arch_id: String = String(bucket["archetype"])
@@ -895,6 +927,56 @@ func _add_continuous_ground(chunk_root: Node3D, entries: Array, district_map: Di
 	# A chunk built while build mode is already active has to dim immediately, like the authored tiles.
 	mi.transparency = (1.0 - BUILD_MODE_TILESET_ALPHA) if is_build_mode_dimmed else 0.0
 	chunk_root.add_child(mi)
+
+
+## Draws a chunk's DISTRICT FABRIC: one MultiMesh per kit archetype, holding every block the chunk's
+## own anchors place.
+##
+## These are the first objects in the project drawn with no reference to a hex at all. The kit's offsets
+## and rotations place them, their silhouettes cross hex edges, and they carry no pad: the ground runs
+## under them exactly as it runs under a tile. The chunk that holds an anchor draws that anchor's whole
+## composition, so a block overhanging into a neighbour chunk is still drawn once, by its owner.
+func _add_patch_fabric(chunk_root: Node3D, patches: Dictionary) -> void:
+	var by_key: Dictionary = {}
+	var order: Array[String] = []
+	for anchor: Vector2i in patches.keys():
+		var kit: PatchKitData = patches[anchor] as PatchKitData
+		if kit == null:
+			continue
+		var key: String = kit.block_archetype + "|" + kit.biome
+		if not by_key.has(key):
+			by_key[key] = {"kit": kit, "xforms": []}
+			order.append(key)
+		var anchor_w: Vector3 = _HexMath.hex_to_world(anchor, 0.0)
+		var xforms: Array = (by_key[key] as Dictionary)["xforms"]
+		for i: int in range(kit.block_count()):
+			xforms.append(Transform3D(
+				Basis(Vector3.UP, kit.yaw_at(i)), anchor_w + kit.block_offsets[i]))
+	order.sort()   # buckets must not depend on dictionary iteration order
+	for key2: String in order:
+		var group: Dictionary = by_key[key2]
+		var kit2: PatchKitData = group["kit"] as PatchKitData
+		var entry: Dictionary = _AuthoredTileModels.get_entry(kit2.block_archetype, kit2.biome)
+		var mesh: Mesh = entry.get("mesh") as Mesh
+		var mat: Material = entry.get("material") as Material
+		if mesh == null or mat == null:
+			push_error("[TerrainView] district fabric '%s' has no authored entry; %d block(s) are not drawn." % [
+				kit2.block_archetype, (group["xforms"] as Array).size()])
+			continue
+		var xforms2: Array = group["xforms"]
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = mesh
+		mm.instance_count = xforms2.size()
+		for i: int in range(xforms2.size()):
+			mm.set_instance_transform(i, xforms2[i] as Transform3D)
+		var mi := MultiMeshInstance3D.new()
+		mi.name = "patch_fabric_" + kit2.block_archetype
+		mi.multimesh = mm
+		mi.material_override = mat
+		mi.set_meta("patch_fabric", true)
+		mi.transparency = (1.0 - BUILD_MODE_TILESET_ALPHA) if is_build_mode_dimmed else 0.0
+		chunk_root.add_child(mi)
 
 
 ## The material one chunk's ground is drawn with: the blend shader, bound to the districts that chunk

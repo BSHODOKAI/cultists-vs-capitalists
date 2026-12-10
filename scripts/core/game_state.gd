@@ -27,6 +27,7 @@ const _UnitLeveling = preload("res://scripts/units/unit_leveling.gd")
 const _BiomeLibrary = preload("res://scripts/world/biome_library.gd")
 const _DistrictMap = preload("res://scripts/world/district_map.gd")
 const _RevealField = preload("res://scripts/world/reveal_field.gd")
+const _PatchLayout = preload("res://scripts/world/patch_layout.gd")
 const _EventLibrary = preload("res://scripts/events/event_library.gd")
 const _RunEventSystem = preload("res://scripts/events/run_event_system.gd")
 const _ObjectiveLibrary = preload("res://scripts/objectives/objective_library.gd")
@@ -530,6 +531,31 @@ func sync_derived_interval() -> void:
 
 
 # --- INTERMISSION, WAVE_ACTIVE, POST_BOSS, GAME_OVER -------------------------
+
+## Recomputes which hexes a district's FABRIC composition stands on and tells the grid, so the rules
+## follow the display instead of the display quietly covering ground the player was offered.
+##
+## Derived from the REVEALED area rather than from drawn chunks: the player can only build on ground they
+## have mapped, so that is the complete set of hexes where this can matter, and it keeps a rules fact
+## from depending on where the camera happens to be. Runs where a reveal refresh runs (wave start,
+## growth, preview) rather than per frame, and drops the patch memos first — "clear of the build band"
+## is one of the anchor tests, so a grown lane can dissolve a composition outright, and its hexes must
+## go back into the buildable pool when it does.
+func _refresh_fabric_reserves() -> void:
+	if district_map == null or hex_grid == null or reveal_field == null or path_generator == null:
+		return
+	if district_map.patches.is_empty():
+		return
+	district_map.clear_patch_cache()
+	var reserved: Array[Vector2i] = []
+	for h: Vector2i in reveal_field.revealed_hexes():
+		if not district_map.patch_candidate_at(h, hex_grid, path_generator):
+			continue
+		var kit: PatchKitData = district_map.patch_anchor_at(h, hex_grid, path_generator)
+		if kit != null:
+			reserved.append_array(_PatchLayout.footprint(h, kit))
+	hex_grid.set_composition_hexes(reserved)
+
 
 func _enter_intermission() -> void:
 	if current_state == RunState.GAME_OVER:
@@ -1126,6 +1152,7 @@ func refresh_reveal() -> void:
 	var ghost: Array = path_generator.ghost_path_hexes
 	var base: Array = hex_grid.get_base_hexes()
 	reveal_field.refresh(committed, ghost, base)
+	_refresh_fabric_reserves()
 	_sync_director_district_claims()
 
 

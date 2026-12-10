@@ -37,6 +37,12 @@ var _reserved_hexes: Dictionary = {}
 ## Cult Sanctum footprint hexes: Vector2i(q, r) -> true. Unlike _reserved_hexes these are
 ## persistent -- nothing clears them -- and is_reserved() reports them as well.
 var _base_hexes: Dictionary = {}
+## Hexes a district's FABRIC composition stands on (`PatchLayout`). Held apart from `_reserved_hexes`,
+## which the path preview REPLACES wholesale, so neither can clear the other's set — and folded into
+## `is_reserved()` for the same reason the base footprint is: every guard in the project already consults
+## that one function, so a composition becomes off-limits to path stepping, preview validation, tower
+## placement and objective sites at once, and a guard added later cannot forget about it.
+var _composition_hexes: Dictionary = {}
 
 ## Cached relative axial offsets within distance 2 (19 hexes).
 static var _disk_2_offsets: Array[Vector2i] = []
@@ -403,12 +409,30 @@ func clear_reserved_hexes() -> void:
 	_reserved_hexes.clear()
 
 
+## Sets the hexes a district's FABRIC composition stands on. Owned by `GameState`, which recomputes it
+## whenever the reveal or the path changes — a grown lane that reaches a composition dissolves it, and
+## its hexes go back into the buildable pool.
+func set_composition_hexes(hexes: Array[Vector2i]) -> void:
+	_composition_hexes.clear()
+	for h: Vector2i in hexes:
+		_composition_hexes[h] = true
+		ensure_chunk(hex_to_chunk(h))
+
+
+func get_composition_hexes() -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	for h: Vector2i in _composition_hexes.keys():
+		out.append(h)
+	return out
+
+
 func is_reserved(hex: Vector2i) -> bool:
 	# Base footprint hexes answer True here too. Every guard in the project already consults
 	# is_reserved() -- path stepping, preview validation, tower placement, objective sites -- so
 	# folding the Sanctum footprint into it makes the footprint off-limits everywhere at once,
-	# and a guard added later cannot forget about it.
-	return _reserved_hexes.has(hex) or _base_hexes.has(hex)
+	# and a guard added later cannot forget about it. Composition hexes (: a patch block standing on
+	# the ground) fold in for exactly the same reason.
+	return _reserved_hexes.has(hex) or _base_hexes.has(hex) or _composition_hexes.has(hex)
 
 
 ## Sets the Cult Sanctum's persistent footprint. Never cleared by clear_reserved_hexes(), and

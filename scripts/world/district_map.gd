@@ -24,6 +24,8 @@ extends RefCounted
 const _HexGrid = preload("res://scripts/path/hex_grid.gd")
 const _CompositionLibrary = preload("res://scripts/world/composition_library.gd")
 const _CompositionField = preload("res://scripts/world/composition_field.gd")
+const _PatchLibrary = preload("res://scripts/world/patch_library.gd")
+const _PatchLayout = preload("res://scripts/world/patch_layout.gd")
 const _BiomeLibrary = preload("res://scripts/world/biome_library.gd")
 const _MapBalanceData = preload("res://scripts/world/map_balance_data.gd")
 
@@ -55,6 +57,9 @@ var catalog: Dictionary = {}
 ## border (`CompositionField`). Empty when no composition data ships, in which case
 ## [method composition_archetype_at] costs one lookup and returns "".
 var compositions: Dictionary = {}
+## Biome id -> Array[PatchKitData]: the kits that compose a district's FABRIC (`PatchLayout`). Empty
+## when no kit ships, in which case every patch query is one dictionary test and stops.
+var patches: Dictionary = {}
 ## The ids a district may be, in a SORTED order so the layout cannot depend on catalogue insertion
 ## order (or on `BiomeLibrary.BIOME_PATHS` being reordered).
 var pool: Array[String] = []
@@ -89,6 +94,14 @@ var _composition_cache: Dictionary = {}
 ## the 1% low fell from 88 to 50 FPS. With them, the whole scan is dictionary hits after the first ask.
 var _candidate_cache: Dictionary = {}
 var _anchor_cache: Dictionary = {}
+## Hex -> the kit it anchors (`false` for "not an anchor", so the answer can be cached at all), and
+## hex -> whether it wants one. Memoised for the same reason as the crossing pair: a coverage query
+## weighs every anchor near a hex, and every anchor weighs every candidate near itself. Unlike the
+## crossing memos these are ALSO invalid when the path moves — "clear of the build band" is one of the
+## tests — so `clear_patch_cache()` is called whenever the path or the reveal changes.
+var _patch_anchor_cache: Dictionary = {}
+var _patch_candidate_cache: Dictionary = {}
+var _patch_reach: int = -1
 ## Hex -> the mutually-agreed crossing edge ([method seam_installation_direction]). Each answer costs two
 ## six-neighbour scans plus their biome lookups, and the seam channel, the palette and every crossing
 ## candidate all ask about the same hexes.
@@ -109,11 +122,13 @@ func _init(
 	p_catalog: Dictionary = {},
 	p_balance: MapBalanceData = null,
 	p_core_anchors: Array[Vector2i] = [],
-	p_compositions: Dictionary = {}
+	p_compositions: Dictionary = {},
+	p_patches: Dictionary = {}
 ) -> void:
 	run_seed = p_run_seed
 	catalog = p_catalog
 	compositions = p_compositions
+	patches = p_patches
 	balance = p_balance if p_balance != null else _MapBalanceData.load_default()
 	core_biome_id = balance.core_biome_id
 	pool.clear()
@@ -146,6 +161,7 @@ func set_core_anchors(hexes: Array[Vector2i]) -> void:
 	_candidate_cache.clear()
 	_anchor_cache.clear()
 	_installation_cache.clear()
+	clear_patch_cache()
 	for a: Vector2i in core_anchors:
 		for h: Vector2i in _HexGrid.hex_disk(a, _anchor_radius):
 			_core_cells[h] = true
@@ -162,7 +178,8 @@ static func from_library(
 		if b != null and not b.id.is_empty():
 			cat[b.id] = b
 	return DistrictMap.new(
-		p_run_seed, cat, p_balance, p_core_anchors, _CompositionLibrary.load_compositions()
+		p_run_seed, cat, p_balance, p_core_anchors, _CompositionLibrary.load_compositions(),
+		_PatchLibrary.load_kits()
 	)
 
 
@@ -190,6 +207,70 @@ func district_id_at(hex: Vector2i) -> String:
 ## against a data set that dropped a district must degrade, not crash).
 func biome_at(hex: Vector2i) -> BiomeData:
 	return catalog.get(district_id_at(hex)) as BiomeData
+
+
+## The kit [param hex] anchors a composition for, or null when it anchors none.
+func patch_anchor_at(hex: Vector2i, grid: HexGrid = null, pgen: PathGenerator = null) -> PatchKitData:
+	if patches.is_empty():
+		return null
+	# Cached only when BOTH the terrain and the path were consulted: the answer depends on what stands
+	# on the ground and on how near the road runs, and a caller without them would store an answer the
+	# drawing path would then trust — which is how a block ends up standing over a road.
+	if grid == null or pgen == null:
+		return _PatchLayout.compute_anchor_kit(hex, self, grid, pgen)
+	var cached: Variant = _patch_anchor_cache.get(hex)
+	if cached != null:
+		# `false` means "asked, and it anchors nothing" — the sentinel that lets a negative answer be
+		# cached at all. Narrowed with `is` rather than `as`: `false as PatchKitData` is an error, and
+		# the negative answer is the common case, not the exception.
+		if cached is PatchKitData:
+			return cached
+		return null
+	var kit: PatchKitData = _PatchLayout.compute_anchor_kit(hex, self, grid, pgen)
+	if _patch_anchor_cache.size() >= MAX_ID_CACHE_ENTRIES:
+		_patch_anchor_cache.clear()
+	# `false` is the "asked, and it anchors nothing" sentinel: a null would be indistinguishable from a
+	# hex nobody has asked about yet, so the negative answer could never be cached.
+	if kit != null:
+		_patch_anchor_cache[hex] = kit
+	else:
+		_patch_anchor_cache[hex] = false
+	return kit
+
+
+## Whether [param hex] wants to anchor a composition on its own account — the cheap half of the test,
+## which the rank scan runs on candidates.
+func patch_candidate_at(hex: Vector2i, grid: HexGrid = null, pgen: PathGenerator = null) -> bool:
+	if patches.is_empty():
+		return false
+	if grid == null or pgen == null:
+		return _PatchLayout.compute_candidate(hex, self, grid, pgen)
+	var cached: Variant = _patch_candidate_cache.get(hex)
+	if cached != null:
+		return bool(cached)
+	var wants: bool = _PatchLayout.compute_candidate(hex, self, grid, pgen)
+	if _patch_candidate_cache.size() >= MAX_ID_CACHE_ENTRIES:
+		_patch_candidate_cache.clear()
+	_patch_candidate_cache[hex] = wants
+	return wants
+
+
+## The widest reach any shipped kit has — the disk a coverage query has to scan.
+func max_patch_reach() -> int:
+	if _patch_reach < 0:
+		_patch_reach = 0
+		for biome: Variant in patches.keys():
+			for kit: PatchKitData in (patches[biome] as Array):
+				_patch_reach = maxi(_patch_reach, kit.reach_hexes())
+	return _patch_reach
+
+
+## Drops the patch memos. Called when the PATH moves: "clear of the build band" is one of the anchor
+## tests, so a grown lane can dissolve a composition, and a memo that outlived that would keep drawing
+## blocks across a road.
+func clear_patch_cache() -> void:
+	_patch_anchor_cache.clear()
+	_patch_candidate_cache.clear()
 
 
 ## The archetype a CROSSING puts on [param hex] (`CompositionField`), or "" when no crossing runs

@@ -23,9 +23,10 @@ const _AuthoredObjectiveModels = preload("res://scripts/world/authored_objective
 const _CompositionData = preload("res://scripts/world/composition_data.gd")
 const _CompositionLibrary = preload("res://scripts/world/composition_library.gd")
 const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd")
+const _PatchLayout = preload("res://scripts/world/patch_layout.gd")
 const _TelegraphLayer = preload("res://scripts/ui/telegraph_layer.gd")
 
-const BUILD_TAG := "districts_v41"
+const BUILD_TAG := "districts_v42"
 const OUT_DIR := "res://graphics_generation/districts/captures/"
 
 ## The run to reproduce. 4242 keeps the same map as the district tests, so a capture and a guard can be
@@ -53,8 +54,9 @@ var _crossing_axis: Vector2i = Vector2i.ZERO
 var _crossing_hexes: Array[Vector2i] = []
 ## The patch-block demo: the block's registry id, the world position the camera should look at, and how
 ## many were placed. Zero means the shot is skipped rather than taken empty.
-const PATCH_BLOCK_ID := "city_block"
-const PATCH_BLOCK_BIOME := "urban_center"
+## Where the nearest composition the LAYOUT composed stands, and how many it found. Nothing here is
+## hand-placed any more: the fabric shots frame what the real system composed, at the anchor it chose.
+var _patch_anchor_hex: Vector2i = Vector2i.ZERO
 var _patch_focus: Vector3 = Vector3.ZERO
 var _patch_placed: int = 0
 
@@ -192,7 +194,7 @@ func _ready() -> void:
 			print("[%s]   %s" % [BUILD_TAG, row])
 		print("[%s] legend: %s" % [BUILD_TAG, str(legend)])
 
-	_place_patch_blocks(dm, grid, reveal, seam)
+	_report_fabric(gs, dm, grid, reveal, pgen, seam)
 
 	var terrain := _TerrainView.new()
 	terrain.name = "TerrainView"
@@ -256,9 +258,11 @@ func _ready() -> void:
 		await _shoot(cam, "crossing_close", cross_world, 7.0, 14.0)
 		await _shoot(cam, "crossing_mid", cross_world, 18.0, 30.0)
 	# The patch blocks, on the ground the new renderer draws.
+	# The district FABRIC with the per-hex renderer: the same anchor the continuous pair below frames, so
+	# the two shots are a controlled A/B of the renderer and of nothing else.
 	if _patch_placed > 0:
-		await _shoot(cam, "patch_blocks_close", _patch_focus, 8.0, 16.0)
-		await _shoot(cam, "patch_blocks_mid", _patch_focus, 20.0, 32.0)
+		await _shoot(cam, "fabric_legacy_close", _patch_focus, 8.0, 16.0)
+		await _shoot(cam, "fabric_legacy_mid", _patch_focus, 20.0, 32.0)
 	# The frontier: mapped ground, then the unmapped slab, with the road's end in frame.
 	await _shoot(cam, "frontier", _HexMath.hex_to_world(spawn_end, 0.0), 24.0, 38.0)
 	# The whole territory, so the place sizes can be judged against each other.
@@ -300,6 +304,12 @@ func _ready() -> void:
 		await _shoot(cam, "crossing_close_continuous", cross_world_c, 7.0, 14.0)
 		await _shoot(cam, "crossing_mid_continuous", cross_world_c, 18.0, 30.0)
 	await _shoot(cam, "frontier_continuous", _HexMath.hex_to_world(spawn_end, 0.0), 24.0, 38.0)
+	if _patch_placed > 0:
+		# The acceptance pair, first arm: overlay OFF, the city read as a city. If a viewer can count
+		# hexes from the ground and the silhouettes here, the overhaul has not done its job.
+		await _shoot(cam, "fabric_city_close", _patch_focus, 8.0, 16.0)
+		await _shoot(cam, "fabric_city_mid", _patch_focus, 20.0, 32.0)
+		await _shoot(cam, "fabric_city_playzoom", _patch_focus, 30.0, 44.0)
 	terrain.call("set_continuous_ground", false)
 	terrain.call("build_all_pending_chunks")
 
@@ -322,6 +332,17 @@ func _ready() -> void:
 	terrain.call("set_continuous_ground", true)
 	terrain.call("build_all_pending_chunks")
 	await _shoot_build_cues(cam, gs, overlay, "cooling_basin", "_continuous")
+
+	# The acceptance pair, second arm: the SAME fabric with the build overlay on. "Can the player still
+	# see where a tower may go" is a gameplay question, and here it is asked over ground a composition
+	# stands on — which must read as taken, not as a legal hex.
+	if _patch_placed > 0:
+		var td_f: TowerData = load("res://data/towers/hexed_nail_gun.tres") as TowerData
+		var ts_f: TowerSystem = gs.get("tower_system") as TowerSystem
+		if td_f != null and ts_f != null:
+			var val_f: Dictionary = gs.call("validate_placement", _patch_anchor_hex, td_f) as Dictionary
+			overlay.call("update_hover", _patch_anchor_hex, true, td_f, val_f, null, ts_f)
+			await _shoot(cam, "fabric_city_buildmode", _patch_focus, 20.0, 32.0)
 
 	# The SEIZURE, as the player meets it: the state flip runs through the real capture path and the
 	# real signal chain, and the real TelegraphLayer draws the banner over the ground it describes.
@@ -541,52 +562,40 @@ func _find_crossing(
 		reveal.call("_reveal_around", _crossing_hexes, 8)
 
 
-## Places the patch block on BLOCKED city hexes near the seam — rubble ground nobody can build on, so a
-## demo cannot collide with a rule — with a sub-hex stagger between them, which is the whole point: three
-## objects that do not sit on a lattice read as a street, not as a board.
-func _place_patch_blocks(dm: DistrictMap, grid: HexGrid, reveal: RevealField, near: Vector2i) -> void:
-	var entry: Dictionary = _AuthoredTileModels.get_entry(PATCH_BLOCK_ID, PATCH_BLOCK_BIOME)
-	if entry.is_empty():
-		print("[%s] no authored entry for '%s': the patch shots will be skipped" % [BUILD_TAG, PATCH_BLOCK_ID])
-		return
-	var mesh: Mesh = entry.get("mesh") as Mesh
-	var mat: Material = entry.get("material") as Material
-	if mesh == null or mat == null:
-		return
-	var spots: Array[Vector2i] = []
-	for h: Vector2i in _HexGrid.hex_disk(near, 12):
-		if spots.size() >= 4:
-			break
-		if not reveal.is_revealed(h) or not grid.is_blocked(h):
+
+## Reports the district FABRIC the real layout composes — no hand-placed blocks, no hand-picked hexes,
+## no offsets chosen for the screenshot. It also runs the reserve pass `GameState` runs, because the
+## harness builds its own views and the GRID has to be told which hexes a composition stands on: without
+## it the build overlay would offer the player ground a block is standing on, which is the one thing
+## this slice must not do.
+func _report_fabric(
+	gs: Node, dm: DistrictMap, grid: HexGrid, reveal: RevealField, pgen: PathGenerator, near: Vector2i
+) -> void:
+	var anchors: Array[Vector2i] = []
+	for h: Vector2i in _HexGrid.hex_disk(near, 22):
+		if not reveal.is_revealed(h):
 			continue
-		if dm.district_id_at(h) != PATCH_BLOCK_BIOME:
-			continue
-		var far_enough: bool = true
-		for s: Vector2i in spots:
-			if _HexGrid.hex_distance(s, h) < 2:   # leave a gap so each block reads on its own
-				far_enough = false
-		if far_enough:
-			spots.append(h)
-	# A stagger in WORLD units, not hex steps: the middle block sits off the line its neighbours make.
-	var offsets: Array[Vector3] = [Vector3(0, 0, 0), Vector3(0.42, 0, -0.26), Vector3(-0.35, 0, 0.31), Vector3(0.9, 0, 0.6)]
-	var yaws: Array[float] = [0.0, 0.28, -0.35, 0.6]
-	var root := Node3D.new()
-	root.name = "PatchBlocks"
-	add_child(root)
-	for i: int in range(spots.size()):
-		var mi := MeshInstance3D.new()
-		mi.mesh = mesh
-		mi.material_override = mat
-		var p: Vector3 = _HexMath.hex_to_world(spots[i], 0.0) + offsets[i]
-		mi.transform = Transform3D(Basis(Vector3.UP, yaws[i]), p)
-		root.add_child(mi)
-		print("[%s] patch block %s at %s (offset %s, yaw %.2f rad)" % [
-			BUILD_TAG, PATCH_BLOCK_ID, str(spots[i]), str(offsets[i]), yaws[i]])
-	if spots.is_empty():
-		print("[%s] no blocked %s hexes near %s: the patch shots will be empty" % [BUILD_TAG, PATCH_BLOCK_BIOME, str(near)])
-	else:
-		_patch_focus = _HexMath.hex_to_world(spots[floori(float(spots.size()) * 0.5)], 0.0)
-		_patch_placed = spots.size()
+		if dm.patch_anchor_at(h, grid, pgen) != null:
+			anchors.append(h)
+	if gs != null:
+		gs.call("_refresh_fabric_reserves")
+	var reserved: Array[Vector2i] = grid.get_composition_hexes()
+	print("[%s] district fabric: %d composition(s) within 22 hexes of %s, %d hex(es) reserved" % [
+		BUILD_TAG, anchors.size(), str(near), reserved.size()])
+	for a: Vector2i in anchors:
+		var kit: PatchKitData = dm.patch_anchor_at(a, grid, pgen)
+		var fp: Array[Vector2i] = _PatchLayout.footprint(a, kit)
+		print("[%s]   anchor %s in %s: %d block(s), %d hex(es) %s" % [
+			BUILD_TAG, str(a), dm.district_id_at(a), kit.block_count(), fp.size(), str(fp)])
+	if anchors.is_empty():
+		print("[%s] no composition near %s: the fabric shots will show a city with no fabric" % [
+			BUILD_TAG, str(near)])
+		return
+	anchors.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return _HexGrid.hex_distance(a, near) < _HexGrid.hex_distance(b, near))
+	_patch_anchor_hex = anchors[0]
+	_patch_focus = _HexMath.hex_to_world(_patch_anchor_hex, 0.0)
+	_patch_placed = anchors.size()
 
 
 func _shoot_sites(cam: Camera3D, gs: Node) -> void:
