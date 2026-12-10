@@ -604,3 +604,58 @@ not the game's frame.
 **Still open:** the wave-45 assertion above (sim-bound combat cost, pre-existing), and the preview
 intermission's one-frame search (27–45 ms, once per five waves, at a quiet moment — deliberately left as a
 load-style cost rather than split across frames, which would put determinism at risk for a single frame).
+
+---
+
+## 17. The World Renderer: Hexes as Rules, Ground as a Surface
+
+**The problem, stated in pixels.** §16 asks for districts, and districts ask for boundaries. A boundary
+drawn a hex at a time can *only* be a stair of six-sided patches: the palette can cross-fade
+(`seam_mix_percent`), but the ground cannot. Measured at the City↔Cooling Basin crossing (one hex, tight,
+`districts_v31_seam_prop_-6_13`): the pan's hex patches **do not meet**, leaving dark wedges between them,
+and the seam band scatters green-tinted neighbour ground across the city. Whole hexes of a district's
+ground can also read as HOLES — a hex that draws no surface of its own is a hex-shaped absence on a board
+where everything else is pale.
+
+**The decision.** Keep the hex grid authoritative for RULES — path, buildability, reveal, ranges, district
+identity, the seam band — and stop asking it to be the thing that draws the ground. The world is rendered
+as though it had been built first and the hexes laid over it afterwards. For an endless map the generation
+order cannot literally be inverted (the rules must stay a pure function of the seed), so the renderer
+*composes* — it draws a continuous landscape from the same deterministic field the rules already use.
+
+**What landed (2026-12, opt-in, `MapBalanceData.continuous_ground`, default OFF):**
+
+- **`DistrictMap.ground_blend_at(hex_f)`** — the continuous companion to `district_id_at`: the same
+  jittered lattice, measured with the continuous form of the hex metric and weighted softly, defined at
+  VERTICES (which sit between hexes) and continuous there. Three districts at most, because two weights
+  cannot be continuous where three meet (measured: a two-weight field stepped `0.258` in one sample across
+  a boundary; three steps by `< 0.01`). The core is a REGION, weighted by the signed distance to its own
+  boundary rather than like a site — weighting it like a site painted hexes of city paving into the middle
+  of the pan. Guarded by `test_district_map::test_09`.
+- **`ContinuousGround`** — one mesh per chunk: six triangles per hex in world space, every vertex sampled
+  from the field at its own position, which is what makes two hexes agree EXACTLY along the edge they
+  share (`test_continuous_ground::test_01`). UVs and tangents so the three normal maps have a basis, and a
+  2 cm sink so objects standing on the ground win against it.
+- **`shaders/ground_blend.gdshader`** — one surface, sampled in world space (two hexes sample the same
+  texture coordinate along a shared edge), blending up to three districts' surfaces by the weights in the
+  vertex colour, with the build-zone cue in alpha. `debug_show_weights` draws the weights as colour, which
+  is what separated "a weight that is not there" from "a texture that is not there" in one frame.
+- **`TerrainView`** draws it per chunk, skips only the per-hex GROUND it covers, and leaves every OBJECT
+  (authored tiles, street lots, the road, the frontier slab) exactly as it was.
+
+**Measured (`run_scene` + `speed: true`, the §16 pan recipe verbatim, warm caches both ways):**
+
+| Renderer | avg | 1% low | worst frame | stutters |
+|---|---|---|---|---|
+| Per-hex (shipped) | 99 FPS | 87 FPS | 108.6 ms | 1 (a one-off first-bake at 0.5 s) |
+| Continuous ground | **100** | **88** | **29.9 ms** | none |
+
+No regression: the continuous ground pays for the ground tiles it replaces. (A cold-cache first run of
+either renderer shows a ~480 ms spike; that is GLB bake + pipeline compilation, not terrain.)
+
+**What it fixes and what it does not.** Fixed: the dark wedges between ground hexes, the diagonal cut a
+boundary made across the pan, the seam band's green neighbour-ground speckle, and the hex-shaped holes.
+NOT fixed, and the next lever: **the city's own tiles are objects with their bases baked in**, so a city
+block still ends at a hex edge. Thinning those toward a boundary (a district composition) is the piece
+that follows. Also untouched: the Belt and Greenbelt crossings, reveal-order rebuilds, and the art skill —
+which still describes a one-hex tile, and should now describe a surface, a prop, or a composition.
