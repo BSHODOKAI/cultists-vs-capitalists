@@ -387,6 +387,15 @@ static func resolve_archetype_for_hex(
 		return b.pick_unbuildable_variant(grid.run_seed, hex)
 	if grid.is_tower_occupied(hex):
 		return b.pick_street_lot_variant(grid.run_seed, hex)
+	# A CROSSING (CompositionField) is the organised version of the boundary, and it comes first: where
+	# a composition runs, it owns its stretch of the seam and the scattered seam props stand aside. The
+	# archetype it returns is prefixed `seam_`, so the yaw rule below already turns each piece along the
+	# crossing's axis — which is the whole read: the city's drain and the basin's canal facing each
+	# other across one edge, on one line.
+	if district_map != null:
+		var crossing: String = district_map.composition_archetype_at(hex, grid)
+		if not crossing.is_empty():
+			return crossing
 	# Installations use a shared physical edge, never the palette blend's random neighbour.
 	if district_map != null and district_map.has_seam_props \
 			and district_map.balance.seam_band_hexes > 0 and b.has_seam_props():
@@ -445,10 +454,18 @@ static func resolve_display_biome_for_hex(
 	hex: Vector2i, district_map: DistrictMap, fallback_biome: BiomeData
 ) -> BiomeData:
 	var own: BiomeData = resolve_biome_for_hex(hex, district_map, fallback_biome)
-	if district_map != null and district_map.has_seam_props and own.has_seam_props() \
-			and district_map.balance.seam_band_hexes > 0 \
-			and district_map.seam_installation_direction(hex) != Vector2i.ZERO:
-		return own
+	if district_map != null and own.has_seam_props() and district_map.balance.seam_band_hexes > 0:
+		# An installation keeps its OWN district's kit: the two ends of a boundary already agree on one
+		# physical edge, so the palette must not blend under the thing standing on that edge.
+		if district_map.seam_installation_direction(hex) != Vector2i.ZERO:
+			return own
+		# A CROSSING hex does too, and for a stronger reason: its piece is authored for ONE district
+		# (`seam_city_storm_drain` is the city's, `seam_basin_intake_canal` the basin's), so a display
+		# biome blended to the neighbour would resolve the authored model out of existence and leave a
+		# procedural stand-in behind — a silent downgrade with no error and no visual cue. The inner hexes
+		# of a corridor are the ones at risk: they are not themselves on the installation edge.
+		if not district_map.composition_archetype_at(hex).is_empty():
+			return own
 	return _seam_biome(hex, district_map, own)
 
 

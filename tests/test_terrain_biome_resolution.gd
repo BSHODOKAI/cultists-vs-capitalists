@@ -17,6 +17,8 @@ const _RevealField = preload("res://scripts/world/reveal_field.gd")
 const _HexGrid = preload("res://scripts/path/hex_grid.gd")
 const _PathGen = preload("res://scripts/path/path_generator.gd")
 const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd")
+const _CompositionLibrary = preload("res://scripts/world/composition_library.gd")
+const _CompositionField = preload("res://scripts/world/composition_field.gd")
 const _BiomeTileModels = preload("res://scripts/world/biome_tile_models.gd")
 const _BiomeLibrary = preload("res://scripts/world/biome_library.gd")
 const _C = preload("res://scripts/path/path_constants.gd")
@@ -180,12 +182,26 @@ func test_08_seam_props_stand_on_the_seam_and_nowhere_else() -> void:
 			assert(resolved == "road_tile", "path hex %s must stay the road" % str(h))
 			continue
 		var wears_seam: bool = _seam_ids_of(own).has(resolved)
-		if dm.is_within_band(h, band):
+		# A CROSSING reaches one hex past the boundary on each side — that is what makes it a LINE rather
+		# than a hex — so its outer hexes are legitimately outside band 1. They must still be within the
+		# crossing's own reach of the boundary: a piece in the middle of a district would be a bug, and
+		# that is the promise this test keeps.
+		var crossing_reach: int = _CompositionField.max_reach(_CompositionLibrary.load_compositions())
+		var cross_ids: Dictionary = _crossing_ids()
+		var is_crossing: bool = cross_ids.has(resolved)
+		var on_band: bool = dm.is_within_band(h, band)
+		if not on_band and is_crossing:
+			on_band = dm.is_within_band(h, band + crossing_reach)
+		if on_band:
 			if wears_seam:
 				on_seam += 1
 				# ...and a NEIGHBOUR-KEYED pair must be the pair for the boundary this hex is actually on:
 				# the city's storm drain belongs on its Cooling Basin border, never on its Belt one.
-				var pair_key: String = _pair_key_of(own, resolved)
+				#
+				# Skipped for a crossing piece: it is keyed to the composition's PAIR and placed by the
+				# crossing's own axis, not by the installation edge this hex happens to face — the outer
+				# hexes of a corridor are not on that edge at all.
+				var pair_key: String = "" if is_crossing else _pair_key_of(own, resolved)
 				if not pair_key.is_empty():
 					paired += 1
 					var neighbour: String = dm.district_id_at(h + dm.seam_installation_direction(h))
@@ -200,6 +216,16 @@ func test_08_seam_props_stand_on_the_seam_and_nowhere_else() -> void:
 	assert(on_seam > 0, "the seam band must actually produce seam props; none appeared in the sample")
 	print("[test_08] seam props: %d on the band (%d neighbour-keyed), %d interior hexes checked"
 		% [on_seam, paired, interior])
+
+
+## Every archetype any shipped composition can place — the CROSSING channel's entry list.
+func _crossing_ids() -> Dictionary:
+	var out: Dictionary = {}
+	for key: Variant in _CompositionLibrary.load_compositions().keys():
+		var comp: CompositionData = _CompositionLibrary.load_compositions()[key] as CompositionData
+		out[comp.first_archetype] = true
+		out[comp.second_archetype] = true
+	return out
 
 
 ## The tile a hex draws comes from the biome that hex is DRAWN as, and that biome is its own district
@@ -259,6 +285,16 @@ func test_03_tile_choice_follows_the_hex_own_district() -> void:
 		allowed.append_array(drawn_as.seam_archetypes)
 		for key: Variant in drawn_as.seam_pair_archetypes.keys():
 			allowed.append(String(drawn_as.seam_pair_archetypes[key]))
+		# ...and the CROSSING channel, for the third time and the same reason: a crossing's pieces live in
+		# a composition resource (`CompositionData`) rather than in any biome list, and are decided by
+		# WHERE the hex is — on the line the crossing runs along. Only a composition naming this district
+		# can put a piece on it, so the promise this assertion keeps is intact: a hex wears something its
+		# own district declares.
+		for comp_key: Variant in _CompositionLibrary.load_compositions().keys():
+			var comp: CompositionData = _CompositionLibrary.load_compositions()[comp_key] as CompositionData
+			var piece: String = comp.archetype_for(drawn_as.id)
+			if not piece.is_empty():
+				allowed.append(piece)
 		assert(allowed.has(resolved),
 			"Hex %s (drawn as '%s') drew '%s', which is not in that district's lists" % [str(h), drawn_as.id, resolved])
 		checked += 1

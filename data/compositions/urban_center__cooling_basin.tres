@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="CompositionData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/composition_data.gd" id="1_composition"]
+
+[resource]
+script = ExtResource("1_composition")
+pair = PackedStringArray("cooling_basin", "urban_center")
+spacing_hexes = 3
+first_hexes = 2
+second_hexes = 1
+first_archetype = "seam_basin_intake_canal"
+second_archetype = "seam_city_storm_drain"
+junction_margin_hexes = 2

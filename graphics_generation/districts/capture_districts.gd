@@ -20,10 +20,12 @@ const _TerrainView = preload("res://scripts/world/terrain_view.gd")
 const _PathView = preload("res://scripts/world/path_view.gd")
 const _OverlayView = preload("res://scripts/world/overlay_view.gd")
 const _AuthoredObjectiveModels = preload("res://scripts/world/authored_objective_models.gd")
+const _CompositionData = preload("res://scripts/world/composition_data.gd")
+const _CompositionLibrary = preload("res://scripts/world/composition_library.gd")
 const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd")
 const _TelegraphLayer = preload("res://scripts/ui/telegraph_layer.gd")
 
-const BUILD_TAG := "districts_v31"
+const BUILD_TAG := "districts_v37"
 const OUT_DIR := "res://graphics_generation/districts/captures/"
 
 ## The run to reproduce. 4242 keeps the same map as the district tests, so a capture and a guard can be
@@ -42,6 +44,13 @@ const VIEW_DIR := Vector3(0.5792, 0.5736, 0.5792)
 ## firing" and "does what it puts down read" are two different questions, and only the second needs the
 ## pixels of one hex.
 var _seam_prop_hexes: Array[Vector2i] = []
+## The CROSSING this seed placed nearest the shot's seam, if any: the corridor's anchor, the axis across
+## the boundary, and every hex of the corridor. A crossing composes the boundary rather than dressing
+## it (`CompositionField`), so it needs its own frame — the seam shots are aimed at a boundary hex,
+## which may be tens of hexes from the nearest crossing.
+var _crossing_anchor: Vector2i = Vector2i.ZERO
+var _crossing_axis: Vector2i = Vector2i.ZERO
+var _crossing_hexes: Array[Vector2i] = []
 
 ## Which seam prop's boundary to shoot: set it to an archetype id to capture THAT pair's transition, or
 ## leave it empty to take the nearest boundary that can wear props at all.
@@ -132,6 +141,51 @@ func _ready() -> void:
 			BUILD_TAG, str(seam), "on" if dm.has_seam_props else "off", band_hexes, prop_hexes,
 			str(_seam_prop_hexes), str(found)])
 
+	# CROSSING: find one and name it. The corridor is three hexes on one axis — the boundary hex and one
+	# either side for the shipped city/basin composition — so the report prints all of them with their
+	# districts, which is what makes "the pieces are in the right places" checkable from the log alone,
+	# independent of how the frame reads.
+	_find_crossing(dm, reveal, grid, seam, 30)
+
+	# CENSUS of the crossing's own neighbourhood, per hex and by ARCHETYPE. A dark hex in a frame has to
+	# be attributable — unmapped slab, blocked rubble, an authored object, or ground the continuous
+	# surface should have drawn — rather than guessed at from pixels. Rows are r (north at the top),
+	# columns q; the anchor is the middle character.
+	if not _crossing_hexes.is_empty():
+		var legend: Dictionary = {}
+		print("[%s] the crossing's neighbourhood, q %d..%d:" % [
+			BUILD_TAG, _crossing_anchor.x - 4, _crossing_anchor.x + 4])
+		for r: int in range(_crossing_anchor.y - 4, _crossing_anchor.y + 5):
+			var row: String = ""
+			for q: int in range(_crossing_anchor.x - 4, _crossing_anchor.x + 5):
+				var h: Vector2i = Vector2i(q, r)
+				var code: String = "?"
+				var draw: BiomeData = _TerrainView.resolve_display_biome_for_hex(
+					h, dm, _BiomeLibrary.get_default_biome())
+				var aid: String = _TerrainView.resolve_archetype_for_hex(
+					h, grid, pgen, dm, reveal, _BiomeLibrary.get_default_biome(), draw)
+				if not reveal.is_revealed(h) or aid == _TerrainView.UNMAPPED_ARCHETYPE:
+					code = "#"
+					legend["#"] = "unmapped slab"
+				elif grid.is_blocked(h):
+					code = "B"
+					legend["B"] = "blocked ground"
+				elif aid.is_empty():
+					code = "!"
+					legend["!"] = "NO TILE AT ALL"
+				elif _TerrainView._is_district_ground_archetype(aid):
+					code = "g"
+					legend["g"] = "district ground"
+				elif aid.begins_with("seam_"):
+					code = "c"
+					legend["c"] = "crossing / seam prop"
+				else:
+					code = "o"
+					legend["o"] = "authored object"
+				row += code
+			print("[%s]   %s" % [BUILD_TAG, row])
+		print("[%s] legend: %s" % [BUILD_TAG, str(legend)])
+
 	var terrain := _TerrainView.new()
 	terrain.name = "TerrainView"
 	add_child(terrain)
@@ -156,7 +210,7 @@ func _ready() -> void:
 	# The whole drawn area: a radius wide enough that the camera never leaves built chunks. The view
 	# amortizes chunk builds across frames, so a harness shooting a COMPLETE world empties the queue
 	# rather than waiting for it.
-	for focus: Vector2i in [seam, spawn_end, Vector2i.ZERO]:
+	for focus: Vector2i in [seam, spawn_end, Vector2i.ZERO, _crossing_anchor]:
 		terrain.call("refresh_around_hex", focus, 3, true)
 	terrain.call("build_all_pending_chunks")
 	path_view.call("refresh_lanes", pgen.lanes)
@@ -181,6 +235,13 @@ func _ready() -> void:
 	for i: int in range(mini(_seam_prop_hexes.size(), 3)):
 		var sh: Vector2i = _seam_prop_hexes[i]
 		await _shoot(cam, "seam_prop_%d_%d" % [sh.x, sh.y], _HexMath.hex_to_world(sh, 0.0), 4.0, 12.0)
+	# The CROSSING, both ways: tight (are the three pieces lined up on one axis, each on its own
+	# district's ground?) and mid (does the line read as a transition at a distance a player plays at?).
+	if not _crossing_hexes.is_empty():
+		var cross_world: Vector3 = _HexMath.hex_to_world(_crossing_anchor, 0.0)
+		await _shoot(cam, "crossing_tight", cross_world, 4.5, 13.0)
+		await _shoot(cam, "crossing_close", cross_world, 7.0, 14.0)
+		await _shoot(cam, "crossing_mid", cross_world, 18.0, 30.0)
 	# The frontier: mapped ground, then the unmapped slab, with the road's end in frame.
 	await _shoot(cam, "frontier", _HexMath.hex_to_world(spawn_end, 0.0), 24.0, 38.0)
 	# The whole territory, so the place sizes can be judged against each other.
@@ -216,6 +277,11 @@ func _ready() -> void:
 		var ch: Vector2i = _seam_prop_hexes[i]
 		await _shoot(cam, "seam_prop_%d_%d_continuous" % [ch.x, ch.y],
 			_HexMath.hex_to_world(ch, 0.0), 4.0, 12.0)
+	if not _crossing_hexes.is_empty():
+		var cross_world_c: Vector3 = _HexMath.hex_to_world(_crossing_anchor, 0.0)
+		await _shoot(cam, "crossing_tight_continuous", cross_world_c, 4.5, 13.0)
+		await _shoot(cam, "crossing_close_continuous", cross_world_c, 7.0, 14.0)
+		await _shoot(cam, "crossing_mid_continuous", cross_world_c, 18.0, 30.0)
 	await _shoot(cam, "frontier_continuous", _HexMath.hex_to_world(spawn_end, 0.0), 24.0, 38.0)
 	terrain.call("set_continuous_ground", false)
 	terrain.call("build_all_pending_chunks")
@@ -390,6 +456,72 @@ func _seed_district_sites(gs: Node, biome_id: String, count: int) -> void:
 			BUILD_TAG, inst.get_display_name(), inst.landmark_id, str(inst.hex),
 			dm.biome_at(inst.hex).id if dm.biome_at(inst.hex) != null else "?"])
 	print("[%s] seeded %d/%d sites in %s" % [BUILD_TAG, seeded, count, biome_id])
+
+
+## Finds the crossing nearest [param near] — a corridor, not a single hex — and records it.
+##
+## A crossing is a PLACE with a shape, so the harness reports its whole line: every hex, the district
+## under it, and the archetype it wears. That makes "each piece stands on its own district's ground"
+## checkable from the log, independently of how the frame happens to read. Silent but loud about it when
+## the seed places none in range: the composition is a density along a boundary, not a guarantee on
+## every boundary, and a missing shot must not look like a broken one.
+func _find_crossing(
+	dm: DistrictMap, reveal: RevealField, grid: HexGrid, near: Vector2i, radius: int
+) -> void:
+	if dm == null or dm.compositions.is_empty():
+		print("[%s] no crossing catalogue: crossing shots will be skipped" % BUILD_TAG)
+		return
+	var comps: Dictionary = _CompositionLibrary.load_compositions()
+	var found: bool = false
+	var best: Vector2i = Vector2i.ZERO
+	var best_dist: int = 1 << 30
+	for h: Vector2i in _HexGrid.hex_disk(near, radius):
+		var worn: String = dm.composition_archetype_at(h, grid)
+		if worn.is_empty():
+			continue
+		var dir: Vector2i = dm.seam_installation_direction(h)
+		if dir == Vector2i.ZERO:
+			continue
+		var comp: CompositionData = comps.get(
+			_CompositionData.pair_key(dm.district_id_at(h), dm.district_id_at(h + dir))
+		) as CompositionData
+		# The crossing is enumerated from ONE end — the pair's first district — so the anchor is the
+		# first district's hex wearing the first piece, with the second piece across the boundary.
+		if comp == null or dm.district_id_at(h) != comp.first_id() or worn != comp.first_archetype:
+			continue
+		if dm.composition_archetype_at(h + dir, grid) != comp.second_archetype:
+			continue
+		var d: int = _HexGrid.hex_distance(near, h)
+		if not found or d < best_dist:
+			found = true
+			best_dist = d
+			best = h
+			_crossing_axis = dir
+			_crossing_anchor = h
+	if not found:
+		print("[%s] no crossing within %d hexes of %s" % [BUILD_TAG, radius, str(near)])
+		return
+	var comp_hit: CompositionData = comps.get(
+		_CompositionData.pair_key(dm.district_id_at(best), dm.district_id_at(best + _crossing_axis))
+	) as CompositionData
+	_crossing_hexes.clear()
+	var parts: Array[String] = []
+	for k: int in range(-(comp_hit.first_hexes - 1), comp_hit.second_hexes + 1):
+		var hh: Vector2i = best + _crossing_axis * k
+		var worn_hh: String = dm.composition_archetype_at(hh, grid)
+		_crossing_hexes.append(hh)
+		parts.append("%s %s %s" % [
+			str(hh), dm.district_id_at(hh),
+			worn_hh if not worn_hh.is_empty() else "NONE"])
+	print("[%s] crossing anchor %s axis %s (%d hexes from the seam): %s" % [
+		BUILD_TAG, str(best), str(_crossing_axis), best_dist, " | ".join(parts)])
+	# A crossing is placed by GEOMETRY, not by the player's progress: on this seed it sits 17 hexes out,
+	# on ground the run has not reached, and the unmapped slab would hide the very thing the frame
+	# exists to judge (measured: a mean of 0.21 against the seam's 0.40, i.e. a picture of the frontier).
+	# The harness force-reveals it — before the terrain is constructed below, so the chunks resolve it as
+	# mapped ground — which is the same kind of shortcut as force-setting the wave and seeding sites.
+	if reveal != null:
+		reveal.call("_reveal_around", _crossing_hexes, 8)
 
 
 func _shoot_sites(cam: Camera3D, gs: Node) -> void:

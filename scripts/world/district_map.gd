@@ -22,6 +22,8 @@ class_name DistrictMap
 extends RefCounted
 
 const _HexGrid = preload("res://scripts/path/hex_grid.gd")
+const _CompositionLibrary = preload("res://scripts/world/composition_library.gd")
+const _CompositionField = preload("res://scripts/world/composition_field.gd")
 const _BiomeLibrary = preload("res://scripts/world/biome_library.gd")
 const _MapBalanceData = preload("res://scripts/world/map_balance_data.gd")
 
@@ -49,6 +51,10 @@ var run_seed: int = 1
 var balance: MapBalanceData
 ## Biome id -> BiomeData. A district is only ever an id from this catalogue.
 var catalog: Dictionary = {}
+## Pair key -> [CompositionData]: the CROSSINGS that organise a boundary into a place rather than a
+## border (`CompositionField`). Empty when no composition data ships, in which case
+## [method composition_archetype_at] costs one lookup and returns "".
+var compositions: Dictionary = {}
 ## The ids a district may be, in a SORTED order so the layout cannot depend on catalogue insertion
 ## order (or on `BiomeLibrary.BIOME_PATHS` being reordered).
 var pool: Array[String] = []
@@ -72,6 +78,10 @@ var _core_cells: Dictionary = {}
 ## (its own tile, its neighbours' for the seam, the boundary test), and every answer costs a 9-cell
 ## nearest-site search. Set once per run; the answer is a pure function of (seed, anchors, hex).
 var _id_cache: Dictionary = {}
+## Hex -> the archetype a crossing puts there ("", memoised, so the empty answer is cached too). A
+## chunk build asks about the same hex several times; the crossing's answer is a pure function of the
+## seed and the district field, so it can be memoised exactly like the id itself.
+var _composition_cache: Dictionary = {}
 ## Ceiling on [member _id_cache]: an endless run asks about a lot of hexes. On overflow the memo is
 ## dropped wholesale rather than evicted piecemeal — it is only a cache, so refilling it is free.
 const MAX_ID_CACHE_ENTRIES: int = 65536
@@ -87,10 +97,12 @@ func _init(
 	p_run_seed: int = 1,
 	p_catalog: Dictionary = {},
 	p_balance: MapBalanceData = null,
-	p_core_anchors: Array[Vector2i] = []
+	p_core_anchors: Array[Vector2i] = [],
+	p_compositions: Dictionary = {}
 ) -> void:
 	run_seed = p_run_seed
 	catalog = p_catalog
+	compositions = p_compositions
 	balance = p_balance if p_balance != null else _MapBalanceData.load_default()
 	core_biome_id = balance.core_biome_id
 	pool.clear()
@@ -119,6 +131,7 @@ func set_core_anchors(hexes: Array[Vector2i]) -> void:
 	_anchor_radius = maxi(0, balance.core_anchor_radius)
 	_core_cells.clear()
 	_id_cache.clear()
+	_composition_cache.clear()   # crossings are placed relative to the districts, which just moved
 	for a: Vector2i in core_anchors:
 		for h: Vector2i in _HexGrid.hex_disk(a, _anchor_radius):
 			_core_cells[h] = true
@@ -134,7 +147,9 @@ static func from_library(
 	for b: BiomeData in _BiomeLibrary.load_biomes():
 		if b != null and not b.id.is_empty():
 			cat[b.id] = b
-	return DistrictMap.new(p_run_seed, cat, p_balance, p_core_anchors)
+	return DistrictMap.new(
+		p_run_seed, cat, p_balance, p_core_anchors, _CompositionLibrary.load_compositions()
+	)
 
 
 # --- Placement queries --------------------------------------------------------
@@ -161,6 +176,27 @@ func district_id_at(hex: Vector2i) -> String:
 ## against a data set that dropped a district must degrade, not crash).
 func biome_at(hex: Vector2i) -> BiomeData:
 	return catalog.get(district_id_at(hex)) as BiomeData
+
+
+## The archetype a CROSSING puts on [param hex] (`CompositionField`), or "" when no crossing runs
+## through it.
+##
+## Memoised like [method district_id_at], and for the same reason: a chunk build resolves the same hex
+## more than once. The gate order matters here — most pairs ship no composition at all, so the common
+## case has to cost one dictionary test and stop, never a band walk. [param grid] is the terrain the
+## crossing has to fit around (it will not run through rubble, a road or the base), and is a pure
+## function of the seed, so the memo cannot hold an answer the field would not give again.
+func composition_archetype_at(hex: Vector2i, grid: HexGrid = null) -> String:
+	if compositions.is_empty():
+		return ""
+	var cached: Variant = _composition_cache.get(hex)
+	if cached != null:
+		return String(cached)
+	var archetype: String = _CompositionField.archetype_at(hex, self, grid)
+	if _composition_cache.size() >= MAX_ID_CACHE_ENTRIES:
+		_composition_cache.clear()
+	_composition_cache[hex] = archetype
+	return archetype
 
 
 ## True when [param hex] is on the mapped edge: it, or any neighbour, wears a different district.
