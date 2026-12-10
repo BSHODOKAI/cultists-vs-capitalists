@@ -18,6 +18,8 @@ const _BiomeTileModels = preload("res://scripts/world/biome_tile_models.gd")
 const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd")
 const _DistrictMap = preload("res://scripts/world/district_map.gd")
 const _RevealField = preload("res://scripts/world/reveal_field.gd")
+const _ContinuousGround = preload("res://scripts/world/continuous_ground.gd")
+const _GROUND_SHADER = preload("res://shaders/ground_blend.gdshader")
 
 ## Seamless paving texture for the authored tiles' constructed plaza base.
 const FOUNDATION_PAVING_TEX := "res://assets/generated/uc_plaza_paving.png"
@@ -195,11 +197,50 @@ func set_build_mode_active(active: bool) -> void:
 ## Empty by default, so every board that ships without such a landmark is byte-identical to before.
 var _ground_suppressor: Callable = Callable()
 
+## CONTINUOUS GROUND (`ROADMAP.md` §17): draw the chunk's ground as ONE surface instead of a tile per
+## hex. Off by default — the per-hex renderer is the shipped look until the prototype has been compared
+## against it on a real crossing — and overridable at runtime by [method set_continuous_ground], which is
+## how a capture harness shoots the same seed both ways.
+var _continuous_ground: bool = false
+## True once something has answered explicitly. An explicit answer beats
+## [member MapBalanceData.continuous_ground] for the rest of the run, so a harness's choice cannot be
+## overridden by the data on the next chunk.
+var _continuous_ground_set: bool = false
+## district triple -> material, built once per combination the run actually draws.
+var _continuous_ground_materials: Dictionary = {}
+## The shared 1x1 flat normal map (see [method _flat_normal]).
+static var _flat_normal_texture: Texture2D = null
+
 
 ## Installs the per-hex floor predicate. The caller refreshes the affected hexes itself
 ## (`refresh_hex`), which is what makes a site placed mid-run light up its own ground correctly.
 func set_ground_suppressor(predicate: Callable) -> void:
 	_ground_suppressor = predicate
+
+
+## Turns the continuous ground on or off for this view and re-queues what is already drawn.
+##
+## The chunks are re-QUEUED rather than rebuilt here: this can be called at any moment (a harness, a
+## settings toggle) and the queue is the path that already knows how to spend a frame's budget on a
+## rebuild instead of freezing.
+func set_continuous_ground(enabled: bool) -> void:
+	_continuous_ground_set = true
+	if _continuous_ground == enabled:
+		return
+	_continuous_ground = enabled
+	for cc: Vector2i in _chunk_nodes.keys():
+		_pending_chunks[cc] = true
+
+
+## Whether this view draws the continuous ground, resolving the balance default the first time it is
+## asked (the district map may not exist yet when the view is ready).
+func uses_continuous_ground() -> bool:
+	if not _continuous_ground_set:
+		var dm: DistrictMap = get_district_map()
+		if dm != null and dm.balance != null and dm.balance.continuous_ground:
+			_continuous_ground = true
+			_continuous_ground_set = true
+	return _continuous_ground
 
 
 func _apply_build_dim_to_authored() -> void:
@@ -211,6 +252,8 @@ func _apply_build_dim_to_authored() -> void:
 		for child: Node in (chunk as Node).get_children():
 			if child is MultiMeshInstance3D and child.has_meta("authored_tile"):
 				(child as MultiMeshInstance3D).transparency = t
+			elif child is MeshInstance3D and child.has_meta("continuous_ground"):
+				(child as MeshInstance3D).transparency = t
 
 
 ## Rebuilds only the chunk containing [param hex] (used when a single tower is placed or sold).
@@ -569,6 +612,12 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 	var reveal: RevealField = get_reveal_field()
 	var fallback_biome: BiomeData = get_active_biome()
 
+	# CONTINUOUS GROUND (`ROADMAP.md` §17): when this is on, the hexes below do not each draw their own
+	# ground — they contribute their blend to ONE surface this chunk builds afterwards. Objects are
+	# unaffected: they stand ON the ground either way, which is the split the overhaul is built around.
+	var continuous: bool = uses_continuous_ground()
+	var ground_entries: Array = []
+
 	var chunk_root: Node3D
 	if _chunk_nodes.has(chunk_coord) and is_instance_valid(_chunk_nodes[chunk_coord]):
 		chunk_root = _chunk_nodes[chunk_coord] as Node3D
@@ -631,6 +680,12 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 				yaw_rad = atan2(across.x, across.z)
 		var xform: Transform3D = Transform3D(Basis(Vector3.UP, yaw_rad), world_p)
 
+		# Every MAPPED hex contributes ground, including the ones whose own tile is an authored building:
+		# the surface runs UNDER the objects, so it must not stop at their door. Unmapped ground is left
+		# out on purpose — the frontier slab is meant to read as ground the road has not reached.
+		if continuous and not is_unmapped:
+			ground_entries.append({"hex": h, "cue": 1.0 if in_zone else 0.0})
+
 		var inst_col: Color = Color.WHITE
 		if is_unmapped:
 			# The unmapped slab carries its own value: the BLOCKED/outer dimming below would lift it
@@ -677,10 +732,17 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 			_append_bucket(buckets, hex_biome.id, archetype_id, in_zone, true, xform, Color.WHITE)
 			continue
 
+		# In continuous mode a hex that would have drawn a GROUND tile of its own does not: that ground is
+		# part of the chunk's single surface instead. The OBJECT branches above are untouched.
+		if continuous and _is_district_ground_archetype(archetype_id):
+			continue
 		var ground_col: Color = inst_col
 		if _is_district_ground_archetype(archetype_id):
 			ground_col = inst_col * ground_jitter
 		_append_bucket(buckets, hex_biome.id, archetype_id, in_zone, false, xform, ground_col)
+
+	if continuous and not ground_entries.is_empty():
+		_add_continuous_ground(chunk_root, ground_entries, district_map)
 
 	for bucket: Dictionary in buckets.values():
 		var arch_id: String = String(bucket["archetype"])
@@ -781,6 +843,102 @@ static func _is_district_ground_archetype(archetype_id: String) -> bool:
 	if archetype_id == _BiomeTileModels.DISTRICT_GROUND_ARCHETYPE:
 		return true
 	return _BiomeTileModels.DISTRICT_PAD_ARCHETYPES.has(archetype_id)
+
+
+## Adds the chunk's continuous ground: one mesh and one material for every mapped hex in the chunk.
+##
+## The mesh is built from [param entries] (`{ "hex", "cue" }` each) and [param district_map], which
+## answers the blend at every vertex position — see [ContinuousGround] for why that is what makes the
+## surface continuous rather than merely joined.
+func _add_continuous_ground(chunk_root: Node3D, entries: Array, district_map: DistrictMap) -> void:
+	var built: Dictionary = _ContinuousGround.build(entries, district_map)
+	var mesh: ArrayMesh = built.get("mesh") as ArrayMesh
+	if mesh == null:
+		return
+	var districts: Array[String] = []
+	for id: Variant in (built.get("districts", []) as Array):
+		districts.append(String(id))
+	var mi := MeshInstance3D.new()
+	mi.name = "continuous_ground"
+	mi.mesh = mesh
+	mi.material_override = _continuous_ground_material(districts)
+	mi.set_meta("continuous_ground", true)
+	# A chunk built while build mode is already active has to dim immediately, like the authored tiles.
+	mi.transparency = (1.0 - BUILD_MODE_TILESET_ALPHA) if is_build_mode_dimmed else 0.0
+	chunk_root.add_child(mi)
+
+
+## The material one chunk's ground is drawn with: the blend shader, bound to the districts that chunk
+## actually holds. Cached per district triple — a run has a handful of them, and each costs three loads.
+func _continuous_ground_material(districts: Array[String]) -> ShaderMaterial:
+	var key: String = "|".join(districts)
+	var cached: Variant = _continuous_ground_materials.get(key)
+	if cached != null:
+		return cached as ShaderMaterial
+	var mat := ShaderMaterial.new()
+	mat.shader = _GROUND_SHADER
+	var slots: Array[String] = ["a", "b", "c"]
+	for i: int in range(slots.size()):
+		# A chunk naming fewer districts binds the first one again: its weight is zero, so it draws
+		# nothing, but every sampler stays defined.
+		var id: String = ""
+		if i < districts.size():
+			id = districts[i]
+		elif not districts.is_empty():
+			id = districts[0]
+		var cfg: Dictionary = _ground_surface_config(_biome_by_id(id))
+		var albedo: Texture2D = cfg.get("albedo") as Texture2D
+		var normal_tex: Texture2D = cfg.get("normal") as Texture2D
+		mat.set_shader_parameter("ground_%s" % slots[i], albedo)
+		# A district with no derived normal map gets a FLAT one, never its own albedo: the shader blends
+		# three normal maps unconditionally, so an albedo in that slot is not "no normal", it is a random
+		# normal — which is how the city's ground shaded black under a mix of districts.
+		mat.set_shader_parameter("normal_%s" % slots[i], normal_tex if normal_tex != null else _flat_normal())
+		mat.set_shader_parameter("uv_scale_%s" % slots[i], float(cfg.get("uv_scale", 1.15)))
+		mat.set_shader_parameter("value_%s" % slots[i], float(cfg.get("value", 1.0)))
+	_continuous_ground_materials[key] = mat
+	return mat
+
+
+## A 1x1 flat normal map (0.5, 0.5, 1.0), shared by every material that needs one.
+static func _flat_normal() -> Texture2D:
+	if _flat_normal_texture == null:
+		var img := Image.create(1, 1, false, Image.FORMAT_RGB8)
+		img.set_pixel(0, 0, Color(0.5, 0.5, 1.0))
+		_flat_normal_texture = ImageTexture.create_from_image(img)
+	return _flat_normal_texture
+
+
+## A district's ground surface in the form the blend shader wants it: its albedo and normal textures plus
+## the two numbers the per-hex materials carry (world units per repeat, and the value lift).
+##
+## A district that names no surface of its own is the CITY: authored paving, which is what its hexes have
+## always stood on — so the city keeps its own material rather than being special-cased out of the blend.
+func _ground_surface_config(biome: BiomeData) -> Dictionary:
+	var cfg: Dictionary = {}
+	if biome != null and not biome.ground_surface.is_empty():
+		cfg = GROUND_SURFACES.get(biome.ground_surface, {}) as Dictionary
+	if cfg.is_empty():
+		return {
+			"albedo": load(FOUNDATION_PAVING_TEX) as Texture2D,
+			"normal": null,
+			"uv_scale": 1.15,
+			"value": 1.35,
+		}
+	var albedo_path: String = String(cfg.get("albedo", ""))
+	var normal_path: String = String(cfg.get("normal", ""))
+	var albedo: Texture2D = null
+	if not albedo_path.is_empty() and ResourceLoader.exists(albedo_path):
+		albedo = load(albedo_path) as Texture2D
+	var normal_tex: Texture2D = null
+	if not normal_path.is_empty() and ResourceLoader.exists(normal_path):
+		normal_tex = load(normal_path) as Texture2D
+	return {
+		"albedo": albedo,
+		"normal": normal_tex,
+		"uv_scale": float(cfg.get("uv_scale", 1.15)),
+		"value": float(cfg.get("value", 1.0)),
+	}
 
 
 ## The material [param biome]'s ground is painted with, or null when it names no surface (or its files

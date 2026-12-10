@@ -372,11 +372,24 @@ func ground_blend_at(hex_f: Vector2) -> Dictionary:
 	# it is about `2 * blend_hexes`, and it is set by this in the manner of a softmax temperature.
 	var s: float = maxf(0.05, balance.ground_blend_hexes) * 0.5
 
+	# THE CORE IS A REGION, NOT A SITE, and it has to be weighted as one.
+	#
+	# The discrete field's rule is "inside the disc the core, outside it the nearest site", with a hard
+	# edge at the disc's radius. Modelling the core as one more candidate in the distance comparison does
+	# NOT reproduce that: a region's distance to its own boundary is not comparable with a distance to a
+	# POINT, so a point a hex outside the disc still measured "1 hex from the core" while its nearest site
+	# centre was five away — and the city therefore won ground that the map had already handed to the
+	# Basin. Measured: whole hexes of city paving, with a one-triangle seam, in the middle of the pan.
+	#
+	# So the core's share is a function of the signed distance to its OWN boundary, and the lattice is
+	# weighted inside what is left. The transition is the `2 * s` either side of the disc's edge, which is
+	# the same shape as every other boundary here — and, crucially, it is local to that edge.
+	var d_core: float = _frac_hex_distance(hex_f, Vector2.ZERO) - float(balance.core_radius)
+	var core_share: float = clampf(0.5 - d_core / (2.0 * s), 0.0, 1.0)
+
 	# Each district's NEAREST ground: a district is present once, however many of its sites are in range
 	# (two sites of one district meeting at their own Voronoi edge is not a boundary at all).
 	var nearest: Dictionary = {}
-	var d_core: float = _frac_hex_distance(hex_f, Vector2.ZERO) - float(balance.core_radius)
-	nearest[core_biome_id] = d_core
 	var base: Vector2i = site_of(Vector2i(floori(hex_f.x), floori(hex_f.y)))
 	for dq: int in range(-1, 2):
 		for dr: int in range(-1, 2):
@@ -390,24 +403,37 @@ func ground_blend_at(hex_f: Vector2) -> Dictionary:
 		if not is_equal_approx(float(nearest[x]), float(nearest[y])):
 			return float(nearest[x]) < float(nearest[y])
 		return x < y)
+	# The lattice's softmin, over what the core has not already claimed.
+	var shares: Dictionary = {}
+	if core_share > 0.0:
+		shares[core_biome_id] = core_share
 	var d_min: float = float(nearest[ids[0]])
-	# Softmin, shifted by the nearest distance so the exponentials cannot run away well inside the core.
-	var scaled: Array = []
+	var lattice_total: float = 0.0
+	var lattice: Array = []
 	for i: int in range(ids.size()):
-		scaled.append({
-			"id": String(ids[i]),
-			"w": exp(-(float(nearest[ids[i]]) - d_min) / s),
-		})
-	# The three nearest districts, and the rest are a share too small to draw. A fourth district can only
-	# matter at a point where four sites are equidistant, which is why three is the model's limit.
-	scaled.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		var w: float = exp(-(float(nearest[ids[i]]) - d_min) / s)
+		lattice.append({"id": String(ids[i]), "w": w})
+		lattice_total += w
+	if lattice_total > 0.0:
+		for entry: Dictionary in lattice:
+			var share: float = float(entry["w"]) / lattice_total * (1.0 - core_share)
+			var id: String = String(entry["id"])
+			shares[id] = float(shares.get(id, 0.0)) + share
+	# The three largest shares, and the rest are too small to draw. A fourth district can only matter at a
+	# point where four sites are equidistant, which is why three is the model's limit.
+	var ranked: Array = []
+	for id: String in shares.keys():
+		var share: float = float(shares[id])
+		if share > 0.0:
+			ranked.append({"id": id, "w": share})
+	ranked.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
 		if not is_equal_approx(float(x["w"]), float(y["w"])):
 			return float(x["w"]) > float(y["w"])
 		return String(x["id"]) < String(y["id"]))
-	if scaled.size() > 3:
-		scaled.resize(3)
+	if ranked.size() > 3:
+		ranked.resize(3)
 	var total: float = 0.0
-	for entry: Dictionary in scaled:
+	for entry: Dictionary in ranked:
 		total += float(entry["w"])
 	if total <= 0.0:
 		return empty
@@ -415,7 +441,7 @@ func ground_blend_at(hex_f: Vector2) -> Dictionary:
 	# a texture per named district, so naming one at 1e-9 would cost a sampler for nothing.
 	var out: Array = []
 	var kept: float = 0.0
-	for entry: Dictionary in scaled:
+	for entry: Dictionary in ranked:
 		var share: float = float(entry["w"]) / total
 		if share < MIN_SHARE:
 			continue

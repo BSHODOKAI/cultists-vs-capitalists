@@ -20,9 +20,10 @@ const _TerrainView = preload("res://scripts/world/terrain_view.gd")
 const _PathView = preload("res://scripts/world/path_view.gd")
 const _OverlayView = preload("res://scripts/world/overlay_view.gd")
 const _AuthoredObjectiveModels = preload("res://scripts/world/authored_objective_models.gd")
+const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd")
 const _TelegraphLayer = preload("res://scripts/ui/telegraph_layer.gd")
 
-const BUILD_TAG := "districts_v30"
+const BUILD_TAG := "districts_v31"
 const OUT_DIR := "res://graphics_generation/districts/captures/"
 
 ## The run to reproduce. 4242 keeps the same map as the district tests, so a capture and a guard can be
@@ -184,6 +185,40 @@ func _ready() -> void:
 	await _shoot(cam, "frontier", _HexMath.hex_to_world(spawn_end, 0.0), 24.0, 38.0)
 	# The whole territory, so the place sizes can be judged against each other.
 	await _shoot(cam, "territory", _HexMath.hex_to_world(seam, 0.0), OVERVIEW_SIZE, OVERVIEW_DIST)
+
+	# Diagnostic: what the per-hex resolver actually hands each hex near the seam. A ground that draws
+	# wrong has to be attributed to an ARCHETYPE rather than guessed at from a frame — this prints, for
+	# every hex in the seam's neighbourhood: the id, whether it is authored, and whether the renderer
+	# treats it as ground at all.
+	var counts: Dictionary = {}
+	for dh: Vector2i in _HexGrid.hex_disk(seam, 10):
+		var db: BiomeData = _TerrainView.resolve_display_biome_for_hex(dh, dm, _BiomeLibrary.get_default_biome())
+		var da: String = _TerrainView.resolve_archetype_for_hex(
+			dh, grid, pgen, dm, reveal, _BiomeLibrary.get_default_biome(), db)
+		var is_auth: bool = not _AuthoredTileModels.get_entry(da, db.id).is_empty()
+		var is_ground: bool = _TerrainView._is_district_ground_archetype(da)
+		var kind: String = "%s/%s" % [
+			"authored" if is_auth else "procedural", "ground" if is_ground else "NOT-ground"]
+		counts["%s (%s, drawn as %s)" % [da, kind, db.id]] = int(counts.get("%s (%s, drawn as %s)" % [da, kind, db.id], 0)) + 1
+	var ckeys: Array = counts.keys()
+	ckeys.sort()
+	for ck: String in ckeys:
+		print("[%s]   near-seam archetype %-64s x%d" % [BUILD_TAG, ck, counts[ck]])
+
+	# A/B: the SAME camera, seed, growth count and reveal — the ground drawn as one continuous surface
+	# instead of one tile per hex (`ROADMAP.md` §17). Shot back to back so a difference between the two
+	# frames can only be the renderer, which is the one thing a comparison like this has to guarantee.
+	terrain.call("set_continuous_ground", true)
+	terrain.call("build_all_pending_chunks")
+	await _shoot(cam, "seam_mid_continuous", _HexMath.hex_to_world(seam, 0.0), 20.0, 34.0)
+	await _shoot(cam, "seam_close_continuous", _HexMath.hex_to_world(seam, 0.0), 11.0, 22.0)
+	for i: int in range(mini(_seam_prop_hexes.size(), 3)):
+		var ch: Vector2i = _seam_prop_hexes[i]
+		await _shoot(cam, "seam_prop_%d_%d_continuous" % [ch.x, ch.y],
+			_HexMath.hex_to_world(ch, 0.0), 4.0, 12.0)
+	await _shoot(cam, "frontier_continuous", _HexMath.hex_to_world(spawn_end, 0.0), 24.0, 38.0)
+	terrain.call("set_continuous_ground", false)
+	terrain.call("build_all_pending_chunks")
 
 	# Objective SITES: the district's gameplay payload. The overlay draws their rings, fills and glyphs
 	# and — once a district has authored landmarks — the landmark model itself, resolved from the site
