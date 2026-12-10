@@ -232,6 +232,14 @@ func _ready() -> void:
 	# a gantry, so this frame is the check that a player can still tell the two apart from the cues.
 	await _shoot_build_cues(cam, gs, overlay, "cooling_basin")
 
+	# …and the SAME frame with the continuous ground on. The build cue is the one thing the renderer swap
+	# moves house: it lived in each ground tile's vertex colours and now lives in the continuous surface's
+	# alpha, so "can the player still see where a tower may go" is a gameplay question, not a look, and it
+	# is answered here from the same camera and the same overlay.
+	terrain.call("set_continuous_ground", true)
+	terrain.call("build_all_pending_chunks")
+	await _shoot_build_cues(cam, gs, overlay, "cooling_basin", "_continuous")
+
 	# The SEIZURE, as the player meets it: the state flip runs through the real capture path and the
 	# real signal chain, and the real TelegraphLayer draws the banner over the ground it describes.
 	await _shoot_seizure(cam, gs)
@@ -242,7 +250,7 @@ func _ready() -> void:
 ## Build mode over a district: paints the real build-zone cues with a real `TowerData` and a real
 ## placement validation, then frames ground that holds BOTH buildable hexes and the district's blocked
 ## ones, so "can the player tell?" is answered from the shipping overlay rather than from an argument.
-func _shoot_build_cues(cam: Camera3D, gs: Node, overlay: Node, biome_id: String) -> void:
+func _shoot_build_cues(cam: Camera3D, gs: Node, overlay: Node, biome_id: String, tag_suffix: String = "") -> void:
 	var dm: DistrictMap = gs.get("district_map") as DistrictMap
 	var reveal: RevealField = gs.get("reveal_field") as RevealField
 	var ts: TowerSystem = gs.get("tower_system") as TowerSystem
@@ -281,7 +289,7 @@ func _shoot_build_cues(cam: Camera3D, gs: Node, overlay: Node, biome_id: String)
 	overlay.call("update_hover", anchor, true, td, validation, null, ts)
 	print("[%s] build cues over %s at %s: %d valid neighbours, %d blocked" % [
 		BUILD_TAG, biome_id, str(anchor), best, 19 - best])
-	await _shoot(cam, "buildmode_%s" % biome_id, _HexMath.hex_to_world(anchor, 0.0), 17.0, 32.0)
+	await _shoot(cam, "buildmode_%s%s" % [biome_id, tag_suffix], _HexMath.hex_to_world(anchor, 0.0), 17.0, 32.0)
 
 
 ## Loses one site to the corporations and shoots the moment. Nothing here calls a private handler: the
