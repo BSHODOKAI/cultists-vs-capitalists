@@ -54,7 +54,7 @@ static func archetype_at(hex: Vector2i, dm: DistrictMap, grid: HexGrid = null) -
 	var best: String = ""
 	var best_rank: int = 1 << 30
 	for anchor: Vector2i in _HexGrid.hex_disk(hex, reach):
-		var axis: Vector2i = _anchor_axis(anchor, dm, grid)
+		var axis: Vector2i = dm.crossing_anchor_axis(anchor, grid)
 		if axis == Vector2i.ZERO:
 			continue
 		var comp: CompositionData = _composition_for(anchor, axis, dm)
@@ -74,8 +74,12 @@ static func archetype_at(hex: Vector2i, dm: DistrictMap, grid: HexGrid = null) -
 
 ## The axis a crossing runs along when [param hex] is its anchor — the direction across the boundary,
 ## pointing into the second district — or [constant Vector2i.ZERO] when [param hex] anchors nothing.
-static func _anchor_axis(hex: Vector2i, dm: DistrictMap, grid: HexGrid = null) -> Vector2i:
-	var dir: Vector2i = _candidate_axis(hex, dm, grid)
+##
+## Public because `DistrictMap` memoises it (`crossing_anchor_axis`): the rank test below weighs every
+## candidate near a hex, and every query weighs every anchor near itself, so the same hex is decided
+## many times over.
+static func compute_anchor_axis(hex: Vector2i, dm: DistrictMap, grid: HexGrid = null) -> Vector2i:
+	var dir: Vector2i = compute_candidate_axis(hex, dm, grid)
 	if dir == Vector2i.ZERO:
 		return Vector2i.ZERO
 	var comp: CompositionData = _composition_for(hex, dir, dm)
@@ -101,8 +105,10 @@ static func _composition_for(hex: Vector2i, dir: Vector2i, dm: DistrictMap) -> C
 
 
 ## The compositional half of the anchor test: this hex wants a crossing, on its own account. Split out
-## because the rank test below has to run it on candidates WITHOUT recursing into the rank test.
-static func _candidate_axis(hex: Vector2i, dm: DistrictMap, grid: HexGrid = null) -> Vector2i:
+## because the rank test below has to run it on candidates WITHOUT recursing into the rank test — and
+## memoised by `DistrictMap.crossing_candidate_axis`, because the rank scan asks about 37 hexes for
+## every candidate and the answer is the same every time.
+static func compute_candidate_axis(hex: Vector2i, dm: DistrictMap, grid: HexGrid = null) -> Vector2i:
 	var dir: Vector2i = dm.seam_installation_direction(hex)
 	if dir == Vector2i.ZERO:
 		return Vector2i.ZERO
@@ -158,7 +164,7 @@ static func _outranks_neighbours(
 	for c: Vector2i in _HexGrid.hex_disk(hex, conflict):
 		if c == hex:
 			continue
-		if _candidate_axis(c, dm, grid) == Vector2i.ZERO:
+		if dm.crossing_candidate_axis(c, grid) == Vector2i.ZERO:
 			continue
 		if _outranks(dm.run_seed, c, hex):
 			return false

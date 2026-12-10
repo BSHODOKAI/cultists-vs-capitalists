@@ -37,6 +37,18 @@ const FOUNDATION_PAVING_TEX := "res://assets/generated/uc_plaza_paving.png"
 ## until a surface was authored. `value` is the same lever the paving's lift uses — the paving is
 ## mid-dark and needs 1.35 to sit at its neighbours' value; the Basin's pan is already bright.
 const GROUND_SURFACES: Dictionary = {
+	# The city's OWN ground. It has been authored paving since long before districts existed — the
+	# per-hex ground tiles and the tower foundations are both painted with it — but it was never
+	# declared as a `ground_surface`, so the continuous renderer fell back to `FOUNDATION_PAVING_TEX`
+	# with a guessed lift and the city came out pale beige where the rest of the game draws it grey.
+	# Declaring it costs nothing and makes the two renderers agree by construction: same texture, same
+	# world scale, same lift as the paving the tiles already use. No derived normal exists for it, so
+	# it takes the flat one — which is exactly the case that flat-normal path was written for.
+	"city_paving": {
+		"albedo": FOUNDATION_PAVING_TEX,
+		"uv_scale": 1.15,
+		"value": 1.35,
+	},
 	"basin_salt_pan": {
 		"albedo": "res://assets/generated/surface_basin_salt_pan.png",
 		"normal": "res://assets/generated/surface_basin_salt_pan_normal.png",
@@ -363,7 +375,7 @@ static func resolve_archetype_for_hex(
 	# the bucket key and the palette anyway, so passing it in halves the district resolution per hex —
 	# which is what made panning stutter (see `DistrictMap.MAX_ID_CACHE_ENTRIES` and the seam helpers).
 	var b: BiomeData = known_biome if known_biome != null \
-		else resolve_display_biome_for_hex(hex, district_map, fallback_biome)
+		else resolve_display_biome_for_hex(hex, district_map, fallback_biome, grid)
 	# The Sanctum's footprint draws its own GROUND, and this check comes BEFORE the path check: the
 	# path runs into the base hexes, and its road tile must not be drawn across the compound.
 	#
@@ -451,7 +463,7 @@ func get_hex_biome(hex: Vector2i) -> BiomeData:
 ## neighbour's ground for looks is still IN its own district. Keeping the two apart is what lets the
 ## seam be ragged without the district field itself becoming blurry.
 static func resolve_display_biome_for_hex(
-	hex: Vector2i, district_map: DistrictMap, fallback_biome: BiomeData
+	hex: Vector2i, district_map: DistrictMap, fallback_biome: BiomeData, grid: HexGrid = null
 ) -> BiomeData:
 	var own: BiomeData = resolve_biome_for_hex(hex, district_map, fallback_biome)
 	if district_map != null and own.has_seam_props() and district_map.balance.seam_band_hexes > 0:
@@ -464,7 +476,7 @@ static func resolve_display_biome_for_hex(
 		# biome blended to the neighbour would resolve the authored model out of existence and leave a
 		# procedural stand-in behind — a silent downgrade with no error and no visual cue. The inner hexes
 		# of a corridor are the ones at risk: they are not themselves on the installation edge.
-		if not district_map.composition_archetype_at(hex).is_empty():
+		if not district_map.composition_archetype_at(hex, grid).is_empty():
 			return own
 	return _seam_biome(hex, district_map, own)
 
@@ -663,7 +675,7 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 			and not is_path and not is_blk and not grid.is_base_hex(h)
 		# Resolved ONCE and shared: the archetype pick, the palette lookup and the authored-tile scope all
 		# need the same display biome, and resolving it per use was the expensive part of a pan.
-		var hex_biome: BiomeData = resolve_display_biome_for_hex(h, district_map, fallback_biome)
+		var hex_biome: BiomeData = resolve_display_biome_for_hex(h, district_map, fallback_biome, grid)
 		var archetype_id: String = resolve_archetype_for_hex(
 			h, grid, pgen, district_map, reveal, fallback_biome, hex_biome
 		)

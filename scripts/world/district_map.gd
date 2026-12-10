@@ -82,6 +82,17 @@ var _id_cache: Dictionary = {}
 ## chunk build asks about the same hex several times; the crossing's answer is a pure function of the
 ## seed and the district field, so it can be memoised exactly like the id itself.
 var _composition_cache: Dictionary = {}
+## Hex -> whether it wants to anchor a crossing, and hex -> the axis it actually anchors. Both are pure
+## functions of the seed, the field and the terrain, and both are asked MANY times: a crossing query
+## weighs every anchor candidate near a hex, and every candidate weighs every candidate near ITSELF to
+## settle who wins. Measured before these memos: 11,774 `hash_hex` calls in a frame while panning, and
+## the 1% low fell from 88 to 50 FPS. With them, the whole scan is dictionary hits after the first ask.
+var _candidate_cache: Dictionary = {}
+var _anchor_cache: Dictionary = {}
+## Hex -> the mutually-agreed crossing edge ([method seam_installation_direction]). Each answer costs two
+## six-neighbour scans plus their biome lookups, and the seam channel, the palette and every crossing
+## candidate all ask about the same hexes.
+var _installation_cache: Dictionary = {}
 ## Ceiling on [member _id_cache]: an endless run asks about a lot of hexes. On overflow the memo is
 ## dropped wholesale rather than evicted piecemeal — it is only a cache, so refilling it is free.
 const MAX_ID_CACHE_ENTRIES: int = 65536
@@ -132,6 +143,9 @@ func set_core_anchors(hexes: Array[Vector2i]) -> void:
 	_core_cells.clear()
 	_id_cache.clear()
 	_composition_cache.clear()   # crossings are placed relative to the districts, which just moved
+	_candidate_cache.clear()
+	_anchor_cache.clear()
+	_installation_cache.clear()
 	for a: Vector2i in core_anchors:
 		for h: Vector2i in _HexGrid.hex_disk(a, _anchor_radius):
 			_core_cells[h] = true
@@ -189,6 +203,11 @@ func biome_at(hex: Vector2i) -> BiomeData:
 func composition_archetype_at(hex: Vector2i, grid: HexGrid = null) -> String:
 	if compositions.is_empty():
 		return ""
+	# Cached only when the terrain was consulted: the answer depends on what is standing on the corridor
+	# (rubble, road, the base), and a caller with no grid would otherwise store a permissive answer that
+	# the drawing path would then trust — which is exactly how a crossing ends up drawn across rubble.
+	if grid == null:
+		return _CompositionField.archetype_at(hex, self, null)
 	var cached: Variant = _composition_cache.get(hex)
 	if cached != null:
 		return String(cached)
@@ -197,6 +216,41 @@ func composition_archetype_at(hex: Vector2i, grid: HexGrid = null) -> String:
 		_composition_cache.clear()
 	_composition_cache[hex] = archetype
 	return archetype
+
+
+## The axis [param hex] would run a crossing along if it anchors one, or [constant Vector2i.ZERO].
+## Memoised: the rank test that decides it weighs every candidate near a hex.
+func crossing_anchor_axis(hex: Vector2i, grid: HexGrid = null) -> Vector2i:
+	if compositions.is_empty():
+		return Vector2i.ZERO
+	if grid == null:
+		return _CompositionField.compute_anchor_axis(hex, self, null)
+	var cached: Variant = _anchor_cache.get(hex)
+	if cached != null:
+		return cached as Vector2i
+	var dir: Vector2i = _CompositionField.compute_anchor_axis(hex, self, grid)
+	if _anchor_cache.size() >= MAX_ID_CACHE_ENTRIES:
+		_anchor_cache.clear()
+	_anchor_cache[hex] = dir
+	return dir
+
+
+## Whether [param hex] wants to anchor a crossing on its own account — the cheap half of the test, split
+## out because the rank test has to run it on candidates without recursing into the rank test. Memoised
+## for the same reason as [method crossing_anchor_axis]: the scan asks about 37 hexes per candidate.
+func crossing_candidate_axis(hex: Vector2i, grid: HexGrid = null) -> Vector2i:
+	if compositions.is_empty():
+		return Vector2i.ZERO
+	if grid == null:
+		return _CompositionField.compute_candidate_axis(hex, self, null)
+	var cached: Variant = _candidate_cache.get(hex)
+	if cached != null:
+		return cached as Vector2i
+	var dir: Vector2i = _CompositionField.compute_candidate_axis(hex, self, grid)
+	if _candidate_cache.size() >= MAX_ID_CACHE_ENTRIES:
+		_candidate_cache.clear()
+	_candidate_cache[hex] = dir
+	return dir
 
 
 ## True when [param hex] is on the mapped edge: it, or any neighbour, wears a different district.
@@ -288,6 +342,17 @@ func seam_direction(hex: Vector2i, start_index: int = 0) -> Vector2i:
 ## Both ends must choose the same physical edge. This prevents forks and gives
 ## every installation one axis, independent of chunk order or reveal state.
 func seam_installation_direction(hex: Vector2i) -> Vector2i:
+	var cached: Variant = _installation_cache.get(hex)
+	if cached != null:
+		return cached as Vector2i
+	var dir: Vector2i = _compute_installation_direction(hex)
+	if _installation_cache.size() >= MAX_ID_CACHE_ENTRIES:
+		_installation_cache.clear()
+	_installation_cache[hex] = dir
+	return dir
+
+
+func _compute_installation_direction(hex: Vector2i) -> Vector2i:
 	var dir: Vector2i = _preferred_installation_edge(hex)
 	if dir != Vector2i.ZERO and _preferred_installation_edge(hex + dir) == -dir:
 		return dir

@@ -25,3 +25,4 @@ seam_pair_archetypes = {
 "cooling_basin": "seam_city_storm_drain",
 "write_off_belt": "seam_city_loading_bay"
 }
+ground_surface = "city_paving"

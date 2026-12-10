@@ -25,7 +25,7 @@ const _CompositionLibrary = preload("res://scripts/world/composition_library.gd"
 const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd")
 const _TelegraphLayer = preload("res://scripts/ui/telegraph_layer.gd")
 
-const BUILD_TAG := "districts_v37"
+const BUILD_TAG := "districts_v38"
 const OUT_DIR := "res://graphics_generation/districts/captures/"
 
 ## The run to reproduce. 4242 keeps the same map as the district tests, so a capture and a guard can be
@@ -189,6 +189,11 @@ func _ready() -> void:
 	var terrain := _TerrainView.new()
 	terrain.name = "TerrainView"
 	add_child(terrain)
+	# The A/B needs its CONTROL arm stated, not inherited: `TerrainView` takes the renderer from the
+	# balance when nothing sets it, and the balance now ships the continuous ground ON — so without this
+	# line both passes would draw the new renderer and the comparison would be of a thing with itself
+	# (measured: byte-identical frames, same pixel counts, in `districts_v38`).
+	terrain.set_continuous_ground(false)
 	# The landmark contract, mirrored from `MainSceneController`: a landmark whose geometry spans its own
 	# hex OWNS that hex's floor, so the district's ground tile and foundation are not drawn there (see
 	# `TerrainView.set_ground_suppressor`). The harness builds its own views, so it has to wire this
