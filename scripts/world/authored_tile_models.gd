@@ -30,6 +30,10 @@ const FIT_RADIUS := 0.823  # 0.866 apothem * 0.95
 const MAX_TILE_DEPTH: float = 0.60
 ## Below this, a model is treated as having no depth at all (float noise, not a hole).
 const DEPTH_EPSILON: float = 0.005
+## How tall a PATCH asset (see [method fit_into_patch]) may come out before it is warned about. The
+## tallest thing a district stands on its ground today is the twin-spire skyscraper at 2.35, so a block
+## past 2.6 stops reading as a neighbour of it and starts reading as a monument.
+const PATCH_TALL_WARN: float = 2.6
 
 ## archetype_id -> { glb, albedo, normal, orm, target_height, yaw, foundation, fit_radius }
 ##   target_height : world height the model is scaled to (the procedural read it replaces).
@@ -391,6 +395,31 @@ const TILES: Dictionary = {
 		"albedo_tint": Color(0.84, 0.82, 0.78),
 		"foundation": "district_ground",
 	},
+	# A PATCH BLOCK — the first terrain object authored to a FOOTPRINT instead of to a hex
+	# (`ROADMAP.md` §17). It declares `target_width` rather than `target_height`, so it is sized by its
+	# long side and nothing clamps it into the hex inradius; its walls meet grade with no pad of any kind,
+	# so the continuous ground runs under and around it and its silhouette cuts across hex edges.
+	#
+	# It is NOT a per-hex archetype: no `BiomeData` lists it, so the chunk builder never places one. Who
+	# places it is the layout (`PatchLayout`, next), which is where offsets, rotations and the hexes the
+	# block actually occupies get decided.
+	"city_block_a": {
+		"glb": "res://assets/generated/models/city_block_a.glb",
+		"albedo": "res://assets/generated/models/city_block_a_texture_20250901.png",
+		"normal": "res://assets/generated/models/city_block_a_normal.png",
+		"orm": "res://assets/generated/models/city_block_a_orm.png",
+		"biome": "urban_center",
+		# 2.2 world units on the long side: 1.27 hexes across, so a placed block overhangs the hex it
+		# stands on and has to be composed with its neighbours rather than slotted in one at a time.
+		"target_width": 2.2,
+		"yaw": PI * 0.25,
+		# The city kit's tiles all carry a tint around 0.84..0.90, and this is a multiply — measured
+		# against them in `districts_v39`: untinted, the block rendered visibly hotter and brighter than
+		# every neighbour it stands beside. The cool bias is deliberate: the generator bakes the
+		# reference render's WARM key light into the albedo, and the city's own tiles were tinted against
+		# the same bias.
+		"albedo_tint": Color(0.85, 0.86, 0.89),
+	},
 }
 
 static var _cache: Dictionary = {}
@@ -508,7 +537,12 @@ static func _build_entry(archetype_id: String) -> Dictionary:
 	var grade_y: float = float(cfg.get("grade_y", NAN))
 	var lift: float = float(cfg.get("lift", 0.0))
 	var squash_y: float = float(cfg.get("squash_y", 1.0))
-	var fit: Dictionary = fit_into_hex(parts, target_h, fit_r, float(cfg.get("yaw", 0.0)), grade_y, lift, squash_y)
+	# A PATCH asset declares a width and takes no hex clamp; a tile declares a height and is fitted into
+	# one hex. Two fits, one entry shape, and which one runs is the entry's own declaration.
+	var is_patch: bool = cfg.has("target_width")
+	var fit: Dictionary = fit_into_patch(parts, float(cfg["target_width"]), float(cfg.get("yaw", 0.0)), grade_y, lift) \
+		if is_patch \
+		else fit_into_hex(parts, target_h, fit_r, float(cfg.get("yaw", 0.0)), grade_y, lift, squash_y)
 
 	var material: Material = _build_material(cfg, archetype_id)
 
@@ -529,7 +563,11 @@ static func _build_entry(archetype_id: String) -> Dictionary:
 		push_warning("AuthoredTileModels: '%s' descends %.2f below grade, past the %.2f cap — it will hang under the board." % [archetype_id, depth, MAX_TILE_DEPTH])
 	probe.free()
 
-	if depth > DEPTH_EPSILON:
+	if is_patch:
+		print("[AuthoredTileModels] '%s': PATCH, %.0f tris, source size %s -> scaled x%.3f to %.2f wide (target %.2f), %.2f tall, grade hint %.3f" % [
+			archetype_id, _tri_count(mesh), str(bounds.size), float(fit["scale"]),
+			float(cfg["target_width"]), float(cfg["target_width"]), mesh.get_aabb().size.y, hint])
+	elif depth > DEPTH_EPSILON:
 		print("[AuthoredTileModels] '%s': %.0f tris, source size %s -> scaled x%.3f, above grade %.2f (target %.2f), DEPTH %.2f%s, grade plane on Y=0, grade hint was %.3f" % [
 			archetype_id, _tri_count(mesh), str(bounds.size), float(fit["scale"]),
 			mesh.get_aabb().size.y - depth, target_h, depth,
@@ -543,10 +581,11 @@ static func _build_entry(archetype_id: String) -> Dictionary:
 		"mesh": mesh,
 		"material": material,
 		"foundation": foundation,
-		"target_height": target_h,
+		"target_height": mesh.get_aabb().size.y if is_patch else target_h,
 		"capped": bool(fit["capped"]),
 		"depth": depth,
 		"lift": lift,
+		"patch": is_patch,
 	}
 
 
@@ -610,6 +649,52 @@ static func fit_into_hex(
 		"xform": Transform3D(basis, place),
 		"scale": s,
 		"capped": capped,
+		"grade": grade,
+		"depth": depth_model * s,
+		"lift": lift,
+	}
+
+
+## The PATCH fit: a uniform scale that sizes the model by an authored FOOTPRINT rather than clamping it
+## into one hex, then the same recentre and grounding as [method fit_into_hex].
+##
+## Why this exists (`ROADMAP.md` §17): a hex is a RULES shape, and the display does not have to wear it.
+## A tile fit into one hex can only ever be a hexagon with a building inside it — every object centred,
+## every object inside the same circle, every object wearing its own baked pad. A patch asset is sized
+## by its long side and its silhouette is free to cut across hex edges, which is what lets a district
+## read as a place the hex grid is superimposed on.
+##
+## The scale comes from the model's UNROTATED footprint: `target_width` means "the long side of this
+## block measures this many world units", and the placement's own yaw then turns it where it belongs.
+## Measuring after the yaw would make `target_width` mean something different for every rotation.
+##
+## There is no width CAP here — that is the whole point — but a patch that comes out too tall to sit
+## beside the district is warned about loudly rather than silently squashed, because the only honest fix
+## is a different model.
+static func fit_into_patch(
+	parts: Array,
+	target_width: float,
+	yaw: float,
+	grade_y: float = NAN,
+	lift: float = 0.0
+) -> Dictionary:
+	var bounds: AABB = _bounds_of(parts)
+	var grade: float = bounds.position.y if is_nan(grade_y) else grade_y
+	var depth_model: float = maxf(grade - bounds.position.y, 0.0)
+	var above: float = maxf(bounds.end.y - grade, 0.0001)
+	var widest: float = maxf(maxf(bounds.size.x, bounds.size.z), 0.0001)
+	var s: float = target_width / widest
+	var height: float = above * s
+	if height > PATCH_TALL_WARN:
+		push_warning("AuthoredTileModels: a %s-wide patch comes out %.2f tall, past the %.2f a district tile reaches — expect it to tower over its neighbours." % [
+			str(target_width), height, PATCH_TALL_WARN])
+	var basis: Basis = Basis(Vector3.UP, yaw).scaled(Vector3(s, s, s))
+	var pivot := Vector3(bounds.get_center().x, grade, bounds.get_center().z)
+	var place: Vector3 = -(basis * pivot) + Vector3.UP * lift
+	return {
+		"xform": Transform3D(basis, place),
+		"scale": s,
+		"capped": false,
 		"grade": grade,
 		"depth": depth_model * s,
 		"lift": lift,

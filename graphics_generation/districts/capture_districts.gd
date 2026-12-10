@@ -25,7 +25,7 @@ const _CompositionLibrary = preload("res://scripts/world/composition_library.gd"
 const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd")
 const _TelegraphLayer = preload("res://scripts/ui/telegraph_layer.gd")
 
-const BUILD_TAG := "districts_v38"
+const BUILD_TAG := "districts_v40"
 const OUT_DIR := "res://graphics_generation/districts/captures/"
 
 ## The run to reproduce. 4242 keeps the same map as the district tests, so a capture and a guard can be
@@ -51,6 +51,12 @@ var _seam_prop_hexes: Array[Vector2i] = []
 var _crossing_anchor: Vector2i = Vector2i.ZERO
 var _crossing_axis: Vector2i = Vector2i.ZERO
 var _crossing_hexes: Array[Vector2i] = []
+## The patch-block demo: the block's registry id, the world position the camera should look at, and how
+## many were placed. Zero means the shot is skipped rather than taken empty.
+const PATCH_BLOCK_ID := "city_block_a"
+const PATCH_BLOCK_BIOME := "urban_center"
+var _patch_focus: Vector3 = Vector3.ZERO
+var _patch_placed: int = 0
 
 ## Which seam prop's boundary to shoot: set it to an archetype id to capture THAT pair's transition, or
 ## leave it empty to take the nearest boundary that can wear props at all.
@@ -186,13 +192,15 @@ func _ready() -> void:
 			print("[%s]   %s" % [BUILD_TAG, row])
 		print("[%s] legend: %s" % [BUILD_TAG, str(legend)])
 
+	_place_patch_blocks(dm, grid, reveal, seam)
+
 	var terrain := _TerrainView.new()
 	terrain.name = "TerrainView"
 	add_child(terrain)
 	# The A/B needs its CONTROL arm stated, not inherited: `TerrainView` takes the renderer from the
 	# balance when nothing sets it, and the balance now ships the continuous ground ON — so without this
 	# line both passes would draw the new renderer and the comparison would be of a thing with itself
-	# (measured: byte-identical frames, same pixel counts, in `districts_v38`).
+	# (measured: byte-identical frames, same pixel counts, in `districts_v40`).
 	terrain.set_continuous_ground(false)
 	# The landmark contract, mirrored from `MainSceneController`: a landmark whose geometry spans its own
 	# hex OWNS that hex's floor, so the district's ground tile and foundation are not drawn there (see
@@ -247,6 +255,10 @@ func _ready() -> void:
 		await _shoot(cam, "crossing_tight", cross_world, 4.5, 13.0)
 		await _shoot(cam, "crossing_close", cross_world, 7.0, 14.0)
 		await _shoot(cam, "crossing_mid", cross_world, 18.0, 30.0)
+	# The patch blocks, on the ground the new renderer draws.
+	if _patch_placed > 0:
+		await _shoot(cam, "patch_blocks_close", _patch_focus, 8.0, 16.0)
+		await _shoot(cam, "patch_blocks_mid", _patch_focus, 20.0, 32.0)
 	# The frontier: mapped ground, then the unmapped slab, with the road's end in frame.
 	await _shoot(cam, "frontier", _HexMath.hex_to_world(spawn_end, 0.0), 24.0, 38.0)
 	# The whole territory, so the place sizes can be judged against each other.
@@ -527,6 +539,54 @@ func _find_crossing(
 	# mapped ground — which is the same kind of shortcut as force-setting the wave and seeding sites.
 	if reveal != null:
 		reveal.call("_reveal_around", _crossing_hexes, 8)
+
+
+## Places the patch block on BLOCKED city hexes near the seam — rubble ground nobody can build on, so a
+## demo cannot collide with a rule — with a sub-hex stagger between them, which is the whole point: three
+## objects that do not sit on a lattice read as a street, not as a board.
+func _place_patch_blocks(dm: DistrictMap, grid: HexGrid, reveal: RevealField, near: Vector2i) -> void:
+	var entry: Dictionary = _AuthoredTileModels.get_entry(PATCH_BLOCK_ID, PATCH_BLOCK_BIOME)
+	if entry.is_empty():
+		print("[%s] no authored entry for '%s': the patch shots will be skipped" % [BUILD_TAG, PATCH_BLOCK_ID])
+		return
+	var mesh: Mesh = entry.get("mesh") as Mesh
+	var mat: Material = entry.get("material") as Material
+	if mesh == null or mat == null:
+		return
+	var spots: Array[Vector2i] = []
+	for h: Vector2i in _HexGrid.hex_disk(near, 12):
+		if spots.size() >= 4:
+			break
+		if not reveal.is_revealed(h) or not grid.is_blocked(h):
+			continue
+		if dm.district_id_at(h) != PATCH_BLOCK_BIOME:
+			continue
+		var far_enough: bool = true
+		for s: Vector2i in spots:
+			if _HexGrid.hex_distance(s, h) < 2:   # leave a gap so each block reads on its own
+				far_enough = false
+		if far_enough:
+			spots.append(h)
+	# A stagger in WORLD units, not hex steps: the middle block sits off the line its neighbours make.
+	var offsets: Array[Vector3] = [Vector3(0, 0, 0), Vector3(0.42, 0, -0.26), Vector3(-0.35, 0, 0.31), Vector3(0.9, 0, 0.6)]
+	var yaws: Array[float] = [0.0, 0.28, -0.35, 0.6]
+	var root := Node3D.new()
+	root.name = "PatchBlocks"
+	add_child(root)
+	for i: int in range(spots.size()):
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = mat
+		var p: Vector3 = _HexMath.hex_to_world(spots[i], 0.0) + offsets[i]
+		mi.transform = Transform3D(Basis(Vector3.UP, yaws[i]), p)
+		root.add_child(mi)
+		print("[%s] patch block %s at %s (offset %s, yaw %.2f rad)" % [
+			BUILD_TAG, PATCH_BLOCK_ID, str(spots[i]), str(offsets[i]), yaws[i]])
+	if spots.is_empty():
+		print("[%s] no blocked %s hexes near %s: the patch shots will be empty" % [BUILD_TAG, PATCH_BLOCK_BIOME, str(near)])
+	else:
+		_patch_focus = _HexMath.hex_to_world(spots[floori(float(spots.size()) * 0.5)], 0.0)
+		_patch_placed = spots.size()
 
 
 func _shoot_sites(cam: Camera3D, gs: Node) -> void:
