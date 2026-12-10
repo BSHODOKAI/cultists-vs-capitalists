@@ -78,6 +78,28 @@ const DEFAULT_PATH: String = "res://data/map_balance.tres"
 @export_range(0, 4) var seam_band_hexes: int = 1
 
 
+@export_group("Ground surface (experimental)")
+## Draw the ground as ONE continuous surface per chunk instead of one tile per hex.
+##
+## This is the overhaul's opt-in switch and it is OFF by default: the per-hex renderer is the shipped
+## look, and the continuous one is being proved against it on a single crossing before it goes anywhere
+## near the rest of the map. See `ROADMAP.md` §17.
+##
+## The reason it exists: a district boundary drawn hex by hex can only ever be a stair of six-sided
+## patches, and a patch that carries no surface of its own reads as a HOLE in the world rather than as
+## ground. A single surface per chunk, sampled in world space and cross-faded across the boundary, has
+## neither problem — and it is what lets the hexes go back to being a rules layer rather than art.
+@export var continuous_ground: bool = false
+## How wide the cross-fade between two districts' ground is, in HEXES, measured either side of the
+## boundary. At 2.0 a district's own surface is pure from two hexes inside its edge inward and the two
+## meet over the four hexes in between.
+##
+## Wide enough to hide the boundary's hex staircase, and narrow enough that the middle of a district
+## still reads as that district rather than as a gradient. It is a DISTANCE, in the gameplay metric
+## (hexes), like every other length in this file.
+@export var ground_blend_hexes: float = 2.0
+
+
 ## The shipped tunables, or built-in defaults when the resource is missing (so a headless test or a
 ## tool never has to guard the load).
 static func load_default() -> MapBalanceData:

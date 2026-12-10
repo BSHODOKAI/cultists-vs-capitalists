@@ -39,6 +39,12 @@ const _SALT_SITE_Y: int = 877
 const _SALT_SITE_BIOME: int = 404
 const _SALT_SITE_ORDER: int = 991
 
+## The smallest share of a boundary's ground a district may hold and still be NAMED by
+## [method ground_blend_at]. A ground material needs a texture per named district, so a district present
+## at a share of 1e-9 would cost a sampler and draw nothing: below this it is dropped and the rest
+## renormalised. The step this introduces is bounded by the constant itself.
+const MIN_SHARE: float = 0.0001
+
 var run_seed: int = 1
 var balance: MapBalanceData
 ## Biome id -> BiomeData. A district is only ever an id from this catalogue.
@@ -317,6 +323,122 @@ func nearest_site(hex: Vector2i) -> Vector2i:
 				best_order = order
 				best = cell
 	return best
+
+
+## Continuous hex-space distance from a fractional point to a site centre: the same metric
+## [method _HexGrid.hex_distance] uses, extended to fractional coordinates so a ground VERTEX — which
+## sits between hexes — has a distance too. This is what makes the blend field below continuous while
+## staying in the gameplay metric rather than in world units.
+static func _frac_hex_distance(a: Vector2, b: Vector2) -> float:
+	var dq: float = a.x - b.x
+	var dr: float = a.y - b.y
+	return (absf(dq) + absf(dr) + absf(dq + dr)) * 0.5
+
+
+## The CONTINUOUS district field at a fractional hex coordinate: the districts present there and how
+## much of each, summing to 1. At most THREE are named — see the note on triple points below.
+##
+## [method district_id_at] answers one hex at a time, which is all a per-hex tile needs. A continuous
+## ground surface asks about VERTICES — points BETWEEN hexes — so it needs a field that is defined there,
+## and this is that field: the same jittered lattice, measured with the continuous form of the hex metric
+## ([method _frac_hex_distance]) and weighted softly, so the boundary it draws runs along the same place
+## the hexes change district.
+##
+## Returns `{"a", "b", "c", "wa", "wb", "wc"}`: ids sorted so the answer is named the same way round
+## every time, with `w` their shares. `c` is empty and `wc` zero where only two districts meet.
+##
+## The weights are a softmin of distance — `exp(-d / s)` normalised, over each district's NEAREST
+## ground — which is what makes this continuous, and continuity is the whole point: the caller draws a
+## SURFACE from it, so a step in a weight would be a seam in the world.
+##
+## WHY THREE, and why not two: a two-way blend cannot be continuous at a point where three districts
+## meet, because the pair being blended has to change there. Measured on the prototype's first attempt
+## (seed 4242, a walk across the city/Basin boundary): the mix jumped 0.258 in a single sample step with
+## two weights, and the same walk with three steps by less than 0.01. A FIFTH district at one point would
+## reintroduce it, which is why the caller is expected to draw the two or three a chunk actually has.
+##
+## The core is a candidate like any other, carrying the signed distance to its own edge rather than to a
+## site centre, so the disc's boundary cross-fades into whatever the lattice puts beside it and needs no
+## special case at all. Its ANCHOR band ([member core_anchors]) is deliberately not part of the field:
+## that is a small pin around the opening road, and following it here would put a wobbly outline in the
+## middle of the city.
+##
+## Render-only: nothing in gameplay reads this, and the discrete answer stays [method district_id_at].
+func ground_blend_at(hex_f: Vector2) -> Dictionary:
+	var empty: Dictionary = {"a": core_biome_id, "b": "", "c": "", "wa": 1.0, "wb": 0.0, "wc": 0.0}
+	if pool.is_empty():
+		return empty
+	# Half the blend width: the band over which a district's share climbs from one half to nearly all of
+	# it is about `2 * blend_hexes`, and it is set by this in the manner of a softmax temperature.
+	var s: float = maxf(0.05, balance.ground_blend_hexes) * 0.5
+
+	# Each district's NEAREST ground: a district is present once, however many of its sites are in range
+	# (two sites of one district meeting at their own Voronoi edge is not a boundary at all).
+	var nearest: Dictionary = {}
+	var d_core: float = _frac_hex_distance(hex_f, Vector2.ZERO) - float(balance.core_radius)
+	nearest[core_biome_id] = d_core
+	var base: Vector2i = site_of(Vector2i(floori(hex_f.x), floori(hex_f.y)))
+	for dq: int in range(-1, 2):
+		for dr: int in range(-1, 2):
+			var cell := Vector2i(base.x + dq, base.y + dr)
+			var d: float = _frac_hex_distance(hex_f, Vector2(site_center(cell)))
+			var id: String = district_id_for_site(cell)
+			if not nearest.has(id) or d < float(nearest[id]):
+				nearest[id] = d
+	var ids: Array = nearest.keys()
+	ids.sort_custom(func(x: String, y: String) -> bool:
+		if not is_equal_approx(float(nearest[x]), float(nearest[y])):
+			return float(nearest[x]) < float(nearest[y])
+		return x < y)
+	var d_min: float = float(nearest[ids[0]])
+	# Softmin, shifted by the nearest distance so the exponentials cannot run away well inside the core.
+	var scaled: Array = []
+	for i: int in range(ids.size()):
+		scaled.append({
+			"id": String(ids[i]),
+			"w": exp(-(float(nearest[ids[i]]) - d_min) / s),
+		})
+	# The three nearest districts, and the rest are a share too small to draw. A fourth district can only
+	# matter at a point where four sites are equidistant, which is why three is the model's limit.
+	scaled.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		if not is_equal_approx(float(x["w"]), float(y["w"])):
+			return float(x["w"]) > float(y["w"])
+		return String(x["id"]) < String(y["id"]))
+	if scaled.size() > 3:
+		scaled.resize(3)
+	var total: float = 0.0
+	for entry: Dictionary in scaled:
+		total += float(entry["w"])
+	if total <= 0.0:
+		return empty
+	# A district that is present at a share too small to see is not named at all: a ground material needs
+	# a texture per named district, so naming one at 1e-9 would cost a sampler for nothing.
+	var out: Array = []
+	var kept: float = 0.0
+	for entry: Dictionary in scaled:
+		var share: float = float(entry["w"]) / total
+		if share < MIN_SHARE:
+			continue
+		out.append({"id": String(entry["id"]), "w": share})
+		kept += share
+	if out.is_empty():
+		return empty
+	for entry: Dictionary in out:
+		entry["w"] = float(entry["w"]) / kept
+	# Named in a fixed order: two ends of the same boundary must agree about which is which.
+	out.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
+		return String(x["id"]) < String(y["id"]))
+	var a: String = String(out[0]["id"])
+	var b: String = String(out[1]["id"]) if out.size() > 1 else ""
+	var c: String = String(out[2]["id"]) if out.size() > 2 else ""
+	return {
+		"a": a,
+		"b": b,
+		"c": c,
+		"wa": float(out[0]["w"]),
+		"wb": float(out[1]["w"]) if out.size() > 1 else 0.0,
+		"wc": float(out[2]["w"]) if out.size() > 2 else 0.0,
+	}
 
 
 ## The district a site wears. Two ADJACENT sites wear different districts wherever the pool allows it:
