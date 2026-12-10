@@ -68,7 +68,44 @@ To watch in the model step: the **ground floor must not become a slab** (the ref
 awning are building features, not paving), and the **silhouette must stay wider than deep** so the
 block can sit in a row without its neighbours' walls colliding.
 
-## What the first placement measured (2026-12)
+## Take B — the shipped one (2026-12)
+
+`res://assets/generated/city_block_concept_b.png` → `city_block_b.glb`, registered as **`city_block`**
+(ids are take-free on purpose: the entry carries every path, so a re-take never leaves a stale side
+file behind).
+
+Same subject block, with the tile-style block's warm clause replaced by its opposite — the trap take A
+fell into:
+
+> ...regular grids of windows, a recessed service slot between the two masses with a roll-up loading
+> door and a steel canopy... **The windows are ALMOST ALL DARK — dark unlit glass with grey-blue sky
+> reflections — and only two or three panes anywhere in the block are lit, in cold cyan. There is NO
+> interior glow, NO amber or golden light inside the building, no warm lit floors; the concrete is
+> unlit grey and the glass is dark.** ... clean game-asset lighting — a cool overcast key light from the
+> upper left with a neutral ambient fill...
+
+**Style:** "Painterly realism matching the existing Urban Center tile concepts: muted grey and slate
+concrete, desaturated cool neutrals, DARK unlit window glass with a couple of cold cyan panes, clean
+game-asset lighting, no interior lighting."
+
+Measured: 0.971 x 0.602 x 0.402 model units → **2.41:1 wide-to-deep**, fitted to 2.20 wide and landing
+**1.36 tall** — beside the district's 0.9–1.4-tall tiles rather than over them (`districts_v41`).
+
+## The rims are in the tile ART, not in a colour setting
+
+Setting every biome's `build_zone_curb_color` to a neutral next to its own `sidewalk_curb_color` (a
+one-line change per district) removes the green from the PROCEDURAL ground — but the rings around the
+city's hexes survive it, because they are **baked into the authored tiles' own albedos**: the tile
+concepts in `concepts/biomes/` were drawn (deliberately, for a tile kit) as hexagons with a rim, and
+the models inherited it. So the loudest hex read at play zoom cannot be tuned away in code. It goes
+away when the per-hex tiles do — which is the composition slice's job, and the reason that slice
+matters beyond the city's silhouette.
+
+
+## Take A's two findings (2026-12, the first placement)
+
+Finding 1 is what take B exists to fix; finding 2 is the one that turned out NOT to be a colour setting
+(see the rims section above).
 
 Placed in the city and shot (`districts_v39`/`v40_patch_blocks_*`). The pipeline works: the block fits
 to its authored 2.2-unit width with no hex clamp, stands with no pad, crosses hex edges, and reads as a

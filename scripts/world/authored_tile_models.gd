@@ -403,22 +403,23 @@ const TILES: Dictionary = {
 	# It is NOT a per-hex archetype: no `BiomeData` lists it, so the chunk builder never places one. Who
 	# places it is the layout (`PatchLayout`, next), which is where offsets, rotations and the hexes the
 	# block actually occupies get decided.
-	"city_block_a": {
-		"glb": "res://assets/generated/models/city_block_a.glb",
-		"albedo": "res://assets/generated/models/city_block_a_texture_20250901.png",
-		"normal": "res://assets/generated/models/city_block_a_normal.png",
-		"orm": "res://assets/generated/models/city_block_a_orm.png",
+	"city_block": {
+		"glb": "res://assets/generated/models/city_block_b.glb",
+		"albedo": "res://assets/generated/models/city_block_b_texture_20250901.png",
+		"normal": "res://assets/generated/models/city_block_b_normal.png",
+		"orm": "res://assets/generated/models/city_block_b_orm.png",
 		"biome": "urban_center",
 		# 2.2 world units on the long side: 1.27 hexes across, so a placed block overhangs the hex it
 		# stands on and has to be composed with its neighbours rather than slotted in one at a time.
+		# Take B measures 2.41:1 wide-to-deep and lands 1.36 tall here — a street row beside the
+		# district's 0.9-1.4-tall tiles rather than a monument over them.
 		"target_width": 2.2,
 		"yaw": PI * 0.25,
-		# The city kit's tiles all carry a tint around 0.84..0.90, and this is a multiply — measured
-		# against them in `districts_v39`: untinted, the block rendered visibly hotter and brighter than
-		# every neighbour it stands beside. The cool bias is deliberate: the generator bakes the
-		# reference render's WARM key light into the albedo, and the city's own tiles were tinted against
-		# the same bias.
-		"albedo_tint": Color(0.85, 0.86, 0.89),
+		# The city kit's tiles run 0.74..0.92 of their albedo, and this is a multiply. Take A measured
+		# this as a brightness lever and it is NOT one — a multiply cannot dim a lit window, which is why
+		# take B was redrawn with the windows dark instead. It still sits a hair off the kit's own value,
+		# so it keeps a light cool tint rather than none.
+		"albedo_tint": Color(0.92, 0.93, 0.95),
 	},
 }
 

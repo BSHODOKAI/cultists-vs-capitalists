@@ -25,7 +25,7 @@ const _CompositionLibrary = preload("res://scripts/world/composition_library.gd"
 const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd")
 const _TelegraphLayer = preload("res://scripts/ui/telegraph_layer.gd")
 
-const BUILD_TAG := "districts_v40"
+const BUILD_TAG := "districts_v41"
 const OUT_DIR := "res://graphics_generation/districts/captures/"
 
 ## The run to reproduce. 4242 keeps the same map as the district tests, so a capture and a guard can be
@@ -53,7 +53,7 @@ var _crossing_axis: Vector2i = Vector2i.ZERO
 var _crossing_hexes: Array[Vector2i] = []
 ## The patch-block demo: the block's registry id, the world position the camera should look at, and how
 ## many were placed. Zero means the shot is skipped rather than taken empty.
-const PATCH_BLOCK_ID := "city_block_a"
+const PATCH_BLOCK_ID := "city_block"
 const PATCH_BLOCK_BIOME := "urban_center"
 var _patch_focus: Vector3 = Vector3.ZERO
 var _patch_placed: int = 0
@@ -200,7 +200,7 @@ func _ready() -> void:
 	# The A/B needs its CONTROL arm stated, not inherited: `TerrainView` takes the renderer from the
 	# balance when nothing sets it, and the balance now ships the continuous ground ON — so without this
 	# line both passes would draw the new renderer and the comparison would be of a thing with itself
-	# (measured: byte-identical frames, same pixel counts, in `districts_v40`).
+	# (measured: byte-identical frames, same pixel counts, in `districts_v41`).
 	terrain.set_continuous_ground(false)
 	# The landmark contract, mirrored from `MainSceneController`: a landmark whose geometry spans its own
 	# hex OWNS that hex's floor, so the district's ground tile and foundation are not drawn there (see
