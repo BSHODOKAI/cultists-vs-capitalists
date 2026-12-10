@@ -87,6 +87,101 @@ static func _build_unmapped(acc: _PlaceholderModels.MeshAccumulator) -> void:
 
 ## Returns a cached [ArrayMesh] for the given [param biome], [param archetype_id],
 ## and [param is_build_zone] state.
+# ==============================================================================
+# DISTRICT KIT: GROUND AND PADS (procedural, palette-driven)
+# ==============================================================================
+
+## The archetype a DISTRICT draws its buildable ground with, and the one an authored district tile
+## names as its `"foundation"`.
+##
+## It exists because `street_foundation` is not a neutral ground: it is a *tint* into the shared urban
+## plaza paving, so a district using it stands on city pavement. A district's ground is the district's
+## (chalk lakebed, packed dirt, buckled asphalt), so this builder reads the palette and is drawn
+## UNTEXTURED (the chunk material) — here the vertex colour IS the albedo, not a tint.
+const DISTRICT_GROUND_ARCHETYPE: String = "district_ground"
+
+## The cleared pad a district draws under a tower it hosts (its `street_lot_variants`).
+##
+## Three, because the variant-spread rule (`BiomeData.MIN_SPREAD_VARIANT_COUNT`) needs three to forbid
+## an identical run of three; palette-driven, because the pad is only ever seen under the player's own
+## tower and does not deserve an authored kit of its own. `block_foundation`'s four rim planters and the
+## street lot's crosswalk stripes are URBAN props — a district wants the *kind* of clearance it would
+## actually make: a poured pad, a gravel working, or scraped earth.
+const DISTRICT_PAD_ARCHETYPES: Array[String] = [
+	"pad_poured_concrete",
+	"pad_gravel",
+	"pad_packed_dirt",
+]
+
+
+## The ground of a district hex: paving in the district's own palette, with its own build-zone cue.
+##
+## The build cue is the load-bearing part — it is how "you may build here" reads on ground that is not
+## the city's — so it comes from `build_zone_curb_color` rather than from the urban green the shared
+## street foundation hardcodes.
+static func _build_district_ground(acc: _PlaceholderModels.MeshAccumulator, b: BiomeData, in_zone: bool) -> void:
+	var ground: Color = b.street_asphalt_color.lightened(0.10) if in_zone else b.street_asphalt_color.darkened(0.06)
+	var rim: Color = b.build_zone_curb_color.lightened(0.10) if in_zone else b.sidewalk_curb_color.darkened(0.18)
+	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.96, 0.16, -0.16, ground)
+	_add_hex_ring(acc, _HexMath.HEX_SIZE * 0.94, _HexMath.HEX_SIZE * 0.80, 0.008, rim)
+	# A faintly darker inner plate, so a row of ground hexes does not read as one flat sheet.
+	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.79, 0.008, -0.002, ground.darkened(0.06))
+
+
+## The cleared-ground cue every district pad carries: a hazard ring under the tower, in the district's
+## own marking colour. Kept at the urban lot's radius so a tower's footprint covers the same ground in
+## every district.
+static func _add_pad_ring(acc: _PlaceholderModels.MeshAccumulator, b: BiomeData) -> void:
+	_add_hex_ring(acc, 0.66, 0.54, 0.014, b.road_marking_color.darkened(0.15))
+
+
+## Poured concrete pad: the works' own clearance. A swept slab, a kerb block and a cable coil — the
+## vocabulary of a site that was poured and then left, which is what the Cooling Basin does everywhere.
+static func _build_pad_poured_concrete(acc: _PlaceholderModels.MeshAccumulator, b: BiomeData, in_zone: bool) -> void:
+	_build_district_ground(acc, b, in_zone)
+	_add_pad_ring(acc, b)
+	var slab: Color = b.sidewalk_curb_color.lightened(0.16)
+	_add_hex_prism(acc, 0.52, 0.02, -0.002, slab)
+	# Kerb block and a coiled cable at the rim (outside the 0.54 tower radius, so both stay visible
+	# with a tower standing here).
+	acc.add_box(Vector3(0.16, 0.10, 0.10), Vector3(0.70, 0.05, 0.30), slab.darkened(0.18))
+	for coil_i in range(3):
+		acc.add_cyl(0.10, 0.11, 0.02, Vector3(-0.70, 0.01 + float(coil_i) * 0.02, -0.28), b.skyscraper_frame_color, Vector3.ZERO, 8)
+
+
+## Gravel working: a spread pad with ruts, pallets and drums. The Write-Off Belt's clearance — the ground
+## was worked, not built on.
+static func _build_pad_gravel(acc: _PlaceholderModels.MeshAccumulator, b: BiomeData, in_zone: bool) -> void:
+	_build_district_ground(acc, b, in_zone)
+	_add_pad_ring(acc, b)
+	var spread: Color = b.sidewalk_curb_color.lightened(0.05)
+	_add_hex_prism(acc, 0.52, 0.02, -0.002, spread)
+	# Two tyre ruts across the pad (a spread pad is driven over, and the wear is what says so).
+	for rut in [-0.14, 0.14]:
+		acc.add_box(Vector3(0.74, 0.006, 0.06), Vector3(0.0, 0.022, rut), spread.darkened(0.30))
+	# Pallet stack and two drums at the rim.
+	acc.add_box(Vector3(0.22, 0.05, 0.16), Vector3(-0.70, 0.03, 0.28), Color(0.34, 0.26, 0.17))
+	acc.add_box(Vector3(0.20, 0.04, 0.14), Vector3(-0.70, 0.07, 0.28), Color(0.30, 0.23, 0.16))
+	acc.add_cyl(0.07, 0.07, 0.19, Vector3(0.71, 0.095, -0.26), Color(0.42, 0.33, 0.24), Vector3.ZERO, 8)
+	acc.add_cyl(0.07, 0.07, 0.19, Vector3(0.62, 0.095, -0.36), Color(0.36, 0.29, 0.22), Vector3.ZERO, 8)
+
+
+## Packed earth: scraped ground, cut stumps and a log stack. The Unceded Greenbelt's clearance — the
+## cult does not pave, it cuts.
+static func _build_pad_packed_dirt(acc: _PlaceholderModels.MeshAccumulator, b: BiomeData, in_zone: bool) -> void:
+	_build_district_ground(acc, b, in_zone)
+	_add_pad_ring(acc, b)
+	var earth: Color = b.street_asphalt_color.lightened(0.04)
+	_add_hex_prism(acc, 0.52, 0.02, -0.002, earth)
+	# Cut stumps on a low ring, and a stack of felled logs at one edge.
+	for stump_i in range(4):
+		var ang: float = TAU * float(stump_i) / 4.0
+		acc.add_cyl(0.055, 0.065, 0.10,
+			Vector3(cos(ang) * 0.68, 0.05, sin(ang) * 0.68), Color(0.26, 0.19, 0.13), Vector3.ZERO, 7)
+	acc.add_cyl(0.05, 0.05, 0.42, Vector3(0.62, 0.05, 0.0), Color(0.22, 0.16, 0.11),
+		Vector3(0.0, 0.0, PI * 0.5), 7)
+
+
 static func get_tile_mesh(biome: BiomeData, archetype_id: String, is_build_zone: bool = false) -> ArrayMesh:
 	var b: BiomeData = biome if biome != null else _BiomeLibrary.get_default_biome()
 	var key: String = "%s:%s:%s" % [b.id, archetype_id, "zone" if is_build_zone else "outer"]
@@ -132,8 +227,26 @@ static func get_tile_mesh(biome: BiomeData, archetype_id: String, is_build_zone:
 			# darker neighbourhood, and it must cost one draw call for however much of the board it
 			# covers. `RevealField` is what turns these into real tiles as the road grows.
 			_build_unmapped(acc)
+		DISTRICT_GROUND_ARCHETYPE:
+			# The ground a district's authored tile stands on, and the district's own buildable ground.
+			_build_district_ground(acc, b, is_build_zone)
+		"pad_poured_concrete":
+			_build_pad_poured_concrete(acc, b, is_build_zone)
+		"pad_gravel":
+			_build_pad_gravel(acc, b, is_build_zone)
+		"pad_packed_dirt":
+			_build_pad_packed_dirt(acc, b, is_build_zone)
 		_:
-			_build_commercial_district(acc, b, is_build_zone)
+			# An id with no builder. In the CITY that is the commercial block — the urban kit's default
+			# look, and the behaviour every existing caller relies on. In a DISTRICT it is bare district
+			# ground, deliberately: planting an urban block on a salt flat is exactly the artifact the
+			# district kits exist to remove, so a district whose id is missing (or whose GLB failed)
+			# degrades to its own ground rather than to a skyscraper. `AuthoredTileModels` push_errors on a
+			# missing GLB; this covers the id.
+			if b.id == _BiomeLibrary.get_default_biome().id:
+				_build_commercial_district(acc, b, is_build_zone)
+			else:
+				_build_district_ground(acc, b, is_build_zone)
 
 	var built: ArrayMesh = acc.build()
 	_tile_mesh_cache[key] = built

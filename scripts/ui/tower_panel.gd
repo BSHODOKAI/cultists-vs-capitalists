@@ -350,8 +350,11 @@ func refresh() -> void:
 	if obj != null:
 		for site: ObjectiveInstance in obj.get_sites_covering(inst.hex):
 			var held: bool = site.is_claimed()
+			# The site's OWN name for the district it settled in ("Spent Coolant Well"), not the
+			# generic mechanic ("Corruption Reservoir"), falling back to the latter when the
+			# district has no landmark authored.
 			site_lines.append("%s (%s): %s" % [
-				site.data.display_name if site.data != null else "Site",
+				site.get_display_name() if not site.get_display_name().is_empty() else "Site",
 				"HELD" if held else "CAPTURED",
 				site_effect_summary(site.data, held)
 			])

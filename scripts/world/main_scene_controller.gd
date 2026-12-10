@@ -98,6 +98,23 @@ func _connect_signals() -> void:
 		gs.connect("fork_candidate_selected", func(_idx: int, _cand: Dictionary) -> void: _rebuild_world_views())
 	if gs.has_signal("lane_bounty_claimed"):
 		gs.connect("lane_bounty_claimed", _on_lane_bounty_claimed)
+	# A landmark that spans its own hex owns that hex's FLOOR (see TerrainView.set_ground_suppressor):
+	# the ground tile is not drawn under it, so the plate the landmark draws IS the ground there — and a
+	# foundation slab, whose top face sits at Y = 0, cannot cap the cavity such a landmark opens.
+	# The predicate is asked by name-free hex only; the objective system resolves the district itself.
+	if gs.has_signal("objective_placed"):
+		var obj_system: Variant = gs.get("objective_system")
+		if terrain_view != null and obj_system != null:
+			terrain_view.set_ground_suppressor(Callable(obj_system, "hides_ground_at"))
+		gs.connect("objective_placed", func(inst: Variant) -> void:
+			if terrain_view != null and inst != null:
+				terrain_view.refresh_hex(inst.hex)
+		)
+		# Sites placed before this controller's ready (a debug force, or a reload mid-run) still need
+		# their floors vacated, so ask the objective system for what is already standing.
+		if terrain_view != null and obj_system != null:
+			for hex: Vector2i in (obj_system.call("get_objective_hexes") as Array):
+				terrain_view.refresh_hex(hex)
 	gs.connect("tower_placed_on_hex", _on_tower_placed)
 	gs.connect("tower_upgraded_on_hex", _on_tower_upgraded)
 	gs.connect("tower_sold_from_hex", _on_tower_sold)

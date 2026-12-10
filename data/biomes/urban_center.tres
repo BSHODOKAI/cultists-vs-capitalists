@@ -20,3 +20,8 @@ window_glow_accent = Color(0.95, 0.32, 0.68, 1)
 unbuildable_variants = PackedStringArray("skyscraper_monolith", "skyscraper_stepped", "skyscraper_twin_spire", "skyscraper_helipad")
 district_types = PackedStringArray("commercial_district", "industrial_district", "residential_district", "plaza_district")
 street_lot_variants = PackedStringArray("street_lot_crosswalk", "street_lot_plaza", "street_lot_utility")
+seam_chance_per_mille = 600
+seam_pair_archetypes = {
+"cooling_basin": "seam_city_storm_drain",
+"write_off_belt": "seam_city_loading_bay"
+}

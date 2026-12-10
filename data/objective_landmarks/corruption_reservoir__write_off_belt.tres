@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="ObjectiveLandmarkData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/objectives/objective_landmark_data.gd" id="1_landmark"]
+
+[resource]
+script = ExtResource("1_landmark")
+kind_id = "corruption_reservoir"
+biome_id = "write_off_belt"
+landmark_id = "belt_reservoir"
+display_name = "The Black Sump"
+description = "A tar sump under the breaker yard, ringed with the cult's buckets, its pumps and a hand-lettered sign nobody reads."
+seizure_message = "CORPORATE SEIZURE: they drain the Black Sump straight into their ranks (+15% speed, -10% damage taken on corporate ground)!"

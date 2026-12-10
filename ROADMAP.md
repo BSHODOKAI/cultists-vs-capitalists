@@ -466,6 +466,58 @@ counter-picking unfair, since coverage depends on ground the player does not cho
 
 **Later candidate:** **The Premium Floodplain** — rooftop roads and breakwater shadows in a district that flooded because private levees rerouted the water downhill.
 
+### Art pass: the Cooling Basin kit (approved 2026-12, in progress)
+
+The districts read as *the city repainted* at play zoom — the procedural kit is a placeholder that earns
+its keep at territory scale and fails at close scale, because a district reuses the city's silhouettes
+(glass towers, neon ad totems, street trees) in its own palette. Concepts for all four future districts
+and all 15 objective landmarks already exist; the pipeline (`create-biome-tile`) is proven on the 11-tile
+city kit. The approved order:
+
+1. **Plumbing** (done): district ground + procedural pads (`district_ground`, `pad_poured_concrete` /
+   `pad_gravel` / `pad_packed_dirt`), prewarm covering every biome with authored entries rather than only
+   the active one, per-district carriageway materials, and a kit capture with a play-zoom shot. The prewarm
+   is a real **startup** cost, measured per biome: urban 323, basin 310, greenbelt 263, belt 287 ms (~1.2 s
+   for four). Paid once, deliberately, so a district's kit is never built mid-play on the frame the road
+   grows into it. **Ground surfaces** (2026-12): a district's ground and pads were drawn with the chunk
+   material, which has no texture at all, so a district read as flat off-white hexes with props on them —
+   the props were authored, the ground under them was not. `BiomeData.ground_surface` now names a
+   triplanar surface (`TerrainView.GROUND_SURFACES`, palette-tinted so the build cues survive); the
+   Cooling Basin ships `basin_salt_pan`. Additive and guarded (`test_district_kit` 7-8).
+2. **The Basin look pack, before any 3D spend.** Six references judged on three axes: same place as the
+   concept, silhouette legible **at the play zoom**, and pipeline-legal (subject only, flat neutral light,
+   sharp). A weak concept is replaced at the *reference* stage — one call, not concept-then-reference.
+   Presented to the user as a plate for confirmation, the way the Congregation's concepts were.
+3. **The kit** (done 2026-12): 3 ground + 3 structure tiles, each entry naming `district_ground`, its own
+   `biome`, and `flat_normals` on the three surfaces. Landed: salt plates 0.33, gravel flats 0.26, intake
+   ring 0.46, cooling works 0.72, intake canal 0.62, pump gantry 1.15 — **six of six bound on the width
+   cap**, because a reference composed as a hex tile arrives on a wide base; the two single-subject
+   landmark references bound by height and hit their targets exactly. Verified in pixels
+   (`kit_v18_*`): the Basin no longer reads as the city repainted.
+4. **Landmarks**: `AuthoredObjectiveModels` + a site model layer resolved from the site hex's own
+   district, and the Basin's three landmarks as LOW props (~0.5–0.8) — a site hex stays buildable, which
+   is what guarantees a site is claimable, so a tower built there hides the prop. *(Done 2026-12: three
+   GLBs mounted and shot in the Basin — `districts_v7_site_*`. `capture_districts` seeds one site of each
+   kind in a district that has landmarks, because a fixed seed's own sites may all land in a district that
+   has none — and the seed must be chosen for a fully-interior neighbourhood, or `debug_force_site`'s
+   candidates leak back into the neighbouring district.)*
+5. **The place's NAME** (done): `ObjectiveLandmarkData` + `ObjectiveLandmarkLibrary`
+   (`data/objective_landmarks/`, 3 kinds x 4 districts = 12 records), stamped onto the instance **at
+   placement** from the site hex's own district and surfaced where the player actually reads a site: the
+   tower panel's site line and the seizure banner's `seizure_message`. Two rules worth keeping:
+   - A district with **no** record is not an error and not a nameless site — the instance keeps the generic
+     mechanic name ("Corruption Reservoir"), so a new district renders a plain site, never an anonymous one.
+   - The pair-coverage test (`test_objective_landmark_data::test_01`) demands a record for **every**
+     (kind, district) pair, so shipping a biome fails there until its three places are written. The
+     Floodplain's three are already named in `graphics_generation/concepts/objectives/README.md`.
+   Keyed by `ObjectiveData.id` (a string), **not** `kind` (the int): every other presentation layer — glyphs,
+   landmark models, telemetry — keys on the id, and an int would tie a place's name to enum order.
+   `capture_districts` also gained a `site_seized` shot: it drives the **real** capture path
+   (`note_contested` → `end_wave`) with the real `TelegraphLayer` mounted, so the banner's wording, wrap
+   and fit are verified in pixels rather than asserted in text.
+6. **Then** the seam/transition with real tiles on both sides, Greenbelt, the Belt, and per-district road
+   *geometry* (a canal roadbed, a dirt track) — in that order, and only after the slice has been played.
+
 ### Status (2026-12)
 
 Built and guarded: the district field (`DistrictMap`, `MapBalanceData`), the reveal layer
@@ -498,6 +550,27 @@ identical inputs after — the numbers below are those runs, not estimates.
 | Camera pan, 14 s (7 timed inputs) | 73 FPS avg, **12 FPS** 1% low, **284.7 ms** worst, 5 stutters | **99** avg, **66** 1% low, **24.7 ms** worst, none |
 | Idle 26 s (the run that froze mid-run) | 91 avg, 42 1% low, **840.9 ms** worst | **99** avg, **69** 1% low, **22.4 ms** worst, none |
 | Two waves started + ended at 3× | 69 avg, 31 1% low, 66.9 ms worst | **99** avg, **68** 1% low, **37.5 ms** worst, none |
+
+**Re-measured on a quiet box (2026-12, after the district kit plumbing):** the pan reproduces at **99 avg,
+65 1% low, 37.2 ms worst, no stutters** — the fix holds. (The earlier numbers in this session were taken
+while a game held ~4 GB and 8,000 s of CPU, which cost every run ~34 FPS at an *empty* script profile; those
+runs are void, not regressions.) The 24.7 → 37.2 ms worst-frame delta is run-to-run variance, not drift: the
+game seeds a fresh map per launch, so a pan crosses a different number of chunk builds each time, and no
+stutter crossed the report's threshold in either run.
+
+**The pan recipe, so the next re-measure is literal rather than remembered** — `run_scene` on
+`res://scenes/main.tscn` with `speed: true`, `target_fps: 60`, `duration_ms: 14000`, and these seven
+`action` inputs (all verified delivered):
+
+| # | action | at (ms) | hold (ms) |
+|---|---|---|---|
+| 1 | `camera_right` | 1500 | 1500 |
+| 2 | `camera_down` | 3500 | 1500 |
+| 3 | `camera_left` | 5500 | 2000 |
+| 4 | `camera_up` | 8000 | 1500 |
+| 5 | `camera_zoom_out` | 10000 | 80 |
+| 6 | `camera_zoom_out` | 10500 | 80 |
+| 7 | `camera_right` | 11000 | 2000 |
 
 Four causes, each fixed where it actually was:
 

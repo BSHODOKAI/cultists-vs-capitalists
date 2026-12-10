@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="ObjectiveLandmarkData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/objectives/objective_landmark_data.gd" id="1_landmark"]
+
+[resource]
+script = ExtResource("1_landmark")
+kind_id = "corruption_reservoir"
+biome_id = "cooling_basin"
+landmark_id = "basin_reservoir"
+display_name = "Spent Coolant Well"
+description = "A sealed shaft cut to bleed the works' coolant into the pan. The concrete collar is salt-crusted and the valve wheels still turn."
+seizure_message = "CORPORATE SEIZURE: the Spent Coolant Well feeds their ranks (+15% speed, -10% damage taken on corporate ground)!"

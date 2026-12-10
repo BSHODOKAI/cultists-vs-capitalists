@@ -68,6 +68,14 @@ const DEFAULT_PATH: String = "res://data/map_balance.tres"
 ## roughly half the boundary stops describing either place: the player should still be able to tell
 ## which district they are building in. 0 disables blending entirely (the crisp-seam look).
 @export_range(0, 100) var seam_mix_percent: int = 35
+## How many hexes from a district boundary may wear that district's SEAM PROPS
+## (`BiomeData.seam_archetypes`) — the "short seam of shared props" of `ROADMAP.md` §16.
+##
+## 1 is the boundary hexes themselves, 2 adds one ring in from the border, and 0 disables the seam
+## channel outright (in which case nothing about it is even asked). Kept short on purpose: the seam is a
+## place where two districts MEET, and a wide band stops describing a meeting and starts describing a
+## third kind of ground.
+@export_range(0, 4) var seam_band_hexes: int = 1
 
 
 ## The shipped tunables, or built-in defaults when the resource is missing (so a headless test or a

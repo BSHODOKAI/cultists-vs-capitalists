@@ -69,6 +69,36 @@ func test_02_the_core_is_one_district() -> void:
 		assert(dm.catalog.has(dm.core_biome_id), "The core district '%s' must exist in the catalogue" % dm.core_biome_id)
 
 
+## The seam band is a fact about the FIELD, and it has to be honest: a hex it claims must really have
+## another district within reach, or a district would wear its edge props in the middle of itself — and
+## band 1 has to be EXACTLY the boundary the seam blend already tests, or the band and the blend would
+## disagree about where the border is and a prop could stand two hexes away from the tile it belongs to.
+func test_seam_band_matches_the_field() -> void:
+	for run_seed: int in SEEDS:
+		var dm: DistrictMap = _map(run_seed)
+		assert(not dm.is_within_band(Vector2i(5, -7), 0), "band 0 must never claim a hex")
+		var claimed: int = 0
+		var clear: int = 0
+		for h: Vector2i in _HexGrid.hex_disk(Vector2i.ZERO, 30):
+			var band1: bool = dm.is_within_band(h, 1)
+			assert(band1 == dm.is_boundary(h),
+				"seed %d: band 1 must be exactly the boundary at %s" % [run_seed, str(h)])
+			if band1:
+				claimed += 1
+			else:
+				clear += 1
+			# A wider band is a SUPERSET, and every hex it adds has to touch the border it claims.
+			if dm.is_within_band(h, 2) and not band1:
+				var touches: bool = false
+				for n: Vector2i in _HexGrid.hex_neighbors(h):
+					if dm.is_boundary(n):
+						touches = true
+						break
+				assert(touches, "seed %d: band 2 claimed %s, which touches no boundary" % [run_seed, str(h)])
+		assert(claimed > 20, "seed %d: a 30-hex disc must contain a real border (%d hexes)" % [run_seed, claimed])
+		assert(clear > claimed, "seed %d: a seam is a band, not the whole map" % run_seed)
+
+
 ## Every hex resolves to a district the catalogue actually holds, and back to its resource.
 func test_03_every_hex_resolves_to_a_registered_district() -> void:
 	for run_seed: int in SEEDS:

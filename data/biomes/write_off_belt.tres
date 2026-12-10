@@ -5,6 +5,7 @@
 [resource]
 script = ExtResource("1_biome")
 id = "write_off_belt"
+ground_surface = "belt_packed_yard"
 display_name = "The Write-Off Belt"
 short_name = "WRITE-OFF BELT"
 description = "Corrugated sheds, scrapyards and chemical yards that were depreciated off the books decades ago and never quite closed. Sodium light, hazard paint and a lot of armed men who are technically contractors. The Board keeps its inventory here."
@@ -22,4 +23,6 @@ window_glow_secondary = Color(0.85, 0.88, 0.92, 1)
 window_glow_accent = Color(0.9, 0.34, 0.22, 1)
 unbuildable_variants = PackedStringArray("skyscraper_monolith", "skyscraper_stepped", "skyscraper_twin_spire", "skyscraper_helipad")
 district_types = PackedStringArray("commercial_district", "industrial_district", "residential_district", "plaza_district")
-street_lot_variants = PackedStringArray("street_lot_crosswalk", "street_lot_plaza", "street_lot_utility")
+street_lot_variants = PackedStringArray("pad_poured_concrete", "pad_gravel", "pad_packed_dirt")
+seam_archetypes = PackedStringArray("seam_belt_salvage_stack")
+seam_chance_per_mille = 600

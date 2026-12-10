@@ -413,6 +413,9 @@ func start_new_run(seed_val: int = -1) -> void:
 	objective_catalog = _ObjectiveLibrary.load_all()
 	objective_system.objective_placed.connect(_on_objective_placed)
 	objective_system.objective_state_changed.connect(_on_objective_state_changed)
+	# Sites are named after the district they settle in (see ObjectiveLandmarkLibrary). The
+	# resolver is the district map's own pure lookup, so a replayed run names its sites identically.
+	objective_system.set_biome_resolver(_biome_id_at_hex)
 
 	tower_system = _TowerSystem.new(hex_grid, path_generator.path_hexes)
 	tower_system.leveling = unit_leveling
@@ -1204,6 +1207,15 @@ func get_district_composition() -> Dictionary:
 		var id: String = district_map.district_id_at(h)
 		out[id] = int(out.get(id, 0)) + 1
 	return out
+
+
+## The district's biome id at [param hex], for presentation callers (site landmark names). Pure and
+## seed-derived, so it can never disagree with what the world draws there.
+func _biome_id_at_hex(hex: Vector2i) -> String:
+	if district_map == null:
+		return ""
+	var b: BiomeData = district_map.biome_at(hex)
+	return b.id if b != null else ""
 
 
 ## Validates placement at [param hex] for [param tower_id_or_def] and returns

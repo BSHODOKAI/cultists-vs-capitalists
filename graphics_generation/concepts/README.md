@@ -25,6 +25,7 @@ them, and where the two disagree, the concept wins.
 |---|---|
 | `sanctum_subway_concept.png` | The core idea at one hex: a stairwell headhouse over a subway shaft. |
 | `sanctum_pump_station_concept.png` | The same idea as a flooded pump station. |
+| `seams/` | **District seam props** — the same civil infrastructure at two stations of decay, one pair per neighbouring district. Its own brief and prompt record: `seams/README.md`. |
 | `reskin_a_occupied_concrete.png` | **The fidelity reference.** The full compound: perimeter, yard, shelter, shaft. |
 | `reskin_b_salvage_stockade.png` | The same footprint built mostly from salvage rather than concrete. |
 | `reskin_c_station_headhouse.png` | A station-entrance reading: the cult has moved into a transit headhouse. |

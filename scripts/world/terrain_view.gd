@@ -22,6 +22,70 @@ const _RevealField = preload("res://scripts/world/reveal_field.gd")
 ## Seamless paving texture for the authored tiles' constructed plaza base.
 const FOUNDATION_PAVING_TEX := "res://assets/generated/uc_plaza_paving.png"
 
+## A district's GROUND SURFACE — the material its own ground and pads are painted with, keyed by the id
+## a [BiomeData] names in `ground_surface`.
+##
+## Why this exists: a district's ground used to be drawn with the CHUNK material, which carries no
+## texture at all (its vertex colour IS the albedo). Every district therefore read as flat off-white
+## hexes with props standing on them -- the props were authored, the ground under them was not, and at
+## play zoom it was the GROUND the eye spent most of its time on. The city never had this problem
+## because its ground is authored paving (`FOUNDATION_PAVING_TEX`).
+##
+## A district that names no surface keeps the flat colour path, so this is additive: nothing changed
+## until a surface was authored. `value` is the same lever the paving's lift uses — the paving is
+## mid-dark and needs 1.35 to sit at its neighbours' value; the Basin's pan is already bright.
+const GROUND_SURFACES: Dictionary = {
+	"basin_salt_pan": {
+		"albedo": "res://assets/generated/surface_basin_salt_pan.png",
+		"normal": "res://assets/generated/surface_basin_salt_pan_normal.png",
+		"orm": "res://assets/generated/surface_basin_salt_pan_orm.png",
+		# World units per texture tile. Matched to the paving's 1.15 so a district's grain reads at the
+		# same size on screen as the city's, and small next to a hex (1.73 across) so the repeat has
+		# somewhere to hide.
+		"uv_scale": 1.15,
+		"value": 0.98,
+	},
+	# The same pan, drawn CHALK-WHITE: the district is described as a "chalk-white cracked lakebed", and
+	# this take holds that description literally. Measured against the take above: mean luminance 0.815
+	# vs 0.736, warmth (R-B) +0.008 vs +0.054, i.e. brighter and neutral where the other one is warm.
+	"basin_salt_pan_chalk": {
+		"albedo": "res://assets/generated/surface_basin_salt_pan_chalk.png",
+		# This take's OWN derived maps. They were the one thing this workstream could not land: a
+		# freshly derived PNG needs an editor import pass, and `ResourceLoader.exists` silently gates a
+		# missing map into "albedo only", so for a while these two keys pointed at the take above as a
+		# documented interim. They import now, so the chalk pan finally renders with its own relief.
+		"normal": "res://assets/generated/surface_basin_salt_pan_chalk_normal.png",
+		"orm": "res://assets/generated/surface_basin_salt_pan_chalk_orm.png",
+		# 0.33 world units per repeat — a repeat every ~3 HEXES, not every hex. At 1.15 the fine-grain
+		# speckle the first take shipped repeated once per hex and read in game as a soft grey nothing:
+		# every tile looked empty and every feature looked like a flat plate sitting on it. The crack
+		# network is the district's ground, so it has to be big enough to READ, and because the surface
+		# is sampled triplanar in world space its cracks run straight across hex boundaries — which is
+		# what makes a board of hexes read as one lakebed instead of a patchwork.
+		"uv_scale": 0.33,
+		"value": 0.98,
+	},
+	# A district with NO surface is drawn as a vertex-coloured slab — flat, featureless, and in game it
+	# reads as an unfinished tile rather than as ground (the city never showed it because its hexes are
+	# authored paving; the other two districts did, as plain grey hexes beside the Basin's cracked pan).
+	# Both are staged the same way as the Basin: a seamless top-down ground tile at 1024, its own derived
+	# maps at 1024, and a repeat every ~2 hexes so the feature reads at play zoom.
+	"belt_packed_yard": {
+		"albedo": "res://assets/generated/surface_belt_packed_yard.png",
+		"normal": "res://assets/generated/surface_belt_packed_yard_normal.png",
+		"orm": "res://assets/generated/surface_belt_packed_yard_orm.png",
+		"uv_scale": 0.5,
+		"value": 1.0,
+	},
+	"greenbelt_worn_meadow": {
+		"albedo": "res://assets/generated/surface_greenbelt_worn_meadow.png",
+		"normal": "res://assets/generated/surface_greenbelt_worn_meadow_normal.png",
+		"orm": "res://assets/generated/surface_greenbelt_worn_meadow_orm.png",
+		"uv_scale": 0.5,
+		"value": 1.0,
+	},
+}
+
 ## The archetype drawn on ground the player has not mapped yet. One flat dark slab, no biome content
 ## (`BiomeTileModels._build_unmapped`) — the edge of it is the frontier the road's growth pushes out.
 const UNMAPPED_ARCHETYPE: String = "unmapped"
@@ -54,12 +118,23 @@ const PREWARM_LOG_MSEC: float = 50.0
 var _tile_models_prewarmed: bool = false
 var _chunk_material: StandardMaterial3D
 var _foundation_material: StandardMaterial3D
+## biome id -> its ground-surface material, or null for "this district has none". Built once per biome
+## (see [member GROUND_SURFACES]); cached because a chunk build asks per bucket, several times a frame.
+var _ground_surface_materials: Dictionary = {}
 var _last_center_chunk: Vector2i = Vector2i(999999, 999999)
 ## [RevealField] revision this view has drawn. The mapped edge only ever grows, so a revision that
 ## does not match means the chunks the edge moved into need rebuilding — and no others.
 var _reveal_revision_seen: int = -1
 var is_build_mode_dimmed: bool = false
 const BUILD_MODE_TILESET_ALPHA: float = 0.45
+
+## How much a district's ground value may vary from hex to hex, and the salt that seeds it. A tiled
+## surface repeats (one tile spans ~0.87 world units at the shipped uv_scale, so it repeats ~2x inside a
+## single hex) and without this every hex of a district stamps the identical pattern. Seeded from the
+## run seed, never a global rand, so a replay draws the same board; small enough that the build-zone cue
+## carried in the same vertex colours still reads.
+const GROUND_JITTER: float = 0.06
+const GROUND_JITTER_SALT: int = 7717
 
 
 func _ready() -> void:
@@ -77,6 +152,9 @@ func _ready() -> void:
 	# The authored tiles' plaza base: same triplanar trick as the road (these meshes carry no UVs),
 	# and the same degrade-don't-crash load rule.
 	_foundation_material = StandardMaterial3D.new()
+	# See AuthoredTileModels._build_material: the engine's anisotropic level is inert unless the material
+	# asks for an anisotropic filter, and this is the paving the whole city stands on.
+	_foundation_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	_foundation_material.vertex_color_use_as_albedo = true
 	_foundation_material.roughness = 0.86
 	_foundation_material.albedo_texture = load(FOUNDATION_PAVING_TEX) as Texture2D
@@ -109,6 +187,21 @@ func set_build_mode_active(active: bool) -> void:
 ## The live chunk children are walked rather than a cached list: a rebuilt chunk queue_frees its
 ## tiles immediately, so a retained reference would be a freed instance by the next toggle (and
 ## assigning one to a typed loop variable is a runtime error, not just a stale read).
+## Asked once per hex when a chunk is built: true means "something else owns this hex's floor", and the
+## hex draws no ground at all. A landmark whose geometry spans its own hex asks for it — the ley-line
+## rift is a plate of crust with a real fissure descending below grade, and the district's ground tile
+## would hide the plate while that hex's foundation slab (its top face sits at Y = 0) would cap the rift.
+##
+## Empty by default, so every board that ships without such a landmark is byte-identical to before.
+var _ground_suppressor: Callable = Callable()
+
+
+## Installs the per-hex floor predicate. The caller refreshes the affected hexes itself
+## (`refresh_hex`), which is what makes a site placed mid-run light up its own ground correctly.
+func set_ground_suppressor(predicate: Callable) -> void:
+	_ground_suppressor = predicate
+
+
 func _apply_build_dim_to_authored() -> void:
 	var t: float = (1.0 - BUILD_MODE_TILESET_ALPHA) if is_build_mode_dimmed else 0.0
 	for key: Vector2i in _chunk_nodes.keys():
@@ -141,13 +234,36 @@ func refresh_hex(hex: Vector2i) -> void:
 ## single one costs 21-102 ms (measured cold, Urban Center) — a cost no per-frame chunk budget can bound,
 ## because the budget is spent between chunks and this is spent inside one. It is the same job either way;
 ## doing it during the load that is already happening is a slow frame, doing it during a pan is a stutter.
+##
+## EVERY registered biome is warmed, not just the one the run opens in. A district's kit first appears
+## when the road grows into it — mid-play, at the far end of the run, on the very frame a chunk is being
+## rebuilt — which is the worst possible moment to pay for a cold GLB. Warming only the active biome was
+## correct while the districts were purely procedural; it stopped being correct the moment they got kits.
+## A biome with no authored entries costs almost nothing here (its tiles are procedural and cheap).
 func _prewarm_tile_models() -> void:
 	if _tile_models_prewarmed:
 		return
 	_tile_models_prewarmed = true
-	var ms: float = _BiomeTileModels.prewarm_biome(get_active_biome())
-	if ms >= PREWARM_LOG_MSEC:
-		print("[TerrainView] tile models prewarmed in %.0f ms" % ms)
+	var started: int = Time.get_ticks_usec()
+	for biome: BiomeData in _BiomeLibrary.load_biomes():
+		if biome == null:
+			continue
+		var ms: float = _BiomeTileModels.prewarm_biome(biome)
+		if ms >= PREWARM_LOG_MSEC:
+			print("[TerrainView] '%s' tile models prewarmed in %.0f ms" % [biome.id, ms])
+	var total_ms: float = float(Time.get_ticks_usec() - started) / 1000.0
+	if total_ms >= PREWARM_LOG_MSEC:
+		print("[TerrainView] all tile models prewarmed in %.0f ms" % total_ms)
+	# Ground surfaces load their textures NOW rather than on the frame a district's first chunk is
+	# built -- the same rule the tile models follow, and for the same reason: the first chunk to reach
+	# a district arrives mid-pan, which is exactly where a texture load shows up as a hitch.
+	var surf_started: int = Time.get_ticks_usec()
+	for biome: BiomeData in _BiomeLibrary.load_biomes():
+		if biome != null and not biome.ground_surface.is_empty():
+			_ground_surface_material(biome)
+	var surf_ms: float = float(Time.get_ticks_usec() - surf_started) / 1000.0
+	if surf_ms >= PREWARM_LOG_MSEC:
+		print("[TerrainView] ground surfaces prewarmed in %.0f ms" % surf_ms)
 
 
 func clear_all_chunks() -> void:
@@ -228,6 +344,26 @@ static func resolve_archetype_for_hex(
 		return b.pick_unbuildable_variant(grid.run_seed, hex)
 	if grid.is_tower_occupied(hex):
 		return b.pick_street_lot_variant(grid.run_seed, hex)
+	# Installations use a shared physical edge, never the palette blend's random neighbour.
+	if district_map != null and district_map.has_seam_props \
+			and district_map.balance.seam_band_hexes > 0 and b.has_seam_props():
+		var dir: Vector2i = district_map.seam_installation_direction(hex)
+		if dir != Vector2i.ZERO:
+			var partner: Vector2i = hex + dir
+			if not grid.is_base_hex(partner) and not grid.is_path_hex(partner) \
+					and not grid.is_blocked(partner) and (reveal == null or reveal.is_revealed(partner)):
+				var other: String = district_map.district_id_at(partner)
+				var seam: String = b.pick_seam(grid.run_seed, hex * 2 + dir, true, other)
+				if not seam.is_empty():
+					return seam
+			# No installation across a road, rubble or unmapped ground.
+			# Fall through to ordinary ground dressing.
+	# A FEATURE (a rare ground variant — the Cooling Basin's open intake shafts) is rolled before the
+	# colouring: the 3-colouring spreads district_types evenly by construction, so anything that has to
+	# be RARE has to come from its own channel (BiomeData.pick_feature).
+	var feature: String = b.pick_feature(grid.run_seed, hex)
+	if not feature.is_empty():
+		return feature
 	return b.pick_district_type(grid.run_seed, hex)
 
 
@@ -265,7 +401,12 @@ func get_hex_biome(hex: Vector2i) -> BiomeData:
 static func resolve_display_biome_for_hex(
 	hex: Vector2i, district_map: DistrictMap, fallback_biome: BiomeData
 ) -> BiomeData:
-	return _seam_biome(hex, district_map, resolve_biome_for_hex(hex, district_map, fallback_biome))
+	var own: BiomeData = resolve_biome_for_hex(hex, district_map, fallback_biome)
+	if district_map != null and district_map.has_seam_props and own.has_seam_props() \
+			and district_map.balance.seam_band_hexes > 0 \
+			and district_map.seam_installation_direction(hex) != Vector2i.ZERO:
+		return own
+	return _seam_biome(hex, district_map, own)
 
 
 ## The seam blender: the neighbouring district's biome for a share of boundary hexes, else
@@ -446,6 +587,8 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 	for h: Vector2i in hexes:
 		var is_path: bool = grid.is_path_hex(h)
 		var is_blk: bool = grid.is_blocked(h) and not is_path
+		if _ground_suppressor.is_valid() and bool(_ground_suppressor.call(h)):
+			continue   # a landmark standing on this hex owns its floor; the landmark draws it
 		# Reserved base hexes are NOT build zones. Rendering them with the lightened build-zone
 		# street lot put a pale halo under the Sanctum - the brightest thing on screen once the
 		# compound went dark, and it read as a lit platform the model was standing on rather than
@@ -458,6 +601,22 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 		var archetype_id: String = resolve_archetype_for_hex(
 			h, grid, pgen, district_map, reveal, fallback_biome, hex_biome
 		)
+		# A seam hex may borrow a NEIGHBOUR's look, but it must not borrow a floor it does not have.
+		# When the borrowed biome names no ground surface while this hex's own district does, the seam
+		# band drew the city's bare vertex-coloured slab — a flat grey hex, the one tile on the board
+		# that reads as MISSING rather than as ground (measured in `districts_v21`, where the band sits
+		# against the Cooling Basin's cracked pan). The GROUND follows the IDENTITY biome, which is the
+		# rule the objective sites already follow: a thing standing on a boundary looks like the ground
+		# it stands on. The buildings around it still blend, so the seam stays ragged.
+		if _is_district_ground_archetype(archetype_id) and hex_biome != null \
+				and hex_biome.ground_surface.is_empty():
+			var identity_biome: BiomeData = resolve_biome_for_hex(h, district_map, fallback_biome)
+			if identity_biome != null and identity_biome != hex_biome \
+					and not identity_biome.ground_surface.is_empty():
+				hex_biome = identity_biome
+				archetype_id = resolve_archetype_for_hex(
+					h, grid, pgen, district_map, reveal, fallback_biome, hex_biome
+				)
 		if archetype_id == "":
 			continue   # no ground tile for this hex at all
 		var is_unmapped: bool = archetype_id == UNMAPPED_ARCHETYPE
@@ -465,7 +624,12 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 		var world_p: Vector3 = _HexMath.hex_to_world(h, 0.0)
 		var rot_steps: int = 0 if is_path else hex_biome.pick_orientation_steps(grid.run_seed, h)
 		var yaw_rad: float = float(rot_steps) * (PI / 3.0)
-		var xform := Transform3D(Basis(Vector3.UP, yaw_rad), world_p)
+		if archetype_id.begins_with("seam_") and district_map != null:
+			var dir: Vector2i = district_map.seam_installation_direction(h)
+			if dir != Vector2i.ZERO:
+				var across: Vector3 = _HexMath.hex_to_world(dir, 0.0)
+				yaw_rad = atan2(across.x, across.z)
+		var xform: Transform3D = Transform3D(Basis(Vector3.UP, yaw_rad), world_p)
 
 		var inst_col: Color = Color.WHITE
 		if is_unmapped:
@@ -478,6 +642,20 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 			# Distinct dimming for outer urban blocks outside the 2-hex buildable band
 			inst_col = Color(0.52, 0.56, 0.65, 1.0)
 
+		# A district's ground SURFACE gets a deterministic per-hex value variation. The material is a
+		# repeating tile (~0.87 world units per repeat at the shipped uv_scale, so it repeats twice
+		# inside one hex), and without this every hex of a district stamps the identical pattern. Seeded
+		# from the run seed -- never a global rand -- so a replay draws the same board, and small enough
+		# that the build-zone cue living in those same vertex colours still reads.
+		#
+		# Scoped to the surface itself: the bare ground and the pads, plus the foundation a district's
+		# authored items stand on. The city's paving does not repeat per hex and is left exactly as it was.
+		var ground_jitter: Color = Color.WHITE
+		if not hex_biome.ground_surface.is_empty():
+			var jitter_t: float = float(BiomeData.hash_hex(grid.run_seed, h, GROUND_JITTER_SALT) % 1000) / 1000.0
+			var jitter_v: float = 1.0 + (jitter_t * 2.0 - 1.0) * GROUND_JITTER
+			ground_jitter = Color(jitter_v, jitter_v, jitter_v, 1.0)
+
 		# An authored tile draws its procedural FOUNDATION for ground and the authored model on top
 		# in its own bucket (different mesh + material). A missing/broken GLB yields {} -> the
 		# procedural tile is drawn instead, so a bad asset degrades rather than vanishing.
@@ -489,12 +667,20 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 			var found_id: String = String(authored.get("foundation", ""))
 			if not found_id.is_empty():
 				# The base renders untinted: it is textured paving, and the BLOCKED grey tint would
-				# just mud it. The authored building above it is untinted for the same reason.
-				_append_bucket(buckets, hex_biome.id, found_id, in_zone, false, xform, Color.WHITE)
+				# just mud it. The authored building above it is untinted for the same reason. A
+				# district's own ground foundation is the exception: it takes the per-hex surface
+				# jitter, because that IS the surface.
+				var base_col: Color = Color.WHITE
+				if found_id == _BiomeTileModels.DISTRICT_GROUND_ARCHETYPE:
+					base_col = ground_jitter
+				_append_bucket(buckets, hex_biome.id, found_id, in_zone, false, xform, base_col)
 			_append_bucket(buckets, hex_biome.id, archetype_id, in_zone, true, xform, Color.WHITE)
 			continue
 
-		_append_bucket(buckets, hex_biome.id, archetype_id, in_zone, false, xform, inst_col)
+		var ground_col: Color = inst_col
+		if _is_district_ground_archetype(archetype_id):
+			ground_col = inst_col * ground_jitter
+		_append_bucket(buckets, hex_biome.id, archetype_id, in_zone, false, xform, ground_col)
 
 	for bucket: Dictionary in buckets.values():
 		var arch_id: String = String(bucket["archetype"])
@@ -525,6 +711,12 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 				# still reads as buildable. NOTE: those tints are the URBAN palette's — see the
 				# per-biome build cue in MapBalanceData's roadmap note.
 				mat = _foundation_material
+			elif _is_district_ground_archetype(arch_id):
+				# A DISTRICT's own ground: its surface texture in place of the city's paving (or of a
+				# bare vertex colour), with the district palette still arriving as the vertex tint.
+				var surface: StandardMaterial3D = _ground_surface_material(bucket_biome)
+				if surface != null:
+					mat = surface
 
 		var mmi := MultiMeshInstance3D.new()
 		# The biome is in the node name too: two districts in one chunk can produce the same
@@ -582,6 +774,71 @@ func _append_bucket(
 
 ## The [BiomeData] for a bucket's biome id: the district catalogue first, then the run-wide biome (a
 ## bucket can outlive a district map only in tests, and it must still draw something).
+## True for the archetypes painted with a DISTRICT's own ground surface: its ground, and the pads it
+## draws under the player's own towers. Both are the district's ground; the city's equivalents are
+## authored (paving, lots) and take the paving material instead.
+static func _is_district_ground_archetype(archetype_id: String) -> bool:
+	if archetype_id == _BiomeTileModels.DISTRICT_GROUND_ARCHETYPE:
+		return true
+	return _BiomeTileModels.DISTRICT_PAD_ARCHETYPES.has(archetype_id)
+
+
+## The material [param biome]'s ground is painted with, or null when it names no surface (or its files
+## are missing) — in which case the caller keeps the flat vertex-colour ground.
+func _ground_surface_material(biome: BiomeData) -> StandardMaterial3D:
+	if biome == null or biome.ground_surface.is_empty():
+		return null
+	if _ground_surface_materials.has(biome.id):
+		return _ground_surface_materials[biome.id] as StandardMaterial3D
+	var cfg: Dictionary = GROUND_SURFACES.get(biome.ground_surface, {}) as Dictionary
+	var made: StandardMaterial3D = null
+	if cfg.is_empty():
+		push_error("TerrainView: biome '%s' names ground surface '%s', which is not in GROUND_SURFACES"
+			% [biome.id, biome.ground_surface])
+	else:
+		made = _make_ground_surface_material(cfg, biome.ground_surface)
+	_ground_surface_materials[biome.id] = made
+	return made
+
+
+## Builds one district ground-surface material. Vertex colour stays the TINT and the texture the
+## material — the same division the paving uses, so the districts' build-zone cue tints (which live in
+## the ground's vertex colours) still read through it.
+func _make_ground_surface_material(cfg: Dictionary, surface_id: String) -> StandardMaterial3D:
+	var albedo_path: String = String(cfg.get("albedo", ""))
+	if albedo_path.is_empty() or not ResourceLoader.exists(albedo_path):
+		push_error("TerrainView: ground surface '%s' has no albedo at '%s'" % [surface_id, albedo_path])
+		return null
+	var mat := StandardMaterial3D.new()
+	# A GROUND surface is the most oblique thing in the game — a flat plane under a ~35-degree camera —
+	# so it is the surface that loses the most to a non-anisotropic filter. See
+	# AuthoredTileModels._build_material for why the project-level setting alone does nothing.
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	mat.vertex_color_use_as_albedo = true
+	mat.albedo_texture = load(albedo_path) as Texture2D
+	var value: float = float(cfg.get("value", 1.0))
+	mat.albedo_color = Color(value, value, value, 1.0)
+	mat.uv1_triplanar = true
+	mat.uv1_world_triplanar = true
+	mat.uv1_scale = Vector3.ONE * float(cfg.get("uv_scale", 1.15))
+	mat.roughness = 0.88
+	var normal_path: String = String(cfg.get("normal", ""))
+	if not normal_path.is_empty():
+		if ResourceLoader.exists(normal_path):
+			mat.normal_enabled = true
+			mat.normal_texture = load(normal_path) as Texture2D
+			mat.normal_scale = 1.0
+		else:
+			# The surface still draws, but the guard in test_district_kit exists to make this loud.
+			push_error("TerrainView: ground surface '%s' has no derived normal map at '%s'"
+				% [surface_id, normal_path])
+	var orm_path: String = String(cfg.get("orm", ""))
+	if not orm_path.is_empty() and ResourceLoader.exists(orm_path):
+		mat.roughness_texture = load(orm_path) as Texture2D
+		mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+	return mat
+
+
 func _biome_by_id(biome_id: String) -> BiomeData:
 	var dm: DistrictMap = get_district_map()
 	if dm != null:

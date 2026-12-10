@@ -70,6 +70,11 @@ var _id_cache: Dictionary = {}
 ## dropped wholesale rather than evicted piecemeal — it is only a cache, so refilling it is free.
 const MAX_ID_CACHE_ENTRIES: int = 65536
 var _anchor_radius: int = 0
+## True when ANY district in this catalogue declares seam props (`BiomeData.seam_archetypes`). Computed
+## once, at construction: the terrain's per-hex archetype resolution asks whether a seam is even a thing
+## this run has, and answering it from the field is one boolean instead of a biome lookup on the function
+## the panning profile is built around. False means the whole seam channel costs that one boolean.
+var has_seam_props: bool = false
 
 
 func _init(
@@ -87,6 +92,12 @@ func _init(
 		if catalog[key] is BiomeData:
 			pool.append(String(key))
 	pool.sort()
+	has_seam_props = false
+	for key: Variant in catalog.keys():
+		var b: BiomeData = catalog[key] as BiomeData
+		if b != null and b.has_seam_props():
+			has_seam_props = true
+			break
 	# A catalogue that forgot the core biome must not put an unresolvable id on the Sanctum's own
 	# ground: fall back to whatever the pool does have.
 	if not catalog.has(core_biome_id) and not pool.is_empty():
@@ -165,6 +176,54 @@ func is_core(hex: Vector2i) -> bool:
 	return _HexGrid.hex_distance(hex, Vector2i.ZERO) <= maxi(0, balance.core_radius)
 
 
+## True when [param hex] lies within [param band] hexes of ground that wears a DIFFERENT district — the
+## band a seam prop may stand on (`BiomeData.seam_archetypes`, `MapBalanceData.seam_band_hexes`).
+##
+## Band 1 is the boundary hexes themselves (a neighbour wearing something else), and each wider band adds
+## one ring, found by growing a frontier outward until it meets a differnt district. Every lookup goes
+## through the memoised [method district_id_at], so a band of 1 or 2 is a handful of dictionary hits, and
+## the walk stops at the first different district it finds rather than scanning a disc.
+##
+## Note it asks about the hex's OWN district at the centre — that is the point of the channel: A's edge
+## props stand on A's side of the border and B's on B's, which is what makes the border legible.
+func is_within_band(hex: Vector2i, band: int) -> bool:
+	if band <= 0 or pool.is_empty():
+		return false
+	var here: String = district_id_at(hex)
+	var seen: Dictionary = {hex: true}
+	var frontier: Array[Vector2i] = [hex]
+	for _depth: int in range(band):
+		var next: Array[Vector2i] = []
+		for c: Vector2i in frontier:
+			for n: Vector2i in _NBRS:
+				var nb: Vector2i = c + n
+				if seen.has(nb):
+					continue
+				seen[nb] = true
+				if district_id_at(nb) != here:
+					return true
+				next.append(nb)
+		frontier = next
+	return false
+
+
+## The district id of the FIRST neighbour wearing a different district, or "" when every neighbour wears
+## this one. The seam channel needs it because a boundary is specific: the pair a district puts on its
+## border with one neighbour is not the pair it puts on the border with another
+## (`BiomeData.seam_pair_archetypes`).
+##
+## "First" is a fixed order over the six edge directions, so the answer is stable for a hex — a boundary
+## hex where two neighbours differ resolves to the same one every visit, which is what keeps the terrain
+## deterministic under lazy chunk building.
+func neighbour_district_id(hex: Vector2i) -> String:
+	var here: String = district_id_at(hex)
+	for n: Vector2i in _NBRS:
+		var other: String = district_id_at(hex + n)
+		if other != here:
+			return other
+	return ""
+
+
 ## The direction from [param hex] to the first neighbour that wears a DIFFERENT district, or
 ## [constant Vector2i.ZERO] when the hex is not on a boundary (or the only "different" neighbour is the
 ## zero-offset itself, which is why the core disc is checked first).
@@ -182,6 +241,38 @@ func seam_direction(hex: Vector2i, start_index: int = 0) -> Vector2i:
 		if district_id_at(hex + n) != here:
 			return n
 	return Vector2i.ZERO
+
+
+## Both ends must choose the same physical edge. This prevents forks and gives
+## every installation one axis, independent of chunk order or reveal state.
+func seam_installation_direction(hex: Vector2i) -> Vector2i:
+	var dir: Vector2i = _preferred_installation_edge(hex)
+	if dir != Vector2i.ZERO and _preferred_installation_edge(hex + dir) == -dir:
+		return dir
+	return Vector2i.ZERO
+
+
+func _preferred_installation_edge(hex: Vector2i) -> Vector2i:
+	var own: BiomeData = biome_at(hex)
+	if own == null or not own.has_seam_props():
+		return Vector2i.ZERO
+	var best: Vector2i = Vector2i.ZERO
+	var best_rank: int = 1 << 32
+	for dir: Vector2i in _NBRS:
+		var other: BiomeData = biome_at(hex + dir)
+		if other == null or other.id == own.id or not other.has_seam_props():
+			continue
+		if String(own.seam_pair_archetypes.get(other.id, "")).is_empty() \
+				and (own.seam_pair_archetypes.has(other.id) or own.seam_archetypes.is_empty()):
+			continue
+		if String(other.seam_pair_archetypes.get(own.id, "" )).is_empty() \
+				and (other.seam_pair_archetypes.has(own.id) or other.seam_archetypes.is_empty()):
+			continue
+		var rank: int = hash(hex * 2 + dir)
+		if rank < best_rank:
+			best_rank = rank
+			best = dir
+	return best
 
 
 # --- Sites --------------------------------------------------------------------

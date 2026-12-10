@@ -15,6 +15,7 @@ const _ObjectiveInstance = preload("res://scripts/objectives/objective_instance.
 const _Theme = preload("res://scripts/core/visual_theme_data.gd")
 const _PlaceholderModels = preload("res://scripts/world/placeholder_models.gd")
 const _PlaceholderIcons = preload("res://scripts/ui/placeholder_icons.gd")
+const _AuthoredObjectiveModels = preload("res://scripts/world/authored_objective_models.gd")
 
 @export var theme_data: VisualThemeData
 
@@ -47,6 +48,15 @@ var _icon_meshes: Dictionary = {}
 ## Signature of the last drawn objective layout, so the layers are only rebuilt when
 ## the objective set or its states actually change (refresh runs every frame).
 var _objective_sig: String = ""
+## Signature of the last drawn LANDMARK set: the state signature plus which site hexes a tower now
+## stands on. Kept separate from [member _objective_sig] because a tower placed on a site hex changes
+## what the landmark layer draws without changing any site's STATE.
+var _objective_model_sig: String = ""
+## Live landmark nodes, one per site that has an authored model for its district (never more than
+## `ObjectiveBalanceData.max_sites`). A node, not a MultiMesh: sites are few, each carries its own
+## material, and one-per-site is what lets a single hex be hidden when a tower takes it.
+var _objective_model_nodes: Array[Node3D] = []
+var _objective_model_root: Node3D
 var _reserved_multimesh: MultiMeshInstance3D
 var _build_zone_valid_multimesh: MultiMeshInstance3D
 var _build_zone_invalid_multimesh: MultiMeshInstance3D
@@ -539,36 +549,43 @@ func _refresh_objective_overlays() -> void:
 	if obj == null:
 		if not _objective_sig.is_empty():
 			_objective_sig = ""
+			_objective_model_sig = ""
 			_objective_unclaimed_multimesh.multimesh = null
 			_objective_claimed_multimesh.multimesh = null
 			_objective_captured_multimesh.multimesh = null
 			_objective_aura_multimesh.multimesh = null
 			_clear_objective_icon_layers()
+			_clear_objective_model_nodes()
 		return
 
+	# Two gates, because the layers change for different reasons: the site set and its states rebuild the
+	# rings, fills and glyphs, while a TOWER built on a site hex changes only the LANDMARK layer — the hex
+	# is a tower now, so the prop goes. Both keys are computed every frame (a handful of dictionary hits);
+	# the work behind them still runs only when something moved.
 	var sig: String = obj.get_state_signature()
-	if sig == _objective_sig:
+	var model_sig: String = sig + "|" + _objective_model_occupancy_key(obj)
+	if sig == _objective_sig and model_sig == _objective_model_sig:
 		return
-	_objective_sig = sig
-
-	_populate_ring_multimesh(
-		_objective_unclaimed_multimesh,
-		obj.get_state_hexes(_ObjectiveInstance.State.UNCLAIMED),
-		theme_data.objective_unclaimed_color,
-		0.062
-	)
-	_populate_ring_multimesh(
-		_objective_claimed_multimesh,
-		obj.get_state_hexes(_ObjectiveInstance.State.CLAIMED),
-		theme_data.objective_claimed_color,
-		0.070
-	)
-	_populate_ring_multimesh(
-		_objective_captured_multimesh,
-		obj.get_state_hexes(_ObjectiveInstance.State.CAPTURED),
-		theme_data.objective_captured_color,
-		0.078
-	)
+	if sig != _objective_sig:
+		_objective_sig = sig
+		_populate_ring_multimesh(
+			_objective_unclaimed_multimesh,
+			obj.get_state_hexes(_ObjectiveInstance.State.UNCLAIMED),
+			theme_data.objective_unclaimed_color,
+			0.062
+		)
+		_populate_ring_multimesh(
+			_objective_claimed_multimesh,
+			obj.get_state_hexes(_ObjectiveInstance.State.CLAIMED),
+			theme_data.objective_claimed_color,
+			0.070
+		)
+		_populate_ring_multimesh(
+			_objective_captured_multimesh,
+			obj.get_state_hexes(_ObjectiveInstance.State.CAPTURED),
+			theme_data.objective_captured_color,
+			0.078
+		)
 
 	# Region fills: show the ground the effects actually REACH. A ring says "something is
 	# here"; only the fill says which hexes a site affects -- and that is the whole point of
@@ -585,6 +602,89 @@ func _refresh_objective_overlays() -> void:
 		obj.get_aura_radius()
 	)
 	_populate_objective_icons(obj)
+
+	if model_sig != _objective_model_sig:
+		_objective_model_sig = model_sig
+		_populate_objective_models(obj)
+
+
+## Which site hexes a tower now stands on, as a compact string for the landmark layer's gate. Sites are
+## few (`ObjectiveBalanceData.max_sites`), so this is a handful of dictionary hits per frame.
+func _objective_model_occupancy_key(obj: ObjectiveSystem) -> String:
+	var grid: HexGrid = null
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs != null:
+		grid = gs.get("hex_grid") as HexGrid
+	if grid == null:
+		return ""
+	var bits: String = ""
+	for inst: ObjectiveInstance in obj.objectives:
+		bits += "1" if grid.is_tower_occupied(inst.hex) else "0"
+	return bits
+
+
+## Draws each site's LANDMARK: the district's own model of that site kind, on the site's hex.
+##
+## Resolved from the SITE HEX's district (its identity biome), never from the seam's borrowed display
+## biome: a site on a boundary must look like the ground it stands on. A district with no authored
+## landmark for that kind draws nothing here and keeps the floating glyph, which is the shipped marker
+## and still says the state.
+##
+## A hex a tower has taken draws no landmark either — the hex IS a tower, and the prop's whole premise is
+## that it is ground furniture the player replaces. The ring, the fill and the glyph are unaffected.
+func _populate_objective_models(obj: ObjectiveSystem) -> void:
+	_clear_objective_model_nodes()
+
+	var gs: Node = get_node_or_null("/root/GameState")
+	var district_map: DistrictMap = null
+	var grid: HexGrid = null
+	if gs != null:
+		district_map = gs.get("district_map") as DistrictMap
+		grid = gs.get("hex_grid") as HexGrid
+
+	for inst: ObjectiveInstance in obj.objectives:
+		var kind: String = "" if inst.data == null else inst.data.id
+		if kind.is_empty():
+			continue
+		if grid != null and grid.is_tower_occupied(inst.hex):
+			continue
+		var biome_id: String = ""
+		if district_map != null:
+			var biome: BiomeData = district_map.biome_at(inst.hex)
+			if biome != null:
+				biome_id = biome.id
+		if biome_id.is_empty():
+			continue
+		var entry: Dictionary = _AuthoredObjectiveModels.get_entry(kind, biome_id)
+		if entry.is_empty():
+			continue
+		var mesh: Mesh = entry.get("mesh") as Mesh
+		if mesh == null:
+			continue
+		var node := MeshInstance3D.new()
+		node.name = "ObjectiveModel_%s_%d_%d" % [kind, inst.hex.x, inst.hex.y]
+		node.mesh = mesh
+		var mat: Material = entry.get("material") as Material
+		if mat != null:
+			node.material_override = mat
+		node.position = _HexMath.hex_to_world(inst.hex, 0.0)
+		_ensure_objective_model_root().add_child(node)
+		_objective_model_nodes.append(node)
+
+
+func _ensure_objective_model_root() -> Node3D:
+	if _objective_model_root == null or not is_instance_valid(_objective_model_root):
+		_objective_model_root = Node3D.new()
+		_objective_model_root.name = "ObjectiveModels"
+		add_child(_objective_model_root)
+	return _objective_model_root
+
+
+func _clear_objective_model_nodes() -> void:
+	for node: Node3D in _objective_model_nodes:
+		if is_instance_valid(node):
+			node.queue_free()
+	_objective_model_nodes.clear()
 
 
 ## Draws every hex inside a site's aura as a faint flat fill, tinted by state. Groups are laid

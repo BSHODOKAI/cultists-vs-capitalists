@@ -33,6 +33,11 @@ var rng: RandomNumberGenerator
 var objectives: Array[ObjectiveInstance] = []
 ## Id of the last placed objective kind, so consecutive sites vary when possible.
 var _last_placed_id: String = ""
+
+## Optional per-hex district resolver: Callable(hex: Vector2i) -> String (a BiomeData id). Set by
+## GameState (which owns the district map) so a settled site can take its district's own landmark
+## name. Left unset -- tests, headless tooling -- every site keeps the generic kind name.
+var _biome_resolver: Callable = Callable()
 ## True once an enemy has been near an unclaimed site during the current wave.
 var _contested_this_wave: bool = false
 var _cached_epoch: int = -1
@@ -177,6 +182,44 @@ func get_state_hexes(state: int) -> Array[Vector2i]:
 
 ## Places up to [param balance].sites_per_growth sites beside a completed growth.
 ## Returns the newly placed instances. Deterministic for a given rng state.
+## Teaches the system which district each hex belongs to, so a settling site can take that
+## district's landmark name. Deliberately a resolver rather than a district-map reference: the
+## objective system needs ONE string per site hex and nothing else, and this keeps it testable
+## with a lambda.
+const _AuthoredObjectiveModels = preload("res://scripts/world/authored_objective_models.gd")
+
+
+## True when the site at [param hex] is a landmark that OWNS its hex's floor: its own geometry spans the
+## hex, so the district's ground tile must not be drawn there (drawn over the landmark's plate it hides
+## it) and that hex's foundation slab must not be drawn either (a slab's top face sits at Y = 0 and would
+## cap the landmark's cavity). TerrainView asks this once per hex at chunk build; the biome comes from
+## the same resolver the landmark NAME is stamped from, so the two can never disagree about which
+## district a site stands in.
+func hides_ground_at(hex: Vector2i) -> bool:
+	var inst: ObjectiveInstance = get_objective_at(hex)
+	if inst == null or inst.data == null:
+		return false
+	if not _biome_resolver.is_valid():
+		return false
+	return _AuthoredObjectiveModels.owns_ground(inst.get_id(), String(_biome_resolver.call(hex)))
+
+
+func set_biome_resolver(resolver: Callable) -> void:
+	_biome_resolver = resolver
+
+
+## Stamps the site's own place-identity from the landmark record for its (kind, district) pair.
+## A district with no record leaves the instance unstamped, so its getters fall back to the
+## generic kind text -- a plain name, never a nameless site.
+func _stamp_landmark(inst: ObjectiveInstance) -> void:
+	if inst == null:
+		return
+	var biome_id: String = ""
+	if _biome_resolver.is_valid():
+		biome_id = String(_biome_resolver.call(inst.hex))
+	inst.apply_landmark(ObjectiveLandmarkLibrary.find(inst.get_id(), biome_id))
+
+
 func place_for_growth(
 	new_hexes: Array[Vector2i],
 	grid: HexGrid,
@@ -206,6 +249,7 @@ func place_for_growth(
 		var inst := ObjectiveInstance.new(data, hex, wave)
 		objectives.append(inst)
 		_last_placed_id = data.id
+		_stamp_landmark(inst)
 		objective_placed.emit(inst)
 		placed.append(inst)
 	return placed
@@ -229,6 +273,7 @@ func debug_force_site(
 	var inst := ObjectiveInstance.new(data, candidates[0], wave)
 	objectives.append(inst)
 	_last_placed_id = data.id
+	_stamp_landmark(inst)
 	objective_placed.emit(inst)
 	return inst
 

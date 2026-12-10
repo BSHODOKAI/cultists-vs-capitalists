@@ -14,10 +14,15 @@ extends Node3D
 ## Bump BUILD_TAG on every rebuild: view_image caches by path, so a reused name shows the old shot.
 
 const _HexMath = preload("res://scripts/core/hex_math.gd")
+const _HexGrid = preload("res://scripts/path/hex_grid.gd")
+const _BiomeLibrary = preload("res://scripts/world/biome_library.gd")
 const _TerrainView = preload("res://scripts/world/terrain_view.gd")
 const _PathView = preload("res://scripts/world/path_view.gd")
+const _OverlayView = preload("res://scripts/world/overlay_view.gd")
+const _AuthoredObjectiveModels = preload("res://scripts/world/authored_objective_models.gd")
+const _TelegraphLayer = preload("res://scripts/ui/telegraph_layer.gd")
 
-const BUILD_TAG := "districts_v3"
+const BUILD_TAG := "districts_v30"
 const OUT_DIR := "res://graphics_generation/districts/captures/"
 
 ## The run to reproduce. 4242 keeps the same map as the district tests, so a capture and a guard can be
@@ -31,7 +36,22 @@ const GROWTHS := 3
 ## The game's fixed view axis (yaw 45 deg, pitch 35 deg).
 const VIEW_DIR := Vector3(0.5792, 0.5736, 0.5792)
 
-## A seam 12-20 hexes from the base needs a wide shot to hold both districts.
+## Hexes in the seam frame that wear a seam prop, filled by the census in `_ready`. A marker is a small
+## thing at the size a seam is framed at, so the harness shoots them TIGHT as well: "is the channel
+## firing" and "does what it puts down read" are two different questions, and only the second needs the
+## pixels of one hex.
+var _seam_prop_hexes: Array[Vector2i] = []
+
+## Which seam prop's boundary to shoot: set it to an archetype id to capture THAT pair's transition, or
+## leave it empty to take the nearest boundary that can wear props at all.
+##
+## The knob exists because a map has several transitions and the nearest one is only one of them: the city
+## meets the Cooling Basin AND the Write-Off Belt, and shooting the nearest seam verifies the pair that
+## happens to be closest to the Sanctum, not every pair the run declares. Set it, run, and set it back.
+##
+## Leave it empty. `districts_v29` was shot with it set to `seam_belt_salvage_stack`, which landed the
+## camera on the map's THREE-WAY junction and so caught all four props in one frame.
+const SEAM_WANT_ID := ""
 const OVERVIEW_SIZE := 36.0
 const OVERVIEW_DIST := 50.0
 
@@ -46,27 +66,92 @@ func _ready() -> void:
 		return
 
 	gs.call("start_new_run", RUN_SEED)
+	# Wave 10 before growing: growth is what settles objective SITES (`_settle_objectives_on_growth`),
+	# and `first_objective_wave` is 10 — so at wave 0 the run would legitimately place none.
+	gs.set("current_wave", 10)
 	for i in range(GROWTHS):
 		gs.call("debug_force_growth")
+
+	# A district's LANDMARKS can only be shot where its sites actually settle, and this seed's three
+	# sites all land in the city -- which has no authored landmarks. So seed one site of EACH kind in
+	# the basin through the debug path (same rules, same stamping, same overlay), which is what makes
+	# "the three Basin places, in the Basin" a thing the harness can show at all.
+	_seed_district_sites(gs, "cooling_basin", 3)
 
 	var dm: DistrictMap = gs.get("district_map") as DistrictMap
 	var reveal: RevealField = gs.get("reveal_field") as RevealField
 	var pgen: PathGenerator = gs.get("path_generator") as PathGenerator
-	if dm == null or reveal == null or pgen == null:
+	# Fetched here rather than in the census below, because CHOOSING the seam needs to resolve ground: the
+	# per-hex archetype question is the only thing that tells a boundary wearing a prop from one that
+	# wears none.
+	var grid: HexGrid = gs.get("hex_grid") as HexGrid
+	if dm == null or reveal == null or pgen == null or grid == null:
 		push_error("capture_districts: the run did not build a district field")
 		get_tree().quit()
 		return
 
-	var seam: Vector2i = _nearest_seam(dm, reveal)
+	var seam: Vector2i = _nearest_seam(dm, reveal, grid, pgen)
 	var spawn_end: Vector2i = pgen.path_hexes[pgen.path_hexes.size() - 1]
 	_report(dm, reveal, pgen, seam)
+
+	# CENSUS of the seam channel: how many hexes in the shot wear a seam prop, and over how many band
+	# hexes. A bland seam frame and a channel that never fired look identical in pixels — the resolution's
+	# fallbacks are silent by design — so these numbers are what tells a reader which one they are seeing.
+	if grid != null:
+		var seam_ids: Dictionary = {}
+		for b: BiomeData in _BiomeLibrary.load_biomes():
+			for sid: String in b.seam_archetypes:
+				seam_ids[sid] = true
+			# Pairs count too, and they are the ones a city boundary actually wears: the city has no
+			# general seam list at all, so a census that only read `seam_archetypes` would report a city
+			# seam as a dead channel.
+			for key: Variant in b.seam_pair_archetypes.keys():
+				var pair_id: String = String(b.seam_pair_archetypes[key])
+				if not pair_id.is_empty():
+					seam_ids[pair_id] = true
+		var band_hexes: int = 0
+		var prop_hexes: int = 0
+		var found: Dictionary = {}
+		for h: Vector2i in _HexGrid.hex_disk(seam, 8):
+			if not reveal.is_revealed(h):
+				continue
+			if dm.is_within_band(h, dm.balance.seam_band_hexes):
+				band_hexes += 1
+			var drawn: BiomeData = _TerrainView.resolve_display_biome_for_hex(
+				h, dm, _BiomeLibrary.get_default_biome()
+			)
+			var rid: String = _TerrainView.resolve_archetype_for_hex(
+				h, grid, pgen, dm, reveal, _BiomeLibrary.get_default_biome(), drawn
+			)
+			if seam_ids.has(rid):
+				prop_hexes += 1
+				_seam_prop_hexes.append(h)
+				found[rid] = int(found.get(rid, 0)) + 1
+		print("[%s] seam at %s: channel %s, %d band hexes in frame, %d wear a seam prop %s %s" % [
+			BUILD_TAG, str(seam), "on" if dm.has_seam_props else "off", band_hexes, prop_hexes,
+			str(_seam_prop_hexes), str(found)])
 
 	var terrain := _TerrainView.new()
 	terrain.name = "TerrainView"
 	add_child(terrain)
+	# The landmark contract, mirrored from `MainSceneController`: a landmark whose geometry spans its own
+	# hex OWNS that hex's floor, so the district's ground tile and foundation are not drawn there (see
+	# `TerrainView.set_ground_suppressor`). The harness builds its own views, so it has to wire this
+	# itself — without it the district's tile draws over the rift's plate and the rift is invisible,
+	# which is exactly what the first look at `districts_v12_site_ley_line_-7_17` showed.
+	var obj_sys: Variant = gs.get("objective_system")
+	if obj_sys != null:
+		terrain.set_ground_suppressor(Callable(obj_sys, "hides_ground_at"))
+		for hex: Vector2i in (obj_sys.call("get_objective_hexes") as Array):
+			terrain.refresh_hex(hex)
 	var path_view := _PathView.new()
 	path_view.name = "PathView"
 	add_child(path_view)
+	# The objective overlay draws the sites' rings, ground fills and glyphs — and, once a district has
+	# authored landmarks, the landmark models. Without it a site shot would show bare ground.
+	var overlay := _OverlayView.new()
+	overlay.name = "OverlayView"
+	add_child(overlay)
 	# The whole drawn area: a radius wide enough that the camera never leaves built chunks. The view
 	# amortizes chunk builds across frames, so a harness shooting a COMPLETE world empties the queue
 	# rather than waiting for it.
@@ -74,6 +159,7 @@ func _ready() -> void:
 		terrain.call("refresh_around_hex", focus, 3, true)
 	terrain.call("build_all_pending_chunks")
 	path_view.call("refresh_lanes", pgen.lanes)
+	overlay.call("refresh_path_overlays", pgen)
 
 	var cam := Camera3D.new()
 	cam.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -88,20 +174,215 @@ func _ready() -> void:
 	# a lane into the next district.
 	await _shoot(cam, "seam_mid", _HexMath.hex_to_world(seam, 0.0), 20.0, 34.0)
 	await _shoot(cam, "seam_close", _HexMath.hex_to_world(seam, 0.0), 11.0, 22.0)
+	# Each seam prop TIGHT, one frame per hex: at the sizes above a marker is a few pixels across, and the
+	# question a seam prop has to answer — does the thing it puts on the ground read as the district's edge
+	# and not as a mistake — can only be asked of one hex at a time.
+	for i: int in range(mini(_seam_prop_hexes.size(), 3)):
+		var sh: Vector2i = _seam_prop_hexes[i]
+		await _shoot(cam, "seam_prop_%d_%d" % [sh.x, sh.y], _HexMath.hex_to_world(sh, 0.0), 4.0, 12.0)
 	# The frontier: mapped ground, then the unmapped slab, with the road's end in frame.
 	await _shoot(cam, "frontier", _HexMath.hex_to_world(spawn_end, 0.0), 24.0, 38.0)
 	# The whole territory, so the place sizes can be judged against each other.
 	await _shoot(cam, "territory", _HexMath.hex_to_world(seam, 0.0), OVERVIEW_SIZE, OVERVIEW_DIST)
 
+	# Objective SITES: the district's gameplay payload. The overlay draws their rings, fills and glyphs
+	# and — once a district has authored landmarks — the landmark model itself, resolved from the site
+	# hex's own district. Shot per site and once at the PLAY ZOOM, because a landmark that only reads in
+	# a close-up has not read. With nothing registered this still captures the shipped glyph marker and
+	# says so, which is the honest "before" for the kit.
+	await _shoot_sites(cam, gs)
+
+	# BUILD MODE over a district whose blocked hexes are LOW industry: the one thing the Basin's kit
+	# put at risk. In the city "tall = cannot build"; here the obstacles are a squat tower, a canal and
+	# a gantry, so this frame is the check that a player can still tell the two apart from the cues.
+	await _shoot_build_cues(cam, gs, overlay, "cooling_basin")
+
+	# The SEIZURE, as the player meets it: the state flip runs through the real capture path and the
+	# real signal chain, and the real TelegraphLayer draws the banner over the ground it describes.
+	await _shoot_seizure(cam, gs)
+
 	get_tree().quit()
 
 
-## The seam closest to the Sanctum: the first district boundary a lane can reach, and therefore the
-## transition the player meets first.
-func _nearest_seam(dm: DistrictMap, reveal: RevealField) -> Vector2i:
+## Build mode over a district: paints the real build-zone cues with a real `TowerData` and a real
+## placement validation, then frames ground that holds BOTH buildable hexes and the district's blocked
+## ones, so "can the player tell?" is answered from the shipping overlay rather than from an argument.
+func _shoot_build_cues(cam: Camera3D, gs: Node, overlay: Node, biome_id: String) -> void:
+	var dm: DistrictMap = gs.get("district_map") as DistrictMap
+	var reveal: RevealField = gs.get("reveal_field") as RevealField
+	var ts: TowerSystem = gs.get("tower_system") as TowerSystem
+	var grid: HexGrid = gs.get("hex_grid") as HexGrid
+	if dm == null or reveal == null or ts == null or grid == null or overlay == null:
+		print("[%s] cannot shoot build cues: missing a system" % BUILD_TAG)
+		return
+	var td: TowerData = load("res://data/towers/hexed_nail_gun.tres") as TowerData
+	if td == null:
+		print("[%s] cannot shoot build cues: no TowerData" % BUILD_TAG)
+		return
+	# Anchor on a hex of this district that HAS blocked neighbours, so one frame holds both states.
+	var anchor := Vector2i.ZERO
+	var best: int = -1
+	var both: int = 0
+	for q: int in range(-40, 41):
+		for r: int in range(-40, 41):
+			var h := Vector2i(q, r)
+			if not reveal.is_revealed(h) or dm.biome_at(h) == null or dm.biome_at(h).id != biome_id:
+				continue
+			var free_n: int = 0
+			var blocked_n: int = 0
+			for off: Vector2i in HexGrid.get_disk_2_offsets():
+				var n: Vector2i = h + off
+				if not reveal.is_revealed(n):
+					continue
+				if grid.is_buildable_terrain(n) and not grid.is_path_hex(n):
+					free_n += 1
+				else:
+					blocked_n += 1
+			both = mini(free_n, blocked_n)
+			if both > best:
+				best = both
+				anchor = h
+	var validation: Dictionary = gs.call("validate_placement", anchor, td) as Dictionary
+	overlay.call("update_hover", anchor, true, td, validation, null, ts)
+	print("[%s] build cues over %s at %s: %d valid neighbours, %d blocked" % [
+		BUILD_TAG, biome_id, str(anchor), best, 19 - best])
+	await _shoot(cam, "buildmode_%s" % biome_id, _HexMath.hex_to_world(anchor, 0.0), 17.0, 32.0)
+
+
+## Loses one site to the corporations and shoots the moment. Nothing here calls a private handler: the
+## site is contested for the waves `capture_waves_required` asks for, `ObjectiveSystem` flips the state,
+## `GameState` forwards it and `TelegraphLayer` renders its banner -- so what is captured is the shipped
+## chain, including whether the banner's text actually fits and reads at gameplay resolution.
+func _shoot_seizure(cam: Camera3D, gs: Node) -> void:
+	var obj: ObjectiveSystem = gs.get("objective_system") as ObjectiveSystem
+	if obj == null or obj.objectives.is_empty():
+		print("[%s] no site to seize" % BUILD_TAG)
+		return
+	var tl := _TelegraphLayer.new()
+	tl.name = "TelegraphLayer"
+	add_child(tl)
+	await get_tree().process_frame
+
+	var target: ObjectiveInstance = obj.objectives[0]
+	var wave: int = int(gs.get("current_wave"))
+	# An unclaimed site is captured by consecutive waves with an enemy inside its capture radius, so the
+	# harness feeds it the one enemy hex it is waiting for: the site's own.
+	for i in range(4):
+		obj.begin_wave(wave + i)
+		obj.note_contested([target.hex] as Array[Vector2i])
+		obj.end_wave(wave + i)
+		if target.state == ObjectiveInstance.State.CAPTURED:
+			break
+	if target.state != ObjectiveInstance.State.CAPTURED:
+		print("[%s] site %s did not reach CAPTURED (state %d); banner not shot" % [
+			BUILD_TAG, target.get_id(), target.state])
+		return
+	print("[%s] seized through the real path: '%s' [%s] -> banner: %s" % [
+		BUILD_TAG, target.get_display_name(), target.landmark_id,
+		tl.get("_banner_label").text.replace("\n", " | ")])
+	await _shoot(cam, "site_seized", _HexMath.hex_to_world(target.hex, 0.0) + Vector3(0.0, 0.3, 0.0), 18.0, 34.0)
+	tl.queue_free()
+
+
+## Forces one site of each kind onto ground belonging to [param biome_id], so a district's landmark
+## models can be photographed where they belong. Uses `debug_force_site`, which applies the real
+## candidate rules AND the real landmark stamping -- so what is shot is what the game would place,
+## not a hand-placed prop.
+func _seed_district_sites(gs: Node, biome_id: String, count: int) -> void:
+	var obj: ObjectiveSystem = gs.get("objective_system") as ObjectiveSystem
+	var dm: DistrictMap = gs.get("district_map") as DistrictMap
+	var reveal: RevealField = gs.get("reveal_field") as RevealField
+	var grid: HexGrid = gs.get("hex_grid") as HexGrid
+	var ts: TowerSystem = gs.get("tower_system") as TowerSystem
+	var catalog: Array = gs.get("objective_catalog") as Array
+	if obj == null or dm == null or reveal == null or grid == null or ts == null or catalog.is_empty():
+		print("[%s] cannot seed %s sites: missing a system" % [BUILD_TAG, biome_id])
+		return
+	# Deterministic order, and the reason this is not "nearest the Sanctum first": `debug_force_site`
+	# places on a legal candidate hex NEAR the centre, not on it, so a centre on the district's inner
+	# BORDER leaks the site back into the neighbouring district -- measured: sorting by distance from
+	# the base picked the basin's urban edge and all three sites came out urban. Score by how much of
+	# the placement neighbourhood (disk 2) belongs to the district instead, deepest first.
+	var spots: Array[Vector2i] = []
+	var depth: Dictionary = {}
+	for q: int in range(-40, 41):
+		for r: int in range(-40, 41):
+			var h := Vector2i(q, r)
+			if not reveal.is_revealed(h) or dm.biome_at(h) == null or dm.biome_at(h).id != biome_id:
+				continue
+			var inside: int = 0
+			for off: Vector2i in HexGrid.get_disk_2_offsets():
+				var n: Vector2i = h + off
+				if reveal.is_revealed(n) and dm.biome_at(n) != null and dm.biome_at(n).id == biome_id:
+					inside += 1
+			# Only a fully-interior hex is safe: the candidate list reaches 2 hexes out.
+			if inside < 19:
+				continue
+			spots.append(h)
+			depth[h] = _HexMath.hex_distance(h, Vector2i.ZERO)
+	spots.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+		return int(depth[a]) > int(depth[b]))
+	var seeded: int = 0
+	for i in range(mini(count, catalog.size())):
+		# Spread the picks: skip a spot that is already cheek-by-jowl with one we took.
+		var center := Vector2i.ZERO
+		var found: bool = false
+		for s: Vector2i in spots:
+			var clear: bool = true
+			for other: ObjectiveInstance in obj.objectives:
+				if _HexMath.hex_distance(s, other.hex) < 4:
+					clear = false
+					break
+			if clear:
+				center = s
+				found = true
+				break
+		if not found:
+			break
+		var inst: ObjectiveInstance = obj.debug_force_site(catalog[i], center, grid, ts, int(gs.get("current_wave")))
+		if inst == null:
+			continue
+		seeded += 1
+		print("[%s] seeded '%s' [%s] at %s (district %s)" % [
+			BUILD_TAG, inst.get_display_name(), inst.landmark_id, str(inst.hex),
+			dm.biome_at(inst.hex).id if dm.biome_at(inst.hex) != null else "?"])
+	print("[%s] seeded %d/%d sites in %s" % [BUILD_TAG, seeded, count, biome_id])
+
+
+func _shoot_sites(cam: Camera3D, gs: Node) -> void:
+	var obj: ObjectiveSystem = gs.get("objective_system") as ObjectiveSystem
+	if obj == null:
+		print("[%s] no ObjectiveSystem: nothing to shoot" % BUILD_TAG)
+		return
+	var registered: int = _AuthoredObjectiveModels.registered_keys().size()
+	print("[%s] landmarks registered: %d; sites alive: %d" % [BUILD_TAG, registered, obj.objectives.size()])
+	if obj.objectives.is_empty():
+		return
+	for inst: ObjectiveInstance in obj.objectives:
+		var world: Vector3 = _HexMath.hex_to_world(inst.hex, 0.0)
+		var pulled: Vector3 = world + (_HexMath.hex_to_world(inst.hex + Vector2i(1, -1), 0.0) - world) * 0.35
+		await _shoot(cam, "site_%s_%d_%d" % [inst.data.id, inst.hex.x, inst.hex.y], pulled + Vector3(0.0, 0.3, 0.0), 9.0, 18.0)
+	# One play-zoom frame holding every site, so "can a player see the district's landmarks and still
+	# read the road and the build cues" is answered at the size the game is actually played.
+	var centroid := Vector3.ZERO
+	for inst: ObjectiveInstance in obj.objectives:
+		centroid += _HexMath.hex_to_world(inst.hex, 0.0)
+	centroid /= float(obj.objectives.size())
+	await _shoot(cam, "sites_playzoom", centroid + Vector3(0.0, 0.3, 0.0), 18.0, 34.0)
+
+
+## The seam to shoot: by default the nearest boundary that can WEAR props (`_wears_wanted_prop`), or — when
+## `SEAM_WANT_ID` is set — the nearest boundary whose ground actually RESOLVES to that archetype, so a pair
+## this seed does not happen to put nearest the Sanctum can still be looked at.
+##
+## Falling back to the nearest boundary keeps the pre-seam behaviour if a run declares no seam props.
+func _nearest_seam(dm: DistrictMap, reveal: RevealField, grid: HexGrid, pgen: PathGenerator) -> Vector2i:
 	var best := Vector2i.ZERO
 	var best_d: int = 1 << 30
 	var found: bool = false
+	var best_props := Vector2i.ZERO
+	var best_props_d: int = 1 << 30
+	var found_props: bool = false
 	for q: int in range(-40, 41):
 		for r: int in range(-40, 41):
 			var h := Vector2i(q, r)
@@ -112,7 +393,52 @@ func _nearest_seam(dm: DistrictMap, reveal: RevealField) -> Vector2i:
 				best_d = d
 				best = h
 				found = true
+			if d >= best_props_d:
+				continue
+			if _wears_wanted_prop(dm, reveal, h, grid, pgen):
+				best_props_d = d
+				best_props = h
+				found_props = true
+	if found_props:
+		return best_props
 	return best if found else Vector2i(14, -6)
+
+
+## True when this boundary hex is one the seam channel will decorate — and, when `SEAM_WANT_ID` is set,
+## specifically with THAT archetype. Read through the same resolution the terrain uses, so this cannot
+## disagree with what the world draws.
+func _wears_wanted_prop(dm: DistrictMap, reveal: RevealField, hex: Vector2i, grid: HexGrid, pgen: PathGenerator) -> bool:
+	if not _wears_seam_props(dm, hex):
+		return false
+	if SEAM_WANT_ID.is_empty():
+		return true
+	var drawn: BiomeData = _TerrainView.resolve_display_biome_for_hex(
+		hex, dm, _BiomeLibrary.get_default_biome()
+	)
+	var resolved: String = _TerrainView.resolve_archetype_for_hex(
+		hex, grid, pgen, dm, reveal, _BiomeLibrary.get_default_biome(), drawn
+	)
+	return resolved == SEAM_WANT_ID
+
+## True when a hex's DRAWN biome would actually put a seam prop on THIS boundary — i.e. it declares seam
+## props at all (either list) and the neighbour it faces is not one it has declined.
+##
+## Checking the neighbour matters more than it looks: on this seed the nearest city boundary faces the
+## GREENBELT, which the city deliberately names no pair for (those pairs are deferred), so a seam frame
+## taken there shows the channel working correctly and proves nothing. Read through the same resolution
+## the terrain uses, so this cannot disagree with what the world draws.
+func _wears_seam_props(dm: DistrictMap, hex: Vector2i) -> bool:
+	var b: BiomeData = _TerrainView.resolve_display_biome_for_hex(
+		hex, dm, _BiomeLibrary.get_default_biome()
+	)
+	if b == null or not b.has_seam_props():
+		return false
+	if b.seam_pair_archetypes.is_empty():
+		return true
+	var nb: String = dm.neighbour_district_id(hex)
+	if b.seam_pair_archetypes.has(nb):
+		return not String(b.seam_pair_archetypes[nb]).is_empty()
+	return not b.seam_archetypes.is_empty()
 
 
 ## The numbers behind the pixels: which districts the run has mapped, and how much of each. A capture

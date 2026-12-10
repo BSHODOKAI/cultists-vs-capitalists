@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="ObjectiveLandmarkData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/objectives/objective_landmark_data.gd" id="1_landmark"]
+
+[resource]
+script = ExtResource("1_landmark")
+kind_id = "ley_line"
+biome_id = "greenbelt"
+landmark_id = "greenbelt_ley_line"
+display_name = "Witness Grove"
+description = "A stand of trees that grew inward around the fault and now all lean the same way. The cult ties its petitions to the trunks."
+seizure_message = "CORPORATE SEIZURE: they clear the Witness Grove and tap the fault (-15% damage taken on corporate ground)!"

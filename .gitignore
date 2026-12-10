@@ -21,6 +21,9 @@ mono_crash.*.json
 # QA Test Reports
 .ziva/qa-runs/**
 
+# Playtest media recorded by subagent runs: a video and poster per take, large and regenerable.
+.ziva/parts/**
+
 # Not Needed to track
 .bible/base_context.md
 .bible/milestones.md

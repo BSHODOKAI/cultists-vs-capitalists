@@ -16,6 +16,7 @@ extends Node3D
 const _HexMath = preload("res://scripts/core/hex_math.gd")
 const _Theme = preload("res://scripts/core/visual_theme_data.gd")
 const _PathConstants = preload("res://scripts/path/path_constants.gd")
+const _BiomeLibrary = preload("res://scripts/world/biome_library.gd")
 ## The Sanctum model -- the AI-authored (image-to-3D) rebuild, out of the same pipeline the terrain
 ## tiles ship from. Prompts, measurements and the traps: `graphics_generation/sanctum/AI_REBUILD.md`
 ## and `graphics_generation/concepts/sanctum_occupations/README.md`.
@@ -78,6 +79,10 @@ var _road_surface_nodes: Dictionary = {}
 var _road_detail_nodes: Dictionary = {}
 var _surface_material: StandardMaterial3D
 var _detail_material: StandardMaterial3D
+## Per-district carriageway materials, keyed by biome id (see [method _road_material]). A lane that
+## crosses a seam carries both, because the bucket key includes the biome.
+var _surface_materials: Dictionary = {}
+var _detail_materials: Dictionary = {}
 var _base_marker: Node3D
 var _spawn_marker: Node3D
 var _extra_spawn_markers: Array[Node3D] = []
@@ -95,16 +100,59 @@ func _ready() -> void:
 	_build_markers()
 
 
+## How far a DISTRICT's road palette pulls the shared carriageway materials away from the city's own
+## value, and why it is a pull rather than a setting.
+##
+## The city is EXACTLY unchanged — strength 0 for the default biome — because the shipped look must not
+## be relit for a neighbouring district's benefit (`create-3d-asset` §8: concepts are matched, not
+## re-graded). A district gets half the way to its own `road_surface_color`, which is bounded: a chalk
+## lakebed's road lightens, a rust belt's darkens, and neither becomes a bright plate or a black band.
+##
+## The carriageway GEOMETRY stays shared on purpose (straight / bend / terminus / junction, shaped from
+## each hex's road edges). Per-district road *shapes* — a canal roadbed, a dirt track with ruts — are the
+## deferred follow-up; what a district needs to read at play zoom is its own surface value, and that is
+## what a material tint buys.
+const DISTRICT_ROAD_TINT_STRENGTH: float = 0.5
+
+
+## The carriageway material for [param biome_id]: the shared city material when the hex has no district
+## (or belongs to the city), else a cached per-district variant of it.
+func _road_material(biome_id: String, is_detail: bool) -> StandardMaterial3D:
+	if biome_id.is_empty():
+		return _detail_material if is_detail else _surface_material
+	var cache: Dictionary = _detail_materials if is_detail else _surface_materials
+	var cached: Variant = cache.get(biome_id)
+	if cached != null:
+		return cached as StandardMaterial3D
+	var biome: BiomeData = _BiomeLibrary.get_biome(biome_id)
+	var mat: StandardMaterial3D = _make_marking_material(biome) if is_detail else _make_asphalt_material(biome)
+	cache[biome_id] = mat
+	return mat
+
+
+## The tint a district's palette contributes, as a multiplier on a material whose albedo is otherwise
+## white. The default biome gets exactly white, so its road is bit-for-bit the road that shipped.
+func _district_road_tint(biome: BiomeData, colour: Color) -> Color:
+	if biome == null or biome.id == _BiomeLibrary.get_default_biome().id:
+		return Color.WHITE
+	return Color.WHITE.lerp(colour, DISTRICT_ROAD_TINT_STRENGTH)
+
+
 ## The kerbs, painted lines and surface wear piece. Flat and UNTEXTURED: on this mesh a vertex colour
 ## IS the albedo, so the pale kerb and the line paint come out at their true values instead of being
 ## multiplied down by the dark asphalt texture (mean luminance ~0.29) that the SURFACE piece wears.
 ## Culling is off because this mesh's kerbs are hand-built triangle strips, and a flipped winding
 ## must punch a hole in a kerb rather than be culled away as an invisible face.
-func _make_marking_material() -> StandardMaterial3D:
+func _make_marking_material(biome: BiomeData = null) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
 	m.roughness = 0.82
 	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if biome != null:
+		# Kerbs and paint share this mesh and differ only by vertex colour, so a district's marking
+		# colour tints both — the line takes the hue and the kerb warms with it. One material cannot give
+		# a district-coloured line over untouched kerbs; per-district road geometry is the follow-up.
+		m.albedo_color = _district_road_tint(biome, biome.road_marking_color)
 	return m
 
 
@@ -112,10 +160,12 @@ func _make_marking_material() -> StandardMaterial3D:
 ## asphalt value under the scene light rather than from unshaded colour. An earlier version mixed
 ## bright vertex colours for guardrails, kerbs and centre dashes through an unshaded shader, which
 ## made the road the loudest, most neon thing on the board.
-func _make_asphalt_material() -> StandardMaterial3D:
+func _make_asphalt_material(biome: BiomeData = null) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	m.vertex_color_use_as_albedo = true
 	m.roughness = 0.94
+	if biome != null:
+		m.albedo_color = _district_road_tint(biome, biome.road_surface_color)
 	# load() rather than preload(): a missing texture must degrade to an untextured road, not a crash.
 	var tex: Texture2D = load(ASPHALT_TEX) as Texture2D
 	if tex != null:
@@ -447,18 +497,34 @@ func refresh_lanes(lanes: Array) -> void:
 		road_hexes.append(h_var as Vector2i)
 	road_hexes.sort()
 
-	# --- One bucket per distinct road piece (connection set + surface variant) -------------------
+	# --- One bucket per distinct road piece (connection set + surface variant + DISTRICT) ---------
+	# The district is part of the key: a lane crosses seams, so one shape bucket can hold a city hex and
+	# a Basin hex, and they must not share a material. The lookup is the hex's OWN district, not the
+	# seam's borrowed display biome: the carriageway is one continuous object, and a road that changed
+	# colour for a single blended hex would read as a fault rather than as a handover.
+	var district_map: DistrictMap = null
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs != null:
+		district_map = gs.get("district_map") as DistrictMap
+	var default_biome_id: String = _BiomeLibrary.get_default_biome().id
 	var buckets: Dictionary = {}   # key -> Array[Transform3D]
 	var pieces: Dictionary = {}    # key -> {surface, detail}
+	var biome_of_bucket: Dictionary = {}   # key -> String
 	for h: Vector2i in road_hexes:
 		var dirs: Array[int] = RoadTileModels.normalize_dirs(conns[h] as Array)
 		if dirs.is_empty():
 			continue
 		var variant: int = RoadTileModels.pick_variant(h)
-		var key: String = "%s|%d" % [RoadTileModels.describe_dirs(dirs), variant]
+		var hex_biome_id: String = ""
+		if district_map != null:
+			hex_biome_id = district_map.district_id_at(h)
+		if hex_biome_id == default_biome_id:
+			hex_biome_id = ""   # the city: the shipped material, not a tinted copy of it
+		var key: String = "%s|%d|%s" % [RoadTileModels.describe_dirs(dirs), variant, hex_biome_id]
 		if not pieces.has(key):
 			pieces[key] = RoadTileModels.get_road_meshes(dirs, variant)
 			buckets[key] = []
+			biome_of_bucket[key] = hex_biome_id
 		(buckets[key] as Array).append(
 			Transform3D(Basis.IDENTITY, _HexMath.hex_to_world(h, 0.0))
 		)
@@ -467,9 +533,10 @@ func refresh_lanes(lanes: Array) -> void:
 	for key: String in pieces.keys():
 		var piece: Dictionary = pieces[key] as Dictionary
 		var xforms: Array = buckets[key] as Array
-		_push_road_bucket(_road_surface_nodes, "RoadSurface", key, _surface_material,
+		var bucket_biome: String = String(biome_of_bucket.get(key, ""))
+		_push_road_bucket(_road_surface_nodes, "RoadSurface", key, _road_material(bucket_biome, false),
 			piece["surface"] as ArrayMesh, xforms)
-		_push_road_bucket(_road_detail_nodes, "RoadDetail", key, _detail_material,
+		_push_road_bucket(_road_detail_nodes, "RoadDetail", key, _road_material(bucket_biome, true),
 			piece["detail"] as ArrayMesh, xforms)
 
 	var primary_lane: Array = valid_lanes[0]

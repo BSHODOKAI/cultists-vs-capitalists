@@ -406,6 +406,9 @@ static func _build_material(cfg: Dictionary, tag: String) -> Material:
 		push_warning("AuthoredTowerModels: '%s' has no albedo; using the model's own materials." % tag)
 		return null
 	var mat := StandardMaterial3D.new()
+	# See AuthoredTileModels._build_material: the project-level anisotropic level is inert unless a
+	# material asks for an anisotropic filter, and without it a tower's oblique faces blur.
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mat.albedo_texture = load(albedo_path) as Texture2D
 	mat.albedo_color = cfg.get("albedo_tint", Color.WHITE) as Color
 	var normal_path: String = String(cfg.get("normal", ""))

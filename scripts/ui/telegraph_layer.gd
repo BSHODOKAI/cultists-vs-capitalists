@@ -160,6 +160,7 @@ func _connect_signals() -> void:
 		gs.connect("settlement_called", _on_settlement_called)
 	if gs.has_signal("corruption_stage_changed"):
 		gs.connect("corruption_stage_changed", _on_corruption_stage_changed)
+	gs.connect("objective_state_changed", _on_objective_state_changed)
 
 
 func show_banner(text: String, duration: float = 3.0, col: Color = Color(1.0, 0.85, 0.30), emphasis: bool = false) -> void:
@@ -230,6 +231,30 @@ func _on_corruption_stage_changed(_stage_index: int, stage_name: String, omen: b
 		4.5,
 		Color(0.86, 0.30, 0.42)
 	)
+
+
+## A site flipping to CAPTURED is the one objective event the player has to notice: the ground under
+## their own towers now works for the enemy, and until now only the ring's colour said so. The flip
+## lands at wave END (ObjectiveSystem.end_wave), so it never competes with a wave-start alarm.
+## Reclaiming is announced quietly -- it is the payoff of the counterplay, not an alarm.
+func _on_objective_state_changed(instance: ObjectiveInstance, old_state: int, new_state: int) -> void:
+	if instance == null:
+		return
+	if new_state == ObjectiveInstance.State.CAPTURED:
+		show_banner(
+			"!! SITE SEIZED: %s !!\n%s" % [
+				instance.get_display_name().to_upper(),
+				instance.get_seizure_message(),
+			],
+			5.0,
+			Color(1.0, 0.42, 0.22)
+		)
+	elif old_state == ObjectiveInstance.State.CAPTURED and new_state == ObjectiveInstance.State.CLAIMED:
+		show_banner(
+			"SITE RECLAIMED: %s\nA cult tower stands on this ground again." % instance.get_display_name().to_upper(),
+			3.5,
+			Color(0.55, 0.95, 0.70)
+		)
 
 
 ## THE DEBT IS CALLED: the meter reached its ceiling mid-wave and the pack is now SEALED -- it will
