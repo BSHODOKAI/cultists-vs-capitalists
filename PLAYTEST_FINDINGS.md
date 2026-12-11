@@ -79,4 +79,21 @@ The gap this document cannot close is **versioned play on the current build**. P
    process records nothing.
 6. Report back; the analysis re-runs the §2–§4 queries per build.
 
+## 6. The dev's own deep-run log (seed 7696744, full deterministic export, ~180 k lines)
+
+A complete command-log export from a run that reached **wave 57** — read from its per-wave blocks
+(`rite_debt_at_start`, `intermission_actions`, `strategy_flags`, `towers_by_type`, leaks).
+
+- **The exploit, self-reported by the game: `strategy_flags: ["cap_dodging"]` at w57.** The run's
+  `rite_debt_at_start` was **336**, with **6 Rite draws every intermission** while it leaked **0**,
+  held **89 towers**, and logged `unscouted_attack_towers: 29` and 43 director counters spawned. The
+  standing meter stayed parked under the ceiling for dozens of waves *because* the draws kept
+  spending it — the exact "spam spend to keep the Rogues away" behaviour the dev reported.
+- **This is the evidence behind the settlement-accrual fix** (ROADMAP §14 report block): the call now
+  follows Corruption ACCRUED since the last settlement, which a draw cannot take back — so a w57 of
+  this shape is no longer reachable.
+- **The "boredom" profile is in the same blocks:** 0 leaks against a 89-tower carpet with 43
+  counter-units bought — the director's counter-picks are being built and eaten. Any future potency
+  lever (§16 district identity, §14.7) has to change THAT line, not the budget.
+
 ---

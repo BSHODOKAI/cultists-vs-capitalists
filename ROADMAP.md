@@ -417,6 +417,41 @@ items 6–7 are decision briefs first, implementation only after the call is mad
 | 6 | **Late-game growth freeze** (§16 check 4) | **Decision brief WRITTEN — see §14.6 below.** The call to take: accept + announce the freeze, or fund a designed answer. |
 | 7 | **District gameplay identity** (§16 deferred ideation) | **Design brief WRITTEN — see §14.7 below.** Spec only; sequencing (after the map overhaul) and the first lever are the calls to take. |
 
+### The dev-report turn (same week) — the reckoning gets a clock, the first build stops stuttering
+
+Four reports came back from a live deep run (seed 7696744, full deterministic log read — the per-wave
+evidence is in [`PLAYTEST_FINDINGS.md`](PLAYTEST_FINDINGS.md) §6): a first-select stutter, the Rogue
+spawn rule "feeling off", late-game stutters at wave 53, and ultra-late boredom. What each became:
+
+1. **✅ THE SETTLEMENT GETS A CLOCK (the Rogue report).** The report was correct, and the run's own
+   telemetry proves the exploit: at w57 the run carried `rite_debt 336` with **6 Rite draws every
+   intermission** while the meter stayed parked — the game's `StrategyTracker` had flagged it
+   `cap_dodging`. The call read the STANDING meter, so spending deferred it forever. Now
+   `TowerSystem.cycle_accrued` counts Corruption that has LANDED since the last settlement (gains
+   only), `_check_settlement_call()` fires on the accrual, and a Rite draw cannot take an accrued
+   point back. **Penance is the one lever that pays the clock down** (it reduces the accrual too), so
+   "spending buys time" survives only where it was priced. Severity still follows Rite debt: **debt
+   decides how bad it is, not whether it comes.** HUD: TopBar reads `Settlement: A/L (+N)`
+   (accrued/line, plus the coming severity); tooltips, Intel copy, DESIGN_BIBLE §2.1 and AGENTS.md §5
+   state the new rule. New guards: `test_rites::test_03/03b`, `test_settlement_cycle::test_10`
+   (rewritten to pin the exploit, would fail on the old model); 49 tests across 6 suites green.
+   **This is also the answer to report 4:** the deep game's real threat is no longer dodgeable, so a
+   long run now has a clock running against it instead of a bill it can defer forever.
+2. **✅ FIRST-TOWER SELECT STUTTER — fixed by warming, measured.** Reproduced once a mouse-hover step
+   was added (59 ms on the select frame, reported as "compiled shaders or pipelines"). Cause:
+   `get_tower_ghost_mesh` previews an authored tower as its real T1 base, so arming the ghost baked a
+   40 k-tri GLB, materialised its maps and compiled the ghost materials inside the input frame. Fix:
+   `AuthoredTowerModels.prewarm()` (24 entries, ~0.6 s) + the 11 tower ghost meshes + an off-screen
+   `SubViewport` first-draw of every build-mode visual AND every authored mounted piece — all in the
+   load phase, next to the existing tile prewarms. Same repro after: **select frame clean; 1% low
+   29 → 62 FPS; worst 59.3 → 53.5 ms.** Residual: the first PLACE costs ~54 ms (terrain chunk rebuild
+   + `TowerView` build — pre-existing, noted in §16).
+3. **✅ LATE-GAME STUTTERS — wave 53 is the preview intermission.** 53 is a preview wave
+   (8, 13, … 53): the §16 one-frame extension search (27–45 ms) lands exactly there. No new cause was
+   found behind it in this build. For the next recurrence the diagnostic is now
+   `user://run_diagnostics.log`: its `STALL` lines name the open crumb (`path_preview:ext=…`,
+   `wave_start:…`), which is what that file exists for.
+
 ### 14.6 — Late-game growth freeze (decision brief)
 
 **Evidence** (§16 check 4): the extension search refuses on ~9/10 seeds from **~wave 73** — every
@@ -757,6 +792,12 @@ not the game's frame.
 **Still open:** the wave-45 assertion above (sim-bound combat cost, pre-existing), and the preview
 intermission's one-frame search (27–45 ms, once per five waves, at a quiet moment — deliberately left as a
 load-style cost rather than split across frames, which would put determinism at risk for a single frame).
+
+**Confirmed as the wave-53 stutter (the dev-report turn):** 53 is a preview wave, so the report matches
+this rectangle exactly; no new cause was found in that build. When one recurs, read
+`user://run_diagnostics.log` first — its `STALL` lines name the operation that was open. **New residual:
+the FIRST tower PLACED costs ~54 ms** (terrain chunk rebuild + `TowerView` build); the first tower
+ARMED/selected is now warm (see §14's report block).
 
 ---
 

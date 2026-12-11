@@ -196,7 +196,7 @@ func _refresh_brink_only() -> void:
 		_brink_label.text = (
 			"THE DEBT IS CALLED: %d %s collected when the next wave starts - %d lives a breach.\n"
 			% [c_count, c_noun, c_leak]
-			+ "The pack is sealed. Spend before the ceiling, not after it."
+			+ "The pack is sealed; no spend can un-call it now."
 		)
 		_brink_label.visible = true
 	elif tsys.is_at_reckoning_brink():
@@ -206,7 +206,7 @@ func _refresh_brink_only() -> void:
 		_brink_label.text = (
 			"At the ceiling: starting this wave collects %d %s - %d lives a breach.\n"
 			% [count, noun, leak]
-			+ "Push the call later: Draw Rites, or Penance (%d Off)." % penance
+			+ "Push the call later: Penance (%d Off) -- spending Rites does not." % penance
 		)
 		_brink_label.visible = true
 	elif tsys.is_late_reckoning_wave(int(gs.call("get_upcoming_wave_number"))):
@@ -223,7 +223,7 @@ func _refresh_brink_only() -> void:
 		)
 		_brink_label.visible = true
 	elif tsys.is_near_reckoning_brink():
-		_brink_label.text = "Corruption near the ceiling (%d to go)." % tsys.get_corruption_to_reckoning()
+		_brink_label.text = "The settlement clock is nearly full (%d accrued to go)." % tsys.get_corruption_to_reckoning()
 		_brink_label.visible = true
 	else:
 		_brink_label.visible = false

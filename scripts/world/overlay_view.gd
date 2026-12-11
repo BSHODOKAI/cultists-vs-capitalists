@@ -15,6 +15,7 @@ const _ObjectiveInstance = preload("res://scripts/objectives/objective_instance.
 const _Theme = preload("res://scripts/core/visual_theme_data.gd")
 const _PlaceholderModels = preload("res://scripts/world/placeholder_models.gd")
 const _PlaceholderIcons = preload("res://scripts/ui/placeholder_icons.gd")
+const _TowerLibrary = preload("res://scripts/towers/tower_library.gd")
 const _AuthoredObjectiveModels = preload("res://scripts/world/authored_objective_models.gd")
 
 @export var theme_data: VisualThemeData
@@ -82,6 +83,10 @@ var _last_tower_system: TowerSystem = null
 var _last_range_center: Vector2i = Vector2i(-999999, -999999)
 var _last_range_radius: int = -1
 var _last_range_color: Color = Color(0, 0, 0, 0)
+## True once prewarm_build_visuals() has drawn the build-mode visuals off-screen (idempotent).
+var _build_visuals_prewarmed: bool = false
+## The off-screen warm rig, freed a few frames after it has drawn (see prewarm_build_visuals()).
+var _prewarm_viewport: SubViewport = null
 
 
 func _ready() -> void:
@@ -202,6 +207,95 @@ func _create_layer(layer_name: String) -> MultiMeshInstance3D:
 	mmi.material_override = _unshaded_alpha_mat
 	add_child(mmi)
 	return mmi
+
+
+## Draws the build-mode visuals ONCE, in a tiny off-screen viewport, at load.
+##
+## The first arm of the ghost compiled its pipelines inside the frame the player pressed the hotkey
+## (~59 ms measured, reported as "compiled shaders or pipelines"): the ghost pad, hover ring, ghost
+## tower and validity rings are created HIDDEN and only ever drawn once the player builds, so their
+## pipelines, meshes and textures were all first-use in that frame. This renders the exact same
+## mesh + material + instancing combinations into a 64x64 SubViewport (same device; pipelines are
+## process-wide) for a few frames and then frees the rig. Nothing it draws reaches the screen.
+##
+## Called from MainSceneController after the world is built, next to the tile/tower prewarms.
+## [param pairs] are extra {mesh, material} draws to warm alongside the overlay's own (the authored
+## towers' REAL mounted base/module pieces — the first PLACE of each tower is otherwise where their
+## pipelines and texture uploads land).
+func prewarm_build_visuals(pairs: Array = []) -> void:
+	if _build_visuals_prewarmed:
+		return
+	_build_visuals_prewarmed = true
+	if DisplayServer.get_name() == "headless":
+		return
+	var vp := SubViewport.new()
+	vp.name = "BuildVisualPrewarm"
+	vp.size = Vector2i(64, 64)
+	vp.transparent_bg = true
+	vp.own_world_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var cam := Camera3D.new()
+	cam.position = Vector3(0.0, 8.0, 0.001)
+	cam.rotation = Vector3(-PI / 2.0, 0.0, 0.0)
+	vp.add_child(cam)
+
+	var holder := Node3D.new()
+	# Single-draw combos: the ghost pad, the hover ring, and every tower's ghost mesh (an authored
+	# tower's ghost is its real T1 base -- the bake that used to land inside the select frame).
+	var singles: Array[Mesh] = [_ghost_base_pad.mesh, _hover_ring.mesh]
+	var single_mats: Array[Material] = [_ghost_base_pad_mat, _hover_ring_mat]
+	for t: TowerData in _TowerLibrary.load_towers():
+		if t == null:
+			continue
+		var ghost_mesh: ArrayMesh = _PlaceholderModels.get_tower_ghost_mesh(t.id)
+		if ghost_mesh != null:
+			singles.append(ghost_mesh)
+			single_mats.append(_ghost_tower_mat)
+	for p: Variant in pairs:
+		var pd: Dictionary = p as Dictionary
+		var pair_mesh: Mesh = pd.get("mesh") as Mesh
+		var pair_mat: Material = pd.get("material") as Material
+		if pair_mesh != null and pair_mat != null:
+			singles.append(pair_mesh)
+			single_mats.append(pair_mat)
+	for i in range(singles.size()):
+		var mesh_i: Mesh = singles[i]
+		if mesh_i == null:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh_i
+		mi.material_override = single_mats[i]
+		# Laid out in rows of eight in world-space; the top-down camera at y=8 covers ~9 units, so
+		# every instance draws at least one pixel. (A culled instance would warm nothing.)
+		mi.position = Vector3(float(i % 8) - 3.5, 0.0, float(i) / 8.0 - 2.5)
+		holder.add_child(mi)
+	# MultiMesh combos: every overlay layer draws the same material, so warm each distinct mesh.
+	for mesh_v: Mesh in [_ring_mesh, _thin_ring_mesh, _aura_mesh, _dash_mesh]:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = mesh_v
+		mm.instance_count = 1
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = _unshaded_alpha_mat
+		holder.add_child(mmi)
+	# The rejection tooltip is a Label3D with the same shape as the real one.
+	var probe := Label3D.new()
+	probe.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	probe.font_size = _reason_label.font_size
+	probe.pixel_size = _reason_label.pixel_size
+	probe.text = "blocked"
+	holder.add_child(probe)
+	vp.add_child(holder)
+	add_child(vp)
+	_prewarm_viewport = vp
+	# A few rendered frames are all it takes; the pipelines persist for the process.
+	for _i in range(3):
+		await get_tree().process_frame
+	if is_instance_valid(_prewarm_viewport):
+		_prewarm_viewport.queue_free()
+	_prewarm_viewport = null
 
 
 ## Updates hover highlight, ghost tower mesh, range ring, and rejection reason tooltip.

@@ -1,10 +1,11 @@
 ## Tests for THE SETTLEMENT CYCLE -- the Corruption meter as a cycle rather than a parked threshold.
 ##
-## The meter FILLS, is CALLED at its ceiling (sealed: the pack is frozen and announced), is
-## COLLECTED at the next wave start, and then the account SETTLES -- Corruption, Rite debt AND the
-## Rogues' kill level all reset. Spending Corruption before the ceiling defers the call and deepens
-## it; spending after it cannot undo it. These tests pin the pieces the HUD's promise and the
-## player's decisions rest on.
+## The meter FILLS, is CALLED when the Corruption it has ACCRUED since the last settlement reaches
+## its ceiling (sealed: the pack is frozen and announced), is COLLECTED at the next wave start, and
+## then the account SETTLES -- Corruption, the accrued clock, Rite debt AND the Rogues' kill level
+## all reset. Spending Corruption DEEPENS the next call but can no longer defer it (the exploit the
+## clock exists to close, see test_10); spending after the call cannot undo it. These tests pin the
+## pieces the HUD's promise and the player's decisions rest on.
 extends Node
 
 const _HexGrid = preload("res://scripts/path/hex_grid.gd")
@@ -266,3 +267,35 @@ func test_09_the_ledger_does_not_write_the_rogue_level_down() -> void:
 		"The Ledger settles nothing -- it must NOT write the Rogue level down, got %d"
 		% ts.leveling.get_rogue_entity_level()
 	)
+
+
+# --- Test 10: the ACCRUED clock is the call -- spending cannot dodge it, only Penance pays it ---
+
+func test_10_the_accrued_clock_is_the_call() -> void:
+	var ts: TowerSystem = _make_system()
+	var line: int = ts.get_rogue_entity_threshold()
+
+	ts.set_corruption(0)
+	ts.add_corruption(line - 5)
+	assert(ts.get_settlement_accrued() == line - 5, "Feeding must accrue exactly what LANDED")
+	assert(not ts.is_settlement_called(), "Setup: the clock is five short of the line")
+
+	# The dodge: spend the standing meter down. The clock does not move -- that is the whole point.
+	var meter_before: int = ts.corruption
+	assert(ts.draw_rites(1), "Setup: the draw must succeed")
+	assert(ts.corruption < meter_before, "The draw must lower the standing meter")
+	assert(ts.get_settlement_accrued() == line - 5, "The clock must be unchanged by spending")
+
+	# Feeding the line from here CALLS on the accrual, even though the standing meter is short.
+	ts.add_corruption(5)
+	assert(
+		ts.is_settlement_called(),
+		"The call must follow the accrued clock (standing %d, threshold %d)"
+			% [ts.corruption, line]
+	)
+
+	# The collection resets the clock WITH the meter: the next cycle starts from zero.
+	ts.start_wave(12, _rng(15), 30.0, {})
+	assert(ts.get_settlement_accrued() == 0, "The settlement must reset the accrued clock")
+	assert(not ts.is_settlement_called(), "The call must clear once collected")
+	assert(ts.corruption == 0, "The settlement must still reset the standing meter")

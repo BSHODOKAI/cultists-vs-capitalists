@@ -88,10 +88,12 @@ const CORRUPTION_TOOLTIP := (
 	+ "(negated near a Compliance Officer).\n"
 	+ "The meter is a LADDER: Taint (safe) -> Omens (25) -> Whispers (50, a tower may misfire) -> "
 	+ "Withering (75, worse misfires).\n"
-	+ "At the ceiling the Rogues are CALLED -- sealed there -- and collected when the next wave "
+	+ "At the line the Rogues are CALLED -- sealed there -- and collected when the next wave "
 	+ "starts, scaled by the Rites drawn this cycle.\n"
-	+ "Push the call later: DRAW RITES (Corruption -> a Rite) or pay Penance. A held Corruption "
-	+ "Reservoir raises the ceiling (+25) -- a longer cycle -- as well as cheapening each draw."
+	+ "What CALLS the settlement is Corruption ACCRUED, not the meter you can see: spending Corruption "
+	+ "(Rites) lowers the meter but never un-feeds the clock, so the Rogues cannot be dodged by "
+	+ "spending. PENANCE is the one lever that pushes the call later; a held Corruption Reservoir "
+	+ "raises the line itself (+25) -- a longer cycle -- as well as cheapening each draw."
 )
 
 ## One label color per Corruption stage (Taint -> Withering), so the meter's COLOR telegraphs
@@ -103,14 +105,18 @@ const CORRUPTION_STAGE_COLORS: Array[Color] = [
 	Color(1.00, 0.32, 0.34),  # Withering
 ]
 
-## Hover explanation for the Settlement readout -- the number standing between "spend Corruption
-## now" and "get collected next wave", which is meaningless without its own explanation.
+## Hover explanation for the Settlement readout -- the cycle's clock and its bill, standing between
+## "keep spending" and "get collected next wave", which is meaningless without its own explanation.
 const SETTLEMENT_TOOLTIP := (
-	"Settlement -- the debt the NEXT collection will carry, drawn up since the last one.\n"
-	+ "Each Rite drawn costs Corruption and adds debt equal to what it PAID: more Rogues, tougher, "
-	+ "with a higher leak cost.\nWhen the meter reaches its ceiling the call is SEALED and the pack "
-	+ "is collected at the next wave start -- then the account SETTLES: Corruption, Rite debt and "
-	+ "the Rogues' level all reset to 0, and a new cycle begins."
+	"Settlement -- the cycle's clock and its bill: ACCRUED/line (+severity).\n"
+	+ "The first number is Corruption ACCRUED since the last settlement. When it reaches the line the "
+	+ "call is SEALED and the pack is collected at the next wave start -- no last-second undo.\n"
+	+ "Spending Corruption (a Rite draw) lowers the meter but NOT the clock, so it cannot defer the "
+	+ "call. Penance pays the clock down; that is what buys time.\n"
+	+ "The (+N) is the debt the NEXT collection will carry: each Rite drawn adds debt equal to what it "
+	+ "paid -- more Rogues, tougher, with a higher leak cost.\n"
+	+ "When collected, the account SETTLES: Corruption, the clock, Rite debt and the Rogues' level all "
+	+ "reset to 0, and a new cycle begins."
 )
 
 ## Hover explanation for the Ledger readout. The Ledger is a DIFFERENT debt from the Corruption
@@ -511,7 +517,9 @@ func refresh() -> void:
 	_corruption_bar.value = float(corr)
 	if _penance_button != null:
 		var tsys: TowerSystem = gs.get("tower_system") as TowerSystem
-		_penance_button.visible = (corr > 0)
+		_penance_button.visible = (
+			corr > 0 or (tsys != null and tsys.get_settlement_accrued() > 0)
+		)
 		_penance_button.disabled = (tsys == null or not tsys.can_perform_penance())
 
 	if _rites_label != null:
@@ -538,7 +546,15 @@ func refresh() -> void:
 				_attention_label.add_theme_color_override("font_color", LEDGER_COLOR)
 				_attention_label.tooltip_text = LEDGER_TOOLTIP
 			else:
-				_attention_label.text = "Settlement: +%d" % severity
+				# The CLOCK leads: "when will the Rogues come" is answered by accrued Corruption now
+				# that spending cannot defer the call. The debt severity rides along in parentheses,
+				# because it still answers the other half -- "how bad will it be".
+				var accrued: int = tsys2.get_settlement_accrued() if tsys2 != null else 0
+				var line: int = tsys2.get_rogue_entity_threshold() if tsys2 != null else 0
+				_attention_label.text = (
+					("Settlement: %d/%d (+%d)" % [accrued, line, severity]) if severity > 0
+					else ("Settlement: %d/%d" % [accrued, line])
+				)
 				_attention_label.add_theme_color_override("font_color", ATTENTION_COLOR)
 				_attention_label.tooltip_text = SETTLEMENT_TOOLTIP
 		var rite_cost: int = tsys2.get_rite_cost() if tsys2 != null else 10
@@ -546,8 +562,9 @@ func refresh() -> void:
 		_draw_rite_button.tooltip_text = (
 			"Bank a Rite by spending %d Corruption.\n"
 			+ "Holding a Corruption Reservoir makes each draw cheaper.\n"
-			+ "Each Rite drawn adds debt equal to the Corruption it paid -- it DEFERS the settlement "
-			+ "and makes it heavier (see Settlement)."
+			+ "Each Rite drawn adds debt equal to the Corruption it paid: it makes the next settlement "
+			+ "HEAVIER without deferring it -- the call follows Corruption ACCRUED, and a draw does not "
+			+ "take an accrued point back (see Settlement)."
 		) % rite_cost
 		var can_draw: bool = bool(gs.call("can_draw_rites", 1))
 		_draw_rite_button.visible = can_draw or rites_n > 0

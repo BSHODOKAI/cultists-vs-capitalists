@@ -13,6 +13,8 @@ const _TowerFactory = preload("res://scripts/world/tower_factory.gd")
 const _EnemyVisualPool = preload("res://scripts/world/enemy_visual_pool.gd")
 const _SoundManager = preload("res://scripts/audio/sound_manager.gd")
 const _PlaceholderModels = preload("res://scripts/world/placeholder_models.gd")
+const _AuthoredTowerModels = preload("res://scripts/world/authored_tower_models.gd")
+const _TowerLibrary = preload("res://scripts/towers/tower_library.gd")
 
 @onready var game_world: Node3D = $GameWorld
 @onready var terrain_view: TerrainView = $GameWorld/TerrainView
@@ -78,10 +80,61 @@ func _ready() -> void:
 		_rebuild_world_views()
 		if camera_rig != null:
 			camera_rig.focus_base()
+	_prewarm_tower_assets()
 	if effects_view != null:
 		sound_manager.bind_to_effects_view(effects_view)
 	if hud != null:
 		sound_manager.bind_ui_buttons(hud)
+
+
+## Warms every authored tower's GLB (base + each upgrade module) and every tower ghost mesh at LOAD.
+##
+## First use of an authored tower is the frame the build ghost is ARMED -- PlaceholderModels
+## .get_tower_ghost_mesh() previews an authored tower as its real T1 base -- so the GLB bake and its
+## texture uploads used to land inside the select frame (measured ~59 ms, reported as "compiled
+## shaders or pipelines"). The ghost meshes of the procedural towers are built on first select the
+## same way. Same rule as the terrain tiles: a load-style cost, paid while the world is still
+## loading, and logged only when it is worth logging.
+func _prewarm_tower_assets() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var started: int = Time.get_ticks_usec()
+	var built: int = _AuthoredTowerModels.prewarm()
+	var ms: float = float(Time.get_ticks_usec() - started) / 1000.0
+	if ms >= 25.0:
+		print("[MainSceneController] %d authored tower entries prewarmed in %.0f ms" % [built, ms])
+	var started_ghosts: int = Time.get_ticks_usec()
+	var ghosts: int = 0
+	for t: TowerData in _TowerLibrary.load_towers():
+		if t != null and _PlaceholderModels.get_tower_ghost_mesh(t.id) != null:
+			ghosts += 1
+	var ghost_ms: float = float(Time.get_ticks_usec() - started_ghosts) / 1000.0
+	if ghost_ms >= 25.0:
+		print("[MainSceneController] %d tower ghost meshes prewarmed in %.0f ms" % [ghosts, ghost_ms])
+	# The build-mode visuals (ghost pad / hover ring / ghost tower / validity rings / the rejection
+	# tooltip) draw once off-screen so their pipelines exist before the player presses the hotkey --
+	# and so do the authored towers' real mounted pieces, which the first PLACE of each tower would
+	# otherwise compile in its own frame.
+	if overlay_view != null:
+		overlay_view.prewarm_build_visuals(_authored_tower_warm_pairs())
+
+
+## {mesh, material} for every authored base and module already built by _AuthoredTowerModels.prewarm()
+## -- the exact pieces TowerView mounts, so warming them warms the first build of each tower.
+func _authored_tower_warm_pairs() -> Array:
+	var pairs: Array = []
+	for tower_key: Variant in _AuthoredTowerModels.TOWERS.keys():
+		var tower_id: String = String(tower_key)
+		var base: Dictionary = _AuthoredTowerModels.get_base(tower_id)
+		if not base.is_empty():
+			pairs.append({"mesh": base.get("mesh"), "material": base.get("material")})
+		var cfg: Dictionary = _AuthoredTowerModels.TOWERS[tower_key] as Dictionary
+		var mods: Dictionary = cfg.get("modules", {}) as Dictionary
+		for mod_key: Variant in mods.keys():
+			var mod: Dictionary = _AuthoredTowerModels.get_module(tower_id, String(mod_key))
+			if not mod.is_empty():
+				pairs.append({"mesh": mod.get("mesh"), "material": mod.get("material")})
+	return pairs
 
 
 func _connect_signals() -> void:

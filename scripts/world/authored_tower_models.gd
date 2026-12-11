@@ -246,6 +246,33 @@ static func has_tower(tower_id: String) -> bool:
 	return TOWERS.has(tower_id)
 
 
+## Builds every registered tower's base and module entries ONCE, at load.
+##
+## Same rule the terrain tiles follow (AuthoredTileModels.prewarm): a GLB is loaded, measured, baked
+## into an ArrayMesh and materialised on FIRST USE -- and for a tower that first use is the frame the
+## player ARMS the build ghost, because PlaceholderModels.get_tower_ghost_mesh() previews an authored
+## tower as its real T1 base. Measured: the select frame cost ~59 ms before the bake and its texture
+## uploads even started. Warming here puts the same work in the load, where a slow frame is a load.
+##
+## Deterministic order: sorted tower ids, base before its modules -- the same sequence every run.
+static func prewarm() -> int:
+	var keys: Array = TOWERS.keys()
+	keys.sort()
+	var built: int = 0
+	for k: Variant in keys:
+		var tower_id: String = String(k)
+		if not (get_base(tower_id) as Dictionary).is_empty():
+			built += 1
+		var cfg: Dictionary = TOWERS[k] as Dictionary
+		var mods: Dictionary = cfg.get("modules", {}) as Dictionary
+		var mod_ids: Array = mods.keys()
+		mod_ids.sort()
+		for m: Variant in mod_ids:
+			if not (get_module(tower_id, String(m)) as Dictionary).is_empty():
+				built += 1
+	return built
+
+
 ## The fitted T1 base: { mesh: ArrayMesh, material: Material, height: float, capped: bool }, or {}
 ## when unregistered or unreadable (the caller keeps the procedural tower and reports it).
 static func get_base(tower_id: String) -> Dictionary:

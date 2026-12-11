@@ -1394,6 +1394,9 @@ func request_penance() -> bool:
 		return false
 	_log_command("penance", {"cost": cost})
 	tower_system.add_corruption(-tower_system.balance.penance_corruption_reduction)
+	# Penance buys TIME under the accrual model: it is the one lever that pays the cycle's clock
+	# down. A Rite draw deliberately does not (see TowerSystem.cycle_accrued).
+	tower_system.reduce_cycle_accrued(tower_system.balance.penance_corruption_reduction)
 	_log_event("penance_performed", {"corruption": tower_system.corruption})
 	corruption_changed.emit(tower_system.corruption)
 	penance_performed.emit(tower_system.corruption)

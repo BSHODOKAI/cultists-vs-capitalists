@@ -35,8 +35,10 @@ Everything corrupt-flavored in the design is a *bargain* the player chose:
 - **Corruption** is the rot you carry. It buys you damage (*+0.25% per point*), and it draws
   a line past which your own power wakes up hostile (**Rogue Entities**). The meter **fills**,
   is **called**, is **collected**, and then **settles to nothing** — see §2.1.
-- **Rites** are Corruption *spent as a resource* — each draw is power now, and it **defers the
-  collection while deepening it**. You draw power now; you pay attention later.
+- **Rites** are Corruption *spent as a resource* — each draw is power now, and it **deepens the
+  collection without deferring it**: what calls the collection is Corruption **accrued**, and a
+  draw lowers the meter without taking an accrued point back. You draw power now; you pay
+  attention later — and spending does not push "later" out.
 - **Corporate Attention** is the other ledger. The faster you grow, the more the Wave Director
   answers you. Winning harder makes the game harder, on purpose.
 
@@ -52,14 +54,18 @@ principle of this game. A run is a series of settlements:
 1. **Fill** — the meter climbs from the cult's own power (Rite towers convert their kills into
    Corruption) and from bargains the player chose (Revealed nodes, event cards). *Power feeds
    the meter.*
-2. **Draw** — the player may convert the meter into Rites at any time. Each draw defers the
-   collection and adds debt, so a cycle the player stretches longer also lands **harder**.
-3. **Call** — when the meter reaches its ceiling the debt is *called*, and the call is **sealed**:
-   no last-second undo. This is the moment the run's slow pressure becomes an announced fact.
+2. **Draw** — the player may convert the meter into Rites at any time. Each draw adds debt, so a
+   cycle that drew more also lands **harder** — but it never lands *later*: the call follows
+   Corruption **accrued since the last settlement**, and a draw cannot take an accrued point back.
+   Spending the meter down still has a point (it lowers the rot's own risks), but it buys no time.
+   Only **Penance** pays the clock down, which is what keeps the call a real clock.
+3. **Call** — when the cycle's **accrued** Corruption reaches the line the debt is *called*, and
+   the call is **sealed**: no last-second undo, and no spend can un-call it. This is the moment
+   the run's slow pressure becomes an announced fact.
 4. **Collect** — the Rogues arrive at the next wave start, scaled by the debt signed this cycle
    (a run's first settlement is a **warning shot**). The bill is fought, not bought off.
-5. **Settle** — the account clears: **Corruption resets to 0, the debt resets to 0, and the Rogues'
-   own escalation is written down with it.** Clean air, a weaker meter, a rebuilt payoff — the
+5. **Settle** — the account clears: **Corruption and its accrued clock reset to 0, the debt resets to
+   0, and the Rogues' own escalation is written down with it.** Clean air, a weaker meter, a rebuilt payoff — the
    *ebb* that makes the next *flow* mean something. The bill is what you *signed*: surviving a
    reckoning must never be what makes the next one unsurvivable.
 

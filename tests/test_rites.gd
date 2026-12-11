@@ -1,10 +1,12 @@
 ## Tests for the Rites + Settlement-cycle model.
 ##
 ## Rites are Corruption spent as a resource. Drawing them lowers the Corruption meter and adds
-## settlement debt equal to the Corruption PAID, so every draw DEFERS the settlement and makes it
-## heavier. Reaching the meter's ceiling CALLS the settlement and seals it; the pack is collected at
-## the next wave start, and then the account SETTLES -- Corruption and debt both reset to 0. These
-## tests pin that bargain: spending before the ceiling buys time, and a sealed call cannot be undone.
+## settlement debt equal to the Corruption PAID, so every draw makes the next settlement heavier --
+## but it cannot DEFER it: what calls the settlement is Corruption ACCRUED since the last one, and a
+## draw never takes an accrued point back. Reaching the line CALLS the settlement and seals it; the
+## pack is collected at the next wave start, and then the account SETTLES -- Corruption, the accrued
+## clock and the debt all reset to 0. These tests pin that bargain: spending buys no time (only
+## Penance does), and a sealed call cannot be undone.
 extends Node
 
 const _HexGrid = preload("res://scripts/path/hex_grid.gd")
@@ -52,36 +54,64 @@ func test_02_cannot_draw_below_cost() -> void:
 	assert(ts.rites == 0, "A failed draw must not bank a Rite")
 
 
-# --- Test 3: drawing BELOW the ceiling defers the call; a sealed call cannot be undone ---
+# --- Test 3: spending cannot DEFER the call; a sealed call cannot be undone ------------------
 
-func test_03_drawing_below_the_ceiling_defers_the_call() -> void:
+func test_03_spending_cannot_defer_the_call() -> void:
 	var ts: TowerSystem = _make_system()
 
-	# Stay a draw under the ceiling, then spend: no call is issued, so the wave collects nothing.
+	# The dodge this test exists to prevent: sit just under the line, spend the standing meter
+	# down, then feed it again. While the call read the STANDING meter, the draw bought the wave
+	# for free and a player who kept spending never faced the Rogues. The clock keeps every point
+	# that ever landed.
 	ts.set_corruption(ts.get_rogue_entity_threshold() - ts.get_rite_cost())
-	assert(not ts.is_settlement_called(), "Setup: the meter sits below the ceiling")
-	assert(ts.draw_rites(1), "Drawing just under the ceiling must succeed")
-	assert(ts.rite_debt > 0, "Setup: drawing must have accrued settlement debt")
-	assert(not ts.is_settlement_called(), "Spending below the ceiling must not call the settlement")
-	var info: Dictionary = ts.start_wave(20, RandomNumberGenerator.new())
+	assert(not ts.is_settlement_called(), "Setup: the clock sits below the line")
+	assert(ts.draw_rites(1), "Spending just under the line must succeed")
 	assert(
-		(info.get("rogue_entities", []) as Array).is_empty(),
-		"A meter spent below the ceiling must collect nothing (debt %d, corruption %d, threshold %d)"
-			% [ts.rite_debt, ts.corruption, ts.get_rogue_entity_threshold()]
+		ts.corruption < ts.get_rogue_entity_threshold() - ts.get_rite_cost(),
+		"Setup: the draw must lower the standing meter"
+	)
+	assert(
+		ts.get_settlement_accrued() >= ts.get_rogue_entity_threshold() - ts.get_rite_cost(),
+		"The clock must NOT go backwards when Corruption is spent"
 	)
 
-	# Reaching the ceiling CALLS the settlement, and the call is SEALED: spending now cannot undo it.
-	ts.set_corruption(ts.get_rogue_entity_threshold())
-	assert(ts.is_settlement_called(), "Reaching the ceiling must call the settlement")
+	ts.add_corruption(ts.get_rite_cost())
+	assert(
+		ts.is_settlement_called(),
+		"The call must fire on ACCRUED Corruption (standing %d, threshold %d)"
+			% [ts.corruption, ts.get_rogue_entity_threshold()]
+	)
+	assert(
+		ts.corruption < ts.get_rogue_entity_threshold(),
+		"Setup: the call must have been issued while the STANDING meter was under the line"
+	)
 	var requested: int = ts.get_pending_settlement_count()
 	while ts.can_draw_rites(1):
 		ts.draw_rites(1)
 	assert(ts.is_settlement_called(), "A sealed call must survive any amount of spending")
-	var info2: Dictionary = ts.start_wave(21, RandomNumberGenerator.new())
+	var info: Dictionary = ts.start_wave(21, RandomNumberGenerator.new())
 	assert(
-		(info2.get("rogue_entities", []) as Array).size() == requested,
+		(info.get("rogue_entities", []) as Array).size() == requested,
 		"The sealed pack (%d) must be exactly what the next wave collects" % requested
 	)
+
+
+# --- Test 3b: PENANCE is the lever that buys time --------------------------------------------
+
+func test_03b_penance_pays_the_clock_down() -> void:
+	var ts: TowerSystem = _make_system()
+	var line: int = ts.get_rogue_entity_threshold()
+	ts.add_corruption(line - ts.balance.penance_corruption_reduction)
+	assert(ts.get_settlement_accrued() == line - ts.balance.penance_corruption_reduction, "Setup: the clock is short of the line")
+	assert(not ts.is_settlement_called(), "Setup: not yet called")
+
+	ts.offerings = ts.balance.penance_offerings_cost
+	assert(ts.perform_penance(), "Penance must be payable while the clock runs")
+	assert(
+		ts.get_settlement_accrued() == line - 2 * ts.balance.penance_corruption_reduction,
+		"Penance must pay the ACCRUED clock down, got %d" % ts.get_settlement_accrued()
+	)
+	assert(not ts.is_settlement_called(), "A clock paid below the line must not call")
 
 
 # --- Test 4: the FIRST settlement is a warning shot, and the collection SETTLES the account ----

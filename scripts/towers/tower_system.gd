@@ -113,6 +113,13 @@ var _settlement_called: bool = false
 var _pending_settlement_severity: int = 0
 var _pending_settlement_count: int = 0
 var _pending_settlement_leak_cost: int = 0
+## Corruption ACCRUED into the meter since the last settlement -- the cycle's own clock, and the
+## ONLY thing that calls the settlement. Gains count when they LAND (a feed against a full ceiling
+## moves the meter by nothing, so it accrues nothing), and spending never subtracts: drawing Rites
+## lowers the meter without un-feeding the clock, so a cult cannot dodge the reckoning by staying
+## parked under the ceiling. Penance is the one lever that pays the clock down; the collection
+## resets it. See [method _check_settlement_call].
+var cycle_accrued: int = 0
 ## Corruption fed into the meter by Rite-tower kills THIS wave, against
 ## `balance.settlement_feed_per_wave_cap` (0 = uncapped). Reset at each wave start.
 var _wave_kill_feed_used: int = 0
@@ -516,23 +523,32 @@ func get_reckoning_brink_margin() -> int:
 	return maxi(1, balance.reckoning_brink_margin)
 
 
-## How far Corruption still has to climb before Rogues wake. <= 0 means the meter is AT
-## or OVER the line: starting the next wave WILL wake a RECKONING.
+## How far the cycle's ACCRUED Corruption still has to climb before Rogues wake. <= 0 means the
+## line is reached: the call is sealed and starting the next wave WILL wake a RECKONING. Measured
+## on the accrual, NOT the standing meter -- spending Corruption does not push this number up.
 func get_corruption_to_reckoning() -> int:
-	return get_rogue_entity_threshold() - corruption
+	return get_rogue_entity_threshold() - cycle_accrued
 
 
-## True when the Corruption held RIGHT NOW will wake Rogues at the next wave start.
+## True when the cycle's accrued Corruption has reached the line, so Rogues will wake at the next
+## wave start. The call is sealed the moment the line is crossed (see [method _check_settlement_call]).
 func is_at_reckoning_brink() -> bool:
-	return corruption >= get_rogue_entity_threshold()
+	return cycle_accrued >= get_rogue_entity_threshold()
 
 
-## True when the meter is inside the "near the line" band but has not yet reached it.
+## True when the cycle's clock is inside the "near the line" band but has not yet reached it.
 func is_near_reckoning_brink() -> bool:
 	return (
 		not is_at_reckoning_brink()
-		and corruption >= (get_rogue_entity_threshold() - get_reckoning_brink_margin())
+		and cycle_accrued >= (get_rogue_entity_threshold() - get_reckoning_brink_margin())
 	)
+
+
+## The cycle's clock: Corruption accrued since the last settlement. Exposed so the HUD can show
+## progress toward the call, which is the number that now answers "when will the Rogues come" --
+## the standing meter alone no longer does.
+func get_settlement_accrued() -> int:
+	return cycle_accrued
 
 
 ## True while the meter has never yet SETTLED this run (every reckoning so far was a Ledger). The
@@ -1212,18 +1228,26 @@ func upgrade_tower(tower: TowerInstance, node_id: String, ignore_cost: bool = fa
 # --- Corruption & Penance ----------------------------------------------------
 
 func add_corruption(delta: int) -> int:
+	# The meter's movement IS the cycle's accrual: Corruption only feeds the clock by actually
+	# landing, so a feed against a full ceiling moves nothing and owes nothing. A Rite draw lowers
+	# [member corruption] without touching [member cycle_accrued] -- spending must not defer the
+	# call, which is the whole point of the clock being separate from the meter.
+	var before: int = corruption
 	corruption = clampi(corruption + delta, balance.corruption_min, get_corruption_cap())
+	if corruption > before:
+		cycle_accrued += corruption - before
 	_check_settlement_call()
 	return corruption
 
 
-## Issues the settlement CALL the moment the meter reaches its ceiling. The pack (severity, count,
-## per-leak cost) is frozen here, so the announced promise is exactly what the next wave start
-## collects. Idempotent: once called the call is SEALED until a collection clears it.
+## Issues the settlement CALL the moment the cycle's ACCRUED Corruption reaches the line -- NOT the
+## standing meter, so spending Corruption cannot defer it. The pack (severity, count, per-leak
+## cost) is frozen here, so the announced promise is exactly what the next wave start collects.
+## Idempotent: once called the call is SEALED until a collection clears it.
 func _check_settlement_call() -> void:
 	if _settlement_called or game_over:
 		return
-	if corruption < get_rogue_entity_threshold():
+	if cycle_accrued < get_rogue_entity_threshold():
 		return
 	var sev: int = get_effective_reckoning_severity()
 	_pending_settlement_severity = sev
@@ -1248,14 +1272,24 @@ func _apply_kill_feed_cap(gain: int) -> int:
 	return allowed
 
 
+## Raw state setter (run start, debug, tests). The cycle's clock is raised to match: a state set
+## must not hand back the deferral the accrual model exists to remove, and it never LOWERS the
+## clock -- only Penance pays the clock down (see [method reduce_cycle_accrued]).
 func set_corruption(value: int) -> void:
 	corruption = clampi(value, balance.corruption_min, get_corruption_cap())
+	cycle_accrued = maxi(cycle_accrued, corruption)
 	_check_settlement_call()
 
 
-## Penance: pay 40 Offerings to remove 5 Corruption.
+## Penance: pay 40 Offerings to remove 5 Corruption. Under the accrual model it is THE lever that
+## buys the call TIME: it is the only action that pays the cycle's clock down (see
+## [method reduce_cycle_accrued]), so it is offered while there is either meter to clean or clock
+## left to push back.
 func can_perform_penance() -> bool:
-	return offerings >= balance.penance_offerings_cost and corruption > balance.corruption_min
+	return (
+		offerings >= balance.penance_offerings_cost
+		and (corruption > balance.corruption_min or cycle_accrued > 0)
+	)
 
 
 func perform_penance() -> bool:
@@ -1263,7 +1297,14 @@ func perform_penance() -> bool:
 		return false
 	offerings -= balance.penance_offerings_cost
 	add_corruption(-balance.penance_corruption_reduction)
+	reduce_cycle_accrued(balance.penance_corruption_reduction)
 	return true
+
+
+## Pays the cycle's clock down by [param amount]. ONLY Penance calls this: a Rite draw spends
+## Corruption WITHOUT un-feeding the clock, which is what makes the reckoning undodgeable.
+func reduce_cycle_accrued(amount: int) -> void:
+	cycle_accrued = maxi(0, cycle_accrued - maxi(0, amount))
 
 
 ## The Corruption ladder to use: the tuned stages, or the built-in default when a bare
@@ -1738,13 +1779,13 @@ func start_wave(
 	# "ledger" (the Corruption-independent late-game tax). The HUD names the two differently -- they
 	# mean different things to the player -- so the alert must carry the distinction, not infer it.
 	var reckoning_kind: String = ""
-	# The pack: frozen at the call; computed live only for a meter that was already at its ceiling
-	# when the wave began (or with the reset switch off).
+	# The pack: frozen at the call; computed live only for a cycle whose CLOCK was already at the
+	# line when the wave began (or with the reset switch off).
 	var severity: int = _pending_settlement_severity if _settlement_called else get_effective_reckoning_severity()
 	# Breadcrumb: the settlement collection spawns the Rogue pack (leveling, resistances and a
 	# frozen promise) and resets the account -- the one place a wave start does heavy work.
 	RunDiagnostics.crumb("settlement_collect:w%d" % wave_number)
-	if _settlement_called or corruption >= get_rogue_entity_threshold():
+	if _settlement_called or cycle_accrued >= get_rogue_entity_threshold():
 		var rogue_count: int = (
 			_pending_settlement_count if _settlement_called
 			else compute_rogue_entity_spawn_count(severity)
@@ -1763,6 +1804,10 @@ func start_wave(
 			rogue_reckonings += 1
 			if balance.settlement_resets_corruption:
 				corruption = balance.corruption_min
+				# The cycle's CLOCK resets with the meter -- with the reset switch OFF both stay
+				# where they are (the legacy parked meter), so a parked clock keeps calling, as the
+				# legacy meter did.
+				cycle_accrued = 0
 			# THE EBB, applied to the Rogues as well: the pack that just spawned was sized by the
 			# level this cycle earned, and from here that compounding starts over. A long run
 			# therefore faces a HARD pack rather than an ever-steepening one -- the Rogues' escalating
