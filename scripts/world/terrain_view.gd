@@ -799,7 +799,11 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 		if continuous and _is_district_ground_archetype(archetype_id):
 			continue
 		var ground_col: Color = inst_col
-		if _is_district_ground_archetype(archetype_id):
+		if archetype_id == UNMAPPED_ARCHETYPE:
+			# The frontier's dim is a VALUE, never a shape. It takes neither the build-zone cue nor the
+			# outer-block dim: both describe a rule, and the map has not offered any rule here yet.
+			ground_col = FRONTIER_GROUND_TINT
+		elif _is_district_ground_archetype(archetype_id):
 			ground_col = inst_col * ground_jitter
 		_append_bucket(buckets, hex_biome.id, archetype_id, in_zone, false, xform, ground_col)
 
@@ -844,6 +848,16 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 				# per-biome build cue in MapBalanceData's roadmap note.
 				var district_ground: StandardMaterial3D = _ground_surface_material(bucket_biome)
 				mat = district_ground if district_ground != null else _foundation_material
+			elif arch_id == UNMAPPED_ARCHETYPE:
+				# The frontier takes the district's own ground surface, exactly as that district's tiles
+				# do — it is the same ground, unlit (see `FRONTIER_GROUND_TINT` and `_build_unmapped`).
+				# Its dim is the instance colour, so what recedes is the VALUE; the shape stays the
+				# world's, and the frontier stops being a field of black hexagons.
+				var frontier_ground: StandardMaterial3D = _ground_surface_material(bucket_biome)
+				if frontier_ground != null:
+					mat = frontier_ground
+				elif _foundation_material != null:
+					mat = _foundation_material
 			elif _is_district_ground_archetype(arch_id):
 				# A DISTRICT's own ground: its surface texture in place of the city's paving (or of a
 				# bare vertex colour), with the district palette still arriving as the vertex tint.
@@ -923,6 +937,12 @@ func _append_bucket(
 ## reads as a black hex that is not there — the "random darkened hexes" a player reports. It still
 ## RECEIVES shadows: the buildings standing on it must keep grounding it.
 const GROUND_DRESSING_MAX_HEIGHT: float = 0.30
+
+
+## The frontier's ground is the district's own SURFACE multiplied by this: the ground is there, it is
+## simply not lit yet. Low enough that the road's arrival visibly lights it up, high enough that it is
+## ground rather than a hole. A value is what makes the frontier recede now — never a shape.
+const FRONTIER_GROUND_TINT: Color = Color(0.34, 0.35, 0.38)
 
 
 ## Whether a PROCEDURAL ground tile is dressing rather than a building, by name.

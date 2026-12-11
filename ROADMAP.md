@@ -711,8 +711,11 @@ already remove it:
 3. **The cleared-ground vocabulary is hex-fitted too** — the street lots and the basin's pads, and
    therefore the floor under a tower's hex and under a composition. This one is a *deliberate* trade from
    the fabric slice: a matching floor bought with a hex shape.
-4. **The unmapped frontier slab** is one tile per hex, by construction — the largest single grid pattern
-   on screen.
+4. ~~**The unmapped frontier slab** is one tile per hex, by construction — the largest single grid pattern
+   on screen.~~ **SHIPPED.** The frontier is the district's own ground surface carried *unlit*: flat, flush
+   with the ground it meets, covering its whole cell, with the dim living in the instance colour instead of
+   in the mesh (guarded by `tests/test_frontier_ground.gd`). It was a near-black prism (0.019) with its own
+   inner plate, one per unrevealed hex, which is what a player reports as "a black hex".
 
 **The plan, in the order it pays:**
 
@@ -722,10 +725,12 @@ already remove it:
   assets, and the art skill's taxonomy (§17's last line) is the tool.
 - **(b) The cleared-ground vocabulary becomes footprint-authored** — a lot or a pad authored to a WIDTH so
   a plate can cross hex edges exactly as a block does. That kills (3) and most of (2) in one asset pass.
-- **(c) The frontier slab joins the continuous surface**, with an unexplored look (dark, flat, no per-hex
-  tile). The reveal boundary then reads as an edge in the ground rather than as a grid, and the field
-  already computes that boundary — this is mostly deleting a special case.
-- **(d) Shadows follow (a)-(c) for free**, because they are geometry.
+- **(c) DONE — the frontier joins the surface, unlit.** The district's own texture at
+  `FRONTIER_GROUND_TINT`, flat, flush, covering its cell. It still draws one plate per hex: the LOOK of a
+  grid is gone and the geometry can be merged later without anything visible changing.
+- **(d) DONE for flat ground — a plate no longer casts.** `GROUND_DRESSING_MAX_HEIGHT` (0.30): a few
+  centimetres of salt pan was throwing a full hexagon of shadow onto the chalk beside it, which reads as a
+  black hex that is not there. Tall things still cast, and everything still RECEIVES.
 
 **Why it is BACKLOGGED rather than next.** While the rules are still moving, the grid lines are
 *informative*: they are how a player finds the legal ground before the build overlay is the habit. It is a
@@ -739,6 +744,8 @@ and the build overlay has been playtested as the sole legal-ground cue.
 cannot count hexes from the ground, the silhouettes, or the shadows; overlay ON in build mode, every legal
 hex is unmistakable.
 
-**Where it stands right now (measured on `districts_v43`):** the city **passes** at play zoom — no
-countable lattice in its fabric or its ground — while the **basin still fails** on its own tile kit and the
-**frontier fails by decision**. Those two are the arms this pass is for.
+**Where it stands right now (measured on `districts_v43`):** the city **passes** at play zoom, the
+**frontier passes** — it is ground, unlit, and the frames carried it from 0.33 to 0.42 mean with no
+hexagon left in it — and the **basin now passes on its GROUND** (district paving under the pads, cleared
+ground on compositions, no tile shadows). What the basin still shows is its own authored tile kit: arm
+**(a)**, the art, not the renderer. Arms (a) and (b) are what the remaining pass is for.

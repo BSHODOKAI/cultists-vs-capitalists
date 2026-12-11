@@ -75,14 +75,26 @@ static func _add_street_foundation(
 ## the board is unmapped.
 ##
 ## The values are LINEAR albedos, so they are much smaller numbers than they look: this mesh is
-## untextured, and the vertex colour IS the albedo. 0.10 was tried first and rendered as a light grey
-## bigger and louder than the city it surrounds — the unmapped field has to recede, so the road's
-## arrival is what lights the ground up.
+## THE FRONTIER IS GROUND, UNLIT — not a black tile.
+##
+## It used to be a near-black prism (0.019) with its own inner plate, one per unrevealed hex. A player
+## reads that as a broken black hex: a hole in the world, one hexagon at a time, with a rim that draws
+## the very grid the overhaul is trying to lose. So the mesh is FLAT and NEUTRAL, and the dim arrives as
+## the instance colour, where the renderer can put the DISTRICT'S OWN ground surface on every district
+## and let the value vary per hex.
+##
+## It still recedes — that was the point of the near-black — but now in VALUE rather than in shape: 0.10
+## of the old untextured scheme was tried first and rendered as a light grey bigger and louder than the
+## city it surrounds, which is why the recede is measured against the surface it stands beside.
 static func _build_unmapped(acc: _PlaceholderModels.MeshAccumulator) -> void:
-	var slab := Color(0.019, 0.021, 0.026)
-	var inner := Color(0.030, 0.033, 0.040)
-	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.96, 0.16, -0.16, slab)
-	_add_hex_prism(acc, _HexMath.HEX_SIZE * 0.86, 0.008, -0.002, inner)
+	# Tops at -0.02: the same GRADE_SINK the continuous ground uses, so the frontier meets the lit ground
+	# FLUSH. A 0.16-tall prism's side face is a step you can see along the whole seam.
+	#
+	# 1.01 of the cell, not the 0.96 the other tiles use: a revealed tile's 4% margin is covered by the
+	# continuous ground running under it, and the frontier has no such surface beneath — so its margin is
+	# a trench 0.06 deep, and a trench per hex is a dark hex outline. The overlap is a hair, and the
+	# ground is textured in WORLD space, so the doubled strip is the same texel either way.
+	_add_hex_prism(acc, _HexMath.HEX_SIZE * 1.01, 0.06, -0.08, Color.WHITE)
 
 
 ## Returns a cached [ArrayMesh] for the given [param biome], [param archetype_id],
