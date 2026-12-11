@@ -13,4 +13,5 @@ tower_max_height = 1.5
 buff_range_ring_color = Color(1, 0.78, 0.22, 0.78)
 build_zone_valid_color = Color(0.2, 0.95, 0.55, 0.52)
 build_zone_invalid_color = Color(0.95, 0.22, 0.28, 0.48)
-ambient_build_zone_border_color = Color(0.28, 0.82, 0.58, 0.22)
+ambient_build_zone_border_color = Color(0.28, 0.82, 0.58, 0.45)
+ambient_build_zone_color = Color(0.62, 0.92, 0.72, 0.32)

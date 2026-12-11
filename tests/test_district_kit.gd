@@ -211,6 +211,8 @@ func test_06_district_ground_is_a_distinct_archetype_inside_one_hex() -> void:
 ## registry the game actually uses.
 func test_07_a_districts_ground_surface_is_wired() -> void:
 	var tv: Node = _TerrainView.new()
+	var tv_script: GDScript = _TerrainView
+	var surfaces: Dictionary = tv_script.get_script_constant_map().get("GROUND_SURFACES", {}) as Dictionary
 	var checked: int = 0
 	for b: BiomeData in _BiomeLibrary.load_biomes():
 		if b == null or b.ground_surface.is_empty():
@@ -224,23 +226,36 @@ func test_07_a_districts_ground_surface_is_wired() -> void:
 			"'%s' ground surface must be triplanar: a chunk mesh carries no UVs" % b.id)
 		assert(mat.vertex_color_use_as_albedo,
 			"'%s' ground surface must keep the palette as a vertex TINT, or the build-zone cue dies" % b.id)
-		assert(mat.normal_enabled and mat.normal_texture != null,
-			"'%s' ground surface must enable its derived normal map — flat ground is the bug it fixes" % b.id)
-		assert(mat.roughness_texture != null,
-			"'%s' ground surface must read roughness from the ORM map" % b.id)
+		var cfg: Dictionary = surfaces.get(b.ground_surface, {}) as Dictionary
+		assert(not cfg.is_empty(),
+			"'%s' names ground surface '%s', which is not in TerrainView.GROUND_SURFACES"
+				% [b.id, b.ground_surface])
+		# A surface MAY be FLAT — no derived normal and no ORM. The city's own paving is the case: it
+		# has been authored that way since long before districts existed, and the flat-normal path in
+		# `_make_ground_surface_material` exists for exactly it. What must never happen is a surface
+		# that DECLARES a map which the material silently does not read (the re-derivation failure the
+		# tile kit already shipped once), so each map is asserted only where it is declared.
+		if not String(cfg.get("normal", "")).is_empty():
+			assert(mat.normal_enabled and mat.normal_texture != null,
+				"'%s' ground surface names a normal map but the material does not read it" % b.id)
+		if not String(cfg.get("orm", "")).is_empty():
+			assert(mat.roughness_texture != null,
+				"'%s' ground surface names an ORM map but the material does not read it" % b.id)
 		assert(mat.metallic <= 0.10, "'%s' ground surface metallic is %.2f, must be <= 0.10" % [b.id, mat.metallic])
 	assert(checked >= 1, "at least one district must ship a ground surface, or this guard proves nothing")
 	tv.free()
 
 
-## A district that names NO surface keeps the flat vertex-colour ground it had, so authoring one for a
-## district cannot change any other district (or the city).
+## A biome that names NO surface keeps the flat vertex-colour ground it had, so authoring one for a
+## district cannot change any other district. Every shipped biome now names a surface (the city got
+## `city_paving` in 2026-12), so the contract is proven with a synthetic fixture rather than by
+## un-authoring a real district.
 func test_08_a_district_without_a_surface_stays_flat() -> void:
 	var tv: Node = _TerrainView.new()
-	var city: BiomeData = _BiomeLibrary.get_biome(_BiomeLibrary.get_default_biome().id)
-	assert(city != null and city.ground_surface.is_empty(),
-		"the city must not name a district ground surface (its ground is authored paving)")
-	assert(tv.call("_ground_surface_material", city) == null,
+	var bare := BiomeData.new()
+	bare.id = "__no_ground_surface__"
+	bare.ground_surface = ""
+	assert(tv.call("_ground_surface_material", bare) == null,
 		"a biome that names no surface must build no material")
 	tv.free()
 

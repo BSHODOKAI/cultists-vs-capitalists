@@ -89,7 +89,9 @@ generate_3d_model: name "tile_<tile_id>", image "<the reference>"
 
 Requires the **3D Model Generator set to AI (cloud)**. With it set to Blender (local) the tool is
 absent — and **a chat's tool surface is fixed when the chat begins**, so switching needs a NEW CHAT.
-A 2-4 minute generation; expect ~40k tris and a 4096x4096 baked albedo.
+A 2-4 minute generation; expect ~40k tris and a 4096x4096 baked albedo. **Downscale the albedo to
+2048² before shipping** — the shipped standard since 2026-12 (`graphics_generation/README.md`
+rule 8): LANCZOS in place, clear the `.ctex` + `.md5`, let the editor re-import.
 
 A second failure mode: the tool reports *"could not download or save it (TimeoutError)"* — billed,
 but no file. Re-run that tile. (Do **not** re-run a tile just because its texture looks missing:

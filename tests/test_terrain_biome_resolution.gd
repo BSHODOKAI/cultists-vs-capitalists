@@ -21,6 +21,7 @@ const _CompositionLibrary = preload("res://scripts/world/composition_library.gd"
 const _CompositionField = preload("res://scripts/world/composition_field.gd")
 const _BiomeTileModels = preload("res://scripts/world/biome_tile_models.gd")
 const _BiomeLibrary = preload("res://scripts/world/biome_library.gd")
+const _ContinuousGround = preload("res://scripts/world/continuous_ground.gd")
 const _C = preload("res://scripts/path/path_constants.gd")
 
 const RUN_SEED: int = 4242
@@ -295,6 +296,15 @@ func test_03_tile_choice_follows_the_hex_own_district() -> void:
 			var piece: String = comp.archetype_for(drawn_as.id)
 			if not piece.is_empty():
 				allowed.append(piece)
+			# The corridor's GATE is a piece of the same composition, standing one hex inside the seam on
+			# ONE of the pair's sides — and it is declared by `gate_archetype`, which `archetype_for` does
+			# not return (it answers only the two stretch archetypes; `seam_basin_gate` is why this clause
+			# exists). Which side the gate belongs to is the authored entry's own `biome`, so the
+			# allowance stays district-accurate: a hex may wear a gate only where that gate is authored
+			# for the district the hex is drawn as.
+			if not comp.gate_archetype.is_empty() \
+					and not _AuthoredTileModels.get_entry(comp.gate_archetype, drawn_as.id).is_empty():
+				allowed.append(comp.gate_archetype)
 		assert(allowed.has(resolved),
 			"Hex %s (drawn as '%s') drew '%s', which is not in that district's lists" % [str(h), drawn_as.id, resolved])
 		checked += 1
@@ -424,16 +434,20 @@ func test_07_a_seam_is_a_band_not_a_line() -> void:
 	assert(mixed_off > 0, "the shipped seam must actually blend something")
 
 
-## The unmapped tile is GROUND: one flat slab at the hex footprint, topped at Y = 0, with no landmark.
+## The unmapped tile is GROUND: one THIN flat slab at the hex footprint, flush with the lit ground it
+## meets, with no landmark. Wing-adjacent contract worth pinning: it tops at the continuous ground's own
+## GRADE_SINK — a taller prism's side face is a step you can see along the whole frontier seam.
 func test_06_the_unmapped_tile_is_a_flat_ground_slab() -> void:
 	var b: BiomeData = _BiomeLibrary.get_default_biome()
 	var mesh: ArrayMesh = _BiomeTileModels.get_tile_mesh(b, "unmapped", false)
 	assert(mesh != null and mesh.get_surface_count() > 0, "The unmapped tile must build a mesh")
 	var aabb: AABB = mesh.get_aabb()
-	assert(aabb.position.y >= -0.20 and aabb.position.y <= -0.10,
+	assert(aabb.position.y >= -0.12 and aabb.position.y <= -0.04,
 		"The unmapped slab's base must sit just below the ground plane (got y=%.3f)" % aabb.position.y)
-	assert(absf(aabb.position.y + aabb.size.y) <= 0.02,
-		"The unmapped slab must not rise above the ground plane (top y=%.3f)" % (aabb.position.y + aabb.size.y))
+	var top: float = aabb.position.y + aabb.size.y
+	assert(absf(top - _ContinuousGround.GRADE_SINK) <= 0.02,
+		"The unmapped slab must meet the lit ground FLUSH at its sink (top y=%.3f, sink %.3f)"
+			% [top, _ContinuousGround.GRADE_SINK])
 	var flat: ArrayMesh = _BiomeTileModels.get_tile_mesh(b, "unmapped", true)
 	assert(flat.get_aabb().is_equal_approx(aabb),
 		"The unmapped tile is not a build zone: it must be the same slab in and out of the zone")

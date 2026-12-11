@@ -5,7 +5,7 @@
 
 ## Environment
 
-- **Ziva version:** `<Settings → About → Version>`
+- **Ziva version:** `v3.4.0` (addon manifest `addons/ziva_agent/manifest.json`, commit `5f13e01`)
 - **Godot:** 4.7.2.stable · **OS:** Windows x64
 - **Project:** `cultists-vs-capitalists` (tier `pro`, account unchanged since setup)
 - **Dashboard / project id:** `7ad2612b-b8dd-43d0-a591-0cb286d08c2f`

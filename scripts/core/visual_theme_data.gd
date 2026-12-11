@@ -44,7 +44,14 @@ const _C = preload("res://scripts/path/path_constants.gd")
 @export var buff_range_ring_color: Color = Color(1.0, 0.78, 0.22, 0.78)
 @export var build_zone_valid_color: Color = Color(0.20, 0.95, 0.55, 0.52)
 @export var build_zone_invalid_color: Color = Color(0.95, 0.22, 0.28, 0.48)
-@export var ambient_build_zone_border_color: Color = Color(0.28, 0.82, 0.58, 0.22)
+@export var ambient_build_zone_border_color: Color = Color(0.28, 0.82, 0.58, 0.45)
+## The ambient build cue's BAND: the continuous ground tints the corridor inside the build zone with
+## this colour — RGB is the multiplier, ALPHA the strength. A hint of place, not a repaint: the ground
+## under it is still the district's own surface. The BORDER colour above is the same cue's edge LINE,
+## and both now live on the ground itself (the per-hex ambient ring layer is retired in `OverlayView`).
+## The strengths were tuned UP on the 2026-12-10 play-zoom plates: at 0.22 the band was invisible under
+## the night lighting and the line could not separate from the in-zone tiles' own green kerbs.
+@export var ambient_build_zone_color: Color = Color(0.62, 0.92, 0.72, 0.32)
 
 @export_group("Branch Tints")
 @export var branch_shared_color: Color = Color(0.60, 0.68, 0.76, 1.0)

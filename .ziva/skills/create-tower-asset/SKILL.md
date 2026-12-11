@@ -126,6 +126,8 @@ generate_3d_model: name "tower_<id>_<node_id>", image "tower_mod_ref_<id>_<node_
 Requires the **3D Model Generator set to AI (cloud)**. With it set to Blender (local) the tool is
 absent, and **a chat's tool surface is fixed when the chat begins** — switching needs a NEW CHAT.
 2–4 minutes each; expect ~40k tris and a 4096² baked albedo, one mesh, grounded at y = 0.
+**Downscale the albedo to 2048² before shipping** — the shipped standard since 2026-12
+(`graphics_generation/README.md` rule 8): LANCZOS in place, clear the `.ctex` + `.md5`, re-import.
 
 A second failure mode: *"could not download or save it (TimeoutError)"* — billed, no file. Re-run it.
 Do not re-run a model merely because its texture looks missing: the texture can flush a minute later.

@@ -49,6 +49,13 @@ const _SALT_SITE_ORDER: int = 991
 ## renormalised. The step this introduces is bounded by the constant itself.
 const MIN_SHARE: float = 0.0001
 
+## The distance, in units of the softmin temperature `s`, past which the second-nearest district's share
+## MUST fall below [constant MIN_SHARE] — `ln(1 / MIN_SHARE)` is 9.21, kept here with a hair of margin —
+## so a point deeper than this into its district is answered with that district alone. That answer is
+## bit-for-bit the one the full fold would produce, because the fold drops the rival share anyway; see
+## the fast-path note on [method ground_blend_at].
+const _PURE_DISTANCE_FACTOR: float = 9.6
+
 var run_seed: int = 1
 var balance: MapBalanceData
 ## Biome id -> BiomeData. A district is only ever an id from this catalogue.
@@ -88,6 +95,11 @@ var _id_cache: Dictionary = {}
 ## chunk of the surface recomputed tens of thousands of hashes to arrive at answers that cannot change.
 var _site_center_cache: Dictionary = {}
 var _site_id_cache: Dictionary = {}
+## Lattice cell -> the blend scan's candidate table ([method _blend_table]): the nine sites around that
+## cell, their district ids and the slots those ids take. Beside the site memos because it is the same
+## kind of answer — a pure function of the seed, the pool and the balance — at the granularity a vertex
+## scan actually repeats it: every vertex of the cell would otherwise rebuild it from nine lookups.
+var _blend_table_cache: Dictionary = {}
 ## Hex -> the archetype a crossing puts there ("", memoised, so the empty answer is cached too). A
 ## chunk build asks about the same hex several times; the crossing's answer is a pure function of the
 ## seed and the district field, so it can be memoised exactly like the id itself.
@@ -173,6 +185,9 @@ func set_core_anchors(hexes: Array[Vector2i]) -> void:
 	_id_cache.clear()
 	_site_center_cache.clear()
 	_site_id_cache.clear()
+	# Pure in the seed, the pool and the balance rather than the anchors, but cleared with the rest so
+	# no derivation of the field can outlive a move of it.
+	_blend_table_cache.clear()
 	_composition_cache.clear()   # crossings are placed relative to the districts, which just moved
 	_composition_axis_cache.clear()
 	_candidate_cache.clear()
@@ -613,11 +628,19 @@ static func _frac_hex_distance(a: Vector2, b: Vector2) -> float:
 ## that is a small pin around the opening road, and following it here would put a wobbly outline in the
 ## middle of the city.
 ##
+## THE FAST PATHS. The full field is a several-dictionary construction with two sorts, which measured
+## at ~22 us per call and made a boundary-straddling chunk — ~1,500 vertices, seven per hex — the worst
+## frame of a pan (~35 ms of a ~40 ms frame). Two of the answers never needed it, and each returns
+## exactly what the fold below would have produced: a point a temperature inside the core's edge is the
+## core alone (the lattice share is scaled by zero), and a point whose second-nearest district is
+## farther than [constant _PURE_DISTANCE_FACTOR] temperatures is its nearest district alone (the rival
+## share is below [constant MIN_SHARE], so the fold would drop it). What remains is the same fold,
+## rebuilt to allocate no intermediate dictionaries or lists.
+##
 ## Render-only: nothing in gameplay reads this, and the discrete answer stays [method district_id_at].
 func ground_blend_at(hex_f: Vector2) -> Dictionary:
-	var empty: Dictionary = {"a": core_biome_id, "b": "", "c": "", "wa": 1.0, "wb": 0.0, "wc": 0.0}
 	if pool.is_empty():
-		return empty
+		return _pure_field(core_biome_id)
 	# Half the blend width: the band over which a district's share climbs from one half to nearly all of
 	# it is about `2 * blend_hexes`, and it is set by this in the manner of a softmax temperature.
 	var s: float = maxf(0.05, balance.ground_blend_hexes) * 0.5
@@ -636,85 +659,180 @@ func ground_blend_at(hex_f: Vector2) -> Dictionary:
 	# the same shape as every other boundary here — and, crucially, it is local to that edge.
 	var d_core: float = _frac_hex_distance(hex_f, Vector2.ZERO) - float(balance.core_radius)
 	var core_share: float = clampf(0.5 - d_core / (2.0 * s), 0.0, 1.0)
+	# A point a full temperature inside the edge is the core and nothing else: the lattice's share is
+	# scaled by `(1 - core_share)`, which is zero, so the fold could only name the core anyway.
+	if core_share >= 1.0:
+		return _pure_field(core_biome_id)
+
+	# The nine candidate sites of the 3x3 lattice neighbourhood as one memoised table
+	# ([member _blend_table_cache]), each cell carrying its district as an integer slot.
+	var entry: Array = _blend_table(site_of(Vector2i(floori(hex_f.x), floori(hex_f.y))))
+	var sites: PackedVector2Array = entry[0]
+	var slots: PackedInt32Array = entry[1]
+	var cell_ids: PackedStringArray = entry[2]
+
+	# The nine distances, in the table's order. The hex metric of [method _frac_hex_distance] is inlined
+	# here: this is the innermost arithmetic of the pan's hottest call, and the call itself measured at
+	# 0.18 us against the loop it lives in.
+	var dists := PackedFloat64Array()
+	for i: int in range(sites.size()):
+		var site: Vector2 = sites[i]
+		var dq: float = hex_f.x - site.x
+		var dr: float = hex_f.y - site.y
+		dists.append((absf(dq) + absf(dr) + absf(dq + dr)) * 0.5)
+	var best: int = 0
+	for i: int in range(1, dists.size()):
+		if dists[i] < dists[best]:
+			best = i
+	# The nearest site of ANY district and the nearest site of a DIFFERENT one. When the gap between
+	# them exceeds what [constant MIN_SHARE] can survive, the fold below can only name the nearest alone
+	# — answer that now and skip it. This is the shortcut most of a boundary chunk's vertices take:
+	# they are the chunk's interior, paying a per-vertex fold to be told what one district's name
+	# already implies.
+	if core_share <= 0.0:
+		var best_slot: int = slots[best]
+		var rival: float = INF
+		for i: int in range(dists.size()):
+			if slots[i] != best_slot and dists[i] < rival:
+				rival = dists[i]
+		if rival > float(dists[best]) + _PURE_DISTANCE_FACTOR * s:
+			return _pure_field(String(cell_ids[best_slot]))
 
 	# Each district's NEAREST ground: a district is present once, however many of its sites are in range
 	# (two sites of one district meeting at their own Voronoi edge is not a boundary at all).
-	var nearest: Dictionary = {}
-	var base: Vector2i = site_of(Vector2i(floori(hex_f.x), floori(hex_f.y)))
+	var n_slots := PackedInt32Array()
+	var n_dist := PackedFloat64Array()
+	for i: int in range(dists.size()):
+		var slot: int = slots[i]
+		var at: int = n_slots.find(slot)
+		if at < 0:
+			n_slots.append(slot)
+			n_dist.append(dists[i])
+		elif dists[i] < n_dist[at]:
+			n_dist[at] = dists[i]
+	var d_min: float = float(dists[best])
+	# The lattice's softmin, over what the core has not already claimed. The nearest's weight is `exp(0)`
+	# so `lattice_total` cannot be zero, and the normalisation below cannot divide by it or by a district
+	# that is not there.
+	var core_w: float = core_share
+	var lattice_total: float = 0.0
+	for i: int in range(n_slots.size()):
+		lattice_total += exp(-(n_dist[i] - d_min) / s)
+	var names := PackedStringArray()
+	var shares := PackedFloat64Array()
+	for i: int in range(n_slots.size()):
+		var share: float = exp(-(n_dist[i] - d_min) / s) / lattice_total * (1.0 - core_share)
+		# The core is a lattice district's id too (its id is in the pool), and a district is named once:
+		# a lattice region wearing the core's own id adds to the core's share rather than opening a
+		# second slot for the same name.
+		if String(cell_ids[n_slots[i]]) == core_biome_id:
+			core_w += share
+		else:
+			names.append(String(cell_ids[n_slots[i]]))
+			shares.append(share)
+	if core_w > 0.0:
+		names.append(core_biome_id)
+		shares.append(core_w)
+	# The three largest shares, and the rest are too small to draw. A fourth district can only matter at
+	# a point where four sites are equidistant, which is why three is the model's limit. Selected into
+	# three ordered slots rather than sorted: the call allocates no intermediate list, and
+	# [method _rank_before] is the one place that decides what "largest" means.
+	var r_names := PackedStringArray()
+	var r_shares := PackedFloat64Array()
+	for i: int in range(names.size()):
+		var at: int = r_names.size()
+		while at > 0 and _rank_before(names[i], shares[i], r_names[at - 1], r_shares[at - 1]):
+			at -= 1
+		r_names.insert(at, names[i])
+		r_shares.insert(at, shares[i])
+	if r_names.size() > 3:
+		r_names.resize(3)
+		r_shares.resize(3)
+	var total: float = 0.0
+	for i: int in range(r_shares.size()):
+		total += r_shares[i]
+	if total <= 0.0:
+		return _pure_field(core_biome_id)
+	# A district that is present at a share too small to see is not named at all: a ground material needs
+	# a texture per named district, so naming one at 1e-9 would cost a sampler for nothing.
+	# Named in a fixed order — by ID ascending, so the slots read `a < b < c` and not first/second/third
+	# by weight, which is what lets two ends of the same boundary agree about which is which.
+	var a: String = ""
+	var b: String = ""
+	var c: String = ""
+	var wa: float = 0.0
+	var wb: float = 0.0
+	var wc: float = 0.0
+	var kept: float = 0.0
+	for i: int in range(r_shares.size()):
+		var share: float = r_shares[i] / total
+		if share < MIN_SHARE:
+			continue
+		kept += share
+		if a.is_empty() or r_names[i] < a:
+			c = b
+			wc = wb
+			b = a
+			wb = wa
+			a = r_names[i]
+			wa = share
+		elif b.is_empty() or r_names[i] < b:
+			c = b
+			wc = wb
+			b = r_names[i]
+			wb = share
+		elif c.is_empty() or r_names[i] < c:
+			c = r_names[i]
+			wc = share
+	if a.is_empty():
+		return _pure_field(core_biome_id)
+	return {"a": a, "b": b, "c": c, "wa": wa / kept, "wb": wb / kept, "wc": wc / kept}
+
+
+## The field's answer when one district holds the whole ground — the shape every early return of
+## [method ground_blend_at] makes, kept in one place so those returns cannot drift apart.
+func _pure_field(id: String) -> Dictionary:
+	return {"a": id, "b": "", "c": "", "wa": 1.0, "wb": 0.0, "wc": 0.0}
+
+
+## The 3x3 lattice neighbourhood of [param base] as one reusable table:
+## `[PackedVector2Array sites, PackedInt32Array slots, PackedStringArray ids]` — the nine cells in the
+## scan's own order, each carrying its district as a SLOT (an index into the entry's id list), so a
+## vertex scan compares integers where it used to compare strings. Memoised
+## ([member _blend_table_cache]): it is a pure function of the seed, the pool and the balance, and every
+## vertex of the cell would otherwise rebuild it from nine site lookups and nine district resolutions.
+func _blend_table(base: Vector2i) -> Array:
+	var cached: Variant = _blend_table_cache.get(base)
+	if cached != null:
+		return cached as Array
+	var sites := PackedVector2Array()
+	var slots := PackedInt32Array()
+	var ids := PackedStringArray()
 	for dq: int in range(-1, 2):
 		for dr: int in range(-1, 2):
 			var cell := Vector2i(base.x + dq, base.y + dr)
-			var d: float = _frac_hex_distance(hex_f, Vector2(site_center(cell)))
+			sites.append(Vector2(site_center(cell)))
 			var id: String = district_id_for_site(cell)
-			if not nearest.has(id) or d < float(nearest[id]):
-				nearest[id] = d
-	var ids: Array = nearest.keys()
-	ids.sort_custom(func(x: String, y: String) -> bool:
-		if not is_equal_approx(float(nearest[x]), float(nearest[y])):
-			return float(nearest[x]) < float(nearest[y])
-		return x < y)
-	# The lattice's softmin, over what the core has not already claimed.
-	var shares: Dictionary = {}
-	if core_share > 0.0:
-		shares[core_biome_id] = core_share
-	var d_min: float = float(nearest[ids[0]])
-	var lattice_total: float = 0.0
-	var lattice: Array = []
-	for i: int in range(ids.size()):
-		var w: float = exp(-(float(nearest[ids[i]]) - d_min) / s)
-		lattice.append({"id": String(ids[i]), "w": w})
-		lattice_total += w
-	if lattice_total > 0.0:
-		for entry: Dictionary in lattice:
-			var share: float = float(entry["w"]) / lattice_total * (1.0 - core_share)
-			var id: String = String(entry["id"])
-			shares[id] = float(shares.get(id, 0.0)) + share
-	# The three largest shares, and the rest are too small to draw. A fourth district can only matter at a
-	# point where four sites are equidistant, which is why three is the model's limit.
-	var ranked: Array = []
-	for id: String in shares.keys():
-		var share: float = float(shares[id])
-		if share > 0.0:
-			ranked.append({"id": id, "w": share})
-	ranked.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
-		if not is_equal_approx(float(x["w"]), float(y["w"])):
-			return float(x["w"]) > float(y["w"])
-		return String(x["id"]) < String(y["id"]))
-	if ranked.size() > 3:
-		ranked.resize(3)
-	var total: float = 0.0
-	for entry: Dictionary in ranked:
-		total += float(entry["w"])
-	if total <= 0.0:
-		return empty
-	# A district that is present at a share too small to see is not named at all: a ground material needs
-	# a texture per named district, so naming one at 1e-9 would cost a sampler for nothing.
-	var out: Array = []
-	var kept: float = 0.0
-	for entry: Dictionary in ranked:
-		var share: float = float(entry["w"]) / total
-		if share < MIN_SHARE:
-			continue
-		out.append({"id": String(entry["id"]), "w": share})
-		kept += share
-	if out.is_empty():
-		return empty
-	for entry: Dictionary in out:
-		entry["w"] = float(entry["w"]) / kept
-	# Named in a fixed order: two ends of the same boundary must agree about which is which.
-	out.sort_custom(func(x: Dictionary, y: Dictionary) -> bool:
-		return String(x["id"]) < String(y["id"]))
-	var a: String = String(out[0]["id"])
-	var b: String = String(out[1]["id"]) if out.size() > 1 else ""
-	var c: String = String(out[2]["id"]) if out.size() > 2 else ""
-	return {
-		"a": a,
-		"b": b,
-		"c": c,
-		"wa": float(out[0]["w"]),
-		"wb": float(out[1]["w"]) if out.size() > 1 else 0.0,
-		"wc": float(out[2]["w"]) if out.size() > 2 else 0.0,
-	}
+			var slot: int = ids.find(id)
+			if slot < 0:
+				ids.append(id)
+				slot = ids.size() - 1
+			slots.append(slot)
+	var entry: Array = [sites, slots, ids]
+	if _blend_table_cache.size() >= MAX_ID_CACHE_ENTRIES:
+		_blend_table_cache.clear()
+	_blend_table_cache[base] = entry
+	return entry
+
+
+## Whether [param id_a] at weight [param w_a] ranks before [param id_b] at [param w_b]: weight
+## descending, and on an approximately equal pair the id ascending. Approximate because this is the
+## tie test at a Voronoi vertex, where two districts' shares differ only in their last bits and an exact
+## comparison would let the ranking — and so which name takes which slot — flip on a rounding error.
+static func _rank_before(id_a: String, w_a: float, id_b: String, w_b: float) -> bool:
+	if not is_equal_approx(w_a, w_b):
+		return w_a > w_b
+	return id_a < id_b
 
 
 ## The district a site wears. Two ADJACENT sites wear different districts wherever the pool allows it:

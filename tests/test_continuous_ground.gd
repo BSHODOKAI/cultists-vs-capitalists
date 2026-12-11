@@ -10,6 +10,7 @@ const _ContinuousGround = preload("res://scripts/world/continuous_ground.gd")
 const _DistrictMap = preload("res://scripts/world/district_map.gd")
 const _MapBalance = preload("res://scripts/world/map_balance_data.gd")
 const _HexGrid = preload("res://scripts/path/hex_grid.gd")
+const _PathConstants = preload("res://scripts/path/path_constants.gd")
 
 const RUN_SEED: int = 4242
 
@@ -127,3 +128,60 @@ func test_04_the_chunk_names_its_districts_in_a_stable_order() -> void:
 	assert(first == sorted_copy, "the order must be stable, not insertion order")
 	var again: Array[String] = _ContinuousGround.chunk_districts(hexes, dm)
 	assert(first == again, "the same hexes must name the same districts")
+
+
+## The build cue is a RIBBON around the lane, not a per-hex flag: full over the build band, half on the
+## line half a hex outside it, gone a hex beyond — and monotone between, which is what keeps the cue from
+## redrawing the grid the surface removed. The band's end is the RULE's own distance, so the line and the
+## build zone cannot drift apart.
+func test_05_the_build_cue_is_a_ribbon_around_the_lane() -> void:
+	var band: float = float(_PathConstants.BUILD_ZONE_DISTANCE)
+	var outer: float = band + _ContinuousGround.CUE_OUTER_REACH
+	var lane := PackedVector2Array([Vector2.ZERO, Vector2(1, 0), Vector2(2, 0)])
+	assert(is_equal_approx(_ContinuousGround.cue_at(Vector2.ZERO, lane), 1.0),
+		"over the lane itself the cue is full")
+	assert(is_equal_approx(_ContinuousGround.cue_at(Vector2(1.5, 1.5), lane), 1.0),
+		"inside the band the cue is full (d is %.2f)" % [(absf(0.5) + absf(1.5) + absf(2.0)) * 0.5])
+	var line: float = band + 0.5
+	assert(is_equal_approx(_ContinuousGround.cue_at(Vector2(1.0, line), lane), 0.5),
+		"half a hex past the band the cue is exactly 0.5 — the line the shader draws")
+	assert(is_equal_approx(_ContinuousGround.cue_at(Vector2(1.0, outer), lane), 0.0),
+		"a hex out from the band the ribbon ends")
+	assert(_ContinuousGround.cue_at(Vector2(1.0, 12.0), lane) == 0.0, "far ground carries no cue")
+	var last: float = 2.0
+	for i: int in range(25):
+		var d: float = band + float(i) * 0.05
+		var c: float = _ContinuousGround.cue_at(Vector2(1.0, d), lane)
+		assert(c <= last + 0.0001,
+			"the fade must never brighten outward (d=%.2f: %.4f after %.4f)" % [d, c, last])
+		last = c
+
+
+## And the MESH carries it: a hex on the fade answers per vertex from the ribbon — the values vary across
+## one hex's own fan — while a hex outside the ribbon is zero everywhere. That is exactly the property a
+## per-hex flag cannot have, so it is the one worth guarding.
+func test_06_the_mesh_carries_the_ribbon_per_vertex() -> void:
+	var dm: DistrictMap = _map()
+	var lane := PackedVector2Array([Vector2.ZERO])
+	var entries: Array = [
+		{"hex": Vector2i(0, 2), "cue": 0.0},
+		{"hex": Vector2i(0, 3), "cue": 0.0},
+	]
+	var built: Dictionary = _ContinuousGround.build(entries, dm, lane)
+	var mesh: ArrayMesh = built["mesh"] as ArrayMesh
+	assert(mesh != null, "The builder must produce a mesh")
+	var cols: PackedColorArray = (mesh.surface_get_arrays(0) as Array)[Mesh.ARRAY_COLOR]
+	assert(cols.size() == 14, "seven vertices per hex")
+	# Hex (0, 2)'s centre sits exactly on the band's edge — cue 1. Hex (0, 3)'s centre is a hex further
+	# out — cue 0 — but its near corner is inside the fade, so its own fan carries a mid value.
+	assert(is_equal_approx(cols[0].a, 1.0), "the band's edge hex is fully cued at its centre (got %.3f)" % cols[0].a)
+	assert(is_equal_approx(cols[7].a, 0.0), "the hex past the ribbon is not cued at its centre (got %.3f)" % cols[7].a)
+	var varied: bool = false
+	var mid: bool = false
+	for i: int in range(8, 14):
+		if not is_equal_approx(cols[i].a, cols[7].a):
+			varied = true
+		if cols[i].a > 0.02 and cols[i].a < 0.98:
+			mid = true
+	assert(varied, "the ribbon varies ACROSS one hex's fan — the cue is not a per-hex flag")
+	assert(mid, "the fade itself must be on the mesh (a vertex strictly between full and none)")

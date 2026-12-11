@@ -2,7 +2,8 @@
 
 > **These are not commitments.** This file is a parking lot for forward-looking ideas so the
 > timeless reference in [`DESIGN_BIBLE.md`](DESIGN_BIBLE.md) stays clean. Nothing here is
-> scheduled, promised, or scoped. Treat every line as a conversation starter.
+> promised or dated — with one exception: **§14 (Now / Next / Later) carries the current working
+> order and the systems shortlist.** Everywhere else, treat every line as a conversation starter.
 >
 > When an idea here becomes real design, move its **flavor** into the design bible and its
 > **mechanics** into `AGENTS.md`.
@@ -63,17 +64,30 @@ These are consequences of writing the bible down, not features anyone requested:
 
 ## 4. Presentation Polish
 
-Long-term, the visual/audio layer is placeholder-driven (procedural meshes, icons, and sounds).
-Ideas to ponder — **not** a mandate to replace systems that work:
+The pipeline now ships alongside the placeholders — **not** a mandate to replace systems that work:
 
-- ✅ **DONE (first asset) — Authored 3D meshes.** The pipeline exists and has produced one
-  shipped asset, the Cult Sanctum, which is now the fidelity baseline. See the subsection below.
-  The remaining work is bringing towers, units and bosses up to that level.
-- **Authored meshes for the rest of the roster**, keeping the existing silhouette rules
-  (towers < 1.5 height, units grounded and facing travel).
-- A **title/menu identity pass** — the menu is a plain centered VBox; the theme is strong enough to
-  carry a more atmospheric title screen.
-- Music/ambience that sits the *corporate* and *occult* registers against each other.
+- ✅ **DONE — Authored 3D meshes.** The pipeline exists and has shipped the Cult Sanctum (now the
+  fidelity baseline), the Urban Center terrain kit, the Cooling Basin kit, the Rogue Entity, The
+  Congregation's blocker mobs, and the first cult towers. See the subsection below.
+- ✅ **DONE — Title/menu identity pass.** Boot splash, main-menu background, the title logotype and
+  `menu_theme.tres` are all wired; see
+  [`concepts/menu/README.md`](graphics_generation/concepts/menu/README.md). **One caveat stands:**
+  the logotype is a generated raster — reproduce it as real type before shipping, so it cannot
+  garble and can be localised.
+- ✅ **DONE — Music/ambience.** Per-biome movement **playlists** (three movements each, for Urban
+  Center, Cooling Basin, Greenbelt and Write-Off Belt) crossfaded by `SoundManager`
+  (`AudioBalanceData.biome_environment_playlists`, 5 s `environment_crossfade_duration`), so the
+  corporate and occult registers sit against each other per district.
+- **The remaining roster work — the live inventory (2026-12-10):**
+  - **Towers 3/11 authored** (`hexed_nail_gun`, `chanting_choir`, `the_congregation`); all 11 have
+    concept takes. The other 8 render procedurally, loudly, by design.
+  - **Units 0/16 modelled; concepts 4/16** (`sponsor_mech`, `gig_van`, `acquisitions_rep`,
+    `drone_carrier`) — 12 need concepts first. **Bosses 0/5 modelled; concepts 5/5.** The Rogue
+    Entity and the blocker mobs are done.
+  - **Objective landmarks 3/15 mounted** (the Basin's, 2026-12); 12 concepts await models.
+  - **Projectiles + impact bursts: 100 % procedural** (`PlaceholderModels.get_projectile_mesh`) —
+    11 tower signatures plus damage-tag fallbacks.
+  - **Banners: procedural text panels** (`TelegraphLayer` StyleBoxFlat + Label) — no art yet.
 - Localization-ready strings (the two-register voice in Design Bible §4 should survive translation).
 
 ### The 3D asset pipeline (established; the Sanctum is its first result)
@@ -99,7 +113,7 @@ The "visual spike" folder is now the project's real graphics pipeline. Use it, d
   a normal map derives from its own albedo; one constant for the asset path; bump `BUILD_TAG` on
   every rebuild.
 
-### The 4096² albedos — the last big weight to trim (future work, measured and deferred)
+### The 4096² albedos — ✅ DONE 2026-12-10 (the pass, the numbers, and what it left)
 
 The authoring pipeline bakes every albedo at **4096²** and nothing has ever needed that. The albedo *is*
 the asset's weight: the mesh is ~1.2 MB, the derived maps now ship at 512², and the albedo is the rest.
@@ -124,13 +138,45 @@ unit, so 4096 resolves far more texels than the screen has pixels).
 bufferView — verified, zero external URIs — so the full-resolution bake stays inside the shipped model
 even if the standalone map is reduced, and the derived normal/ORM are a pure function of the albedo.
 
-**Why it is deferred:** the map pass was a *re-derivation*; this is not. The albedo is the generator's own
-bake, so it is a decision (target size, per-platform formats), an in-place downscale, a forced re-import
-and a visual re-verify. Worth doing when build size starts to matter — not before.
+**Why it waited until now — and why that flipped (2026-12-10):** the map pass was a *re-derivation*; this
+is not. The albedo is the generator's own bake, so it is a decision (target size, per-platform formats),
+an in-place downscale, a forced re-import and a visual re-verify. It was worth doing "when build size
+starts to matter — not before" — and it matters now: the map look overhaul (§19) is about to **multiply
+the authored asset count**, so the decision is being made once, before the batch, instead of being
+retrofitted onto it.
 
-**First step when it comes:** always re-measure the exported PCK, because that — not the local cache — is
-what a download costs (a figure of ~183 MB for a web export is on file, but measure it fresh). Then
-compare a downscaled albedo against 4096 on a capture before committing to a size.
+**First steps (done — §14 Now item 1):** always re-measure the exported PCK, because that — not the
+local cache — is what a download costs (a figure of ~183 MB for a web export is on file, but measure it
+fresh). Then compare a downscaled albedo against 4096 on a capture before committing to a size.
+
+**The pass itself (2026-12-10), measured —**
+
+- **Target: 2048².** Chosen on a capture A/B (`tower_v18`/`tower_v19` plates): the difference on the
+  close plates measures 0.05–0.16 of 255 mean — **at or below the run-to-run capture noise** — and is
+  invisible at gameplay zoom (the plates are ~3.7x closer than the closest play zoom).
+- **58 albedos downscaled in place** (LANCZOS) **+ the 4 Sanctum/Rogue Entity derived maps to 512²**,
+  matching every other authored normal/ORM. Tracked PNG weight **1261 → 422 MB** (zero PNGs remain at
+  4096²); the editor import cache **4 370 → 1 969 MB**.
+- **Guards re-run green** (tower, blocker, tile, sanctum, rogue and district-kit suites). Two suites
+  were stale against the fabric slice of the same day and are fixed: `test_biome_authored_tiles` now
+  encodes the PATCH contract (no pad; measures its declared width), and `test_district_kit` allows the
+  city's deliberately flat `city_paving` and proves the no-surface-stays-flat contract synthetically.
+- **The standard is recorded where authors read it:** `graphics_generation/README.md` rule 8, plus a
+  downscale step in the `create-biome-tile` / `create-tower-asset` skills. New assets ship light from
+  day one, which was the point.
+
+**What it left — follow-ups, not done in this pass:**
+
+- **The GLBs each still embed their own 4096² bake** (the deliberate recovery copy). Measured: the
+  ~60 GLBs are ~**1.1 GB** of `assets/generated`, ~95 % of each file. Re-embedding the 2048² albedo
+  would save a further ~0.8 GB of tracked + shipped weight — a §19 Phase 0 decision, because the
+  overhaul is what multiplies the count.
+- **`city_block_a`** — a superseded take with **zero references** (GLB + albedo + maps, ~41 MB).
+  Policy says superseded takes are removed, not archived in place; it awaits the owner's nod.
+- **The wallpapers** (`assets/generated/*wallpaper*`, `*_bargain_*`, ~37 MB) have zero code
+  references and sit in an exported folder — they ship in every build unless moved or excluded.
+- **The exported PCK is still un-measured**; the numbers above are tracked sources and the editor
+  cache. Re-measure on the next export.
 
 **Loose end either way:** the Sanctum's and Rogue Entity's derived maps are still 2048² — they use their
 own derive tools rather than the tile batch, and the Sanctum's also re-colours and re-shades its maps, so
@@ -340,23 +386,126 @@ Starting with a smaller roster would help onboarding and give early runs an arc.
 
 ---
 
-## 14. Now / Next / Later (recommended order, not a commitment)
+## 14. Now / Next / Later (the current working order — updated 2026-12-10)
 
-### Now — Run reliability and pacing verification
+> This is the one section that carries a working order. Still not a promise — but it *is* what is
+> being worked on; the other sections remain the parking lot.
 
-- ✅ **DONE — Raider/Bid Drone stall.** Reproduced (balanced bot, seed 4242, wave 20; an orphaned speed-0 `bid_drone` at full HP pinned the wave open). Fixed the helper lifecycle: when a boss dies, `TowerSystem._destroy_owned_helpers()` destroys every living helper it owns (Bid Drone, Supply Pod) through the normal death path. Regression `test_enemy_library.gd::test_07` kills the boss and asserts zero living enemies remain. Stalls already tracked separately from losses by `BalanceBaseline` (`outcome: "stalled"`, its own column/section, excluded from wave means). Fresh seeded baseline re-taken: 9 archetypes × 2 seeds, 0 stalls, "Stalls" reads "(none)".
-- Pair that baseline with a small human playtest: record time to first boss, first meaningful growth decision, and Coalition reach. Preserve the fast early economy. Only reopen tuning if completed runs show a repeatable problem.
+### Shipped from earlier ladders (kept as the record)
 
-### Next — Explain the run, then test whether geography changes it
+- ✅ **Raider/Bid Drone stall** — fixed; `test_enemy_library.gd::test_07` guards it; fresh seeded
+  baseline (9 archetypes × 2 seeds), 0 stalls.
+- ✅ **Quarterly Report + Dossier (§§10–11)** — the Game Over debrief ships (wave reached, cause of
+  loss, executive and Reckoning outcomes, up to two verified deployment notes, tower ledger).
+  Indirect support attribution and the live coverage readout remain deferred (§10).
+- ✅ **Cooling Basin district slice (§16)** — substantially shipped: the district field, reveal
+  layer, per-hex biome resolution, district affinity, the Basin kit, seam props, landmarks and
+  names are built and guarded. The half that needs a human is in item 4 below.
 
-1. ✅ **DONE — Quarterly Report + Dossier (§§10–11).** The Game Over debrief shows wave reached, cause of loss, executive and Reckoning outcomes, up to two verified deployment notes, and a ledger of directly attributable tower damage and kills. Raw logs and analytics remain available. Indirect support attribution (auras, slows, blockers) and live coverage Intel are still deferred. See `AGENTS.md` §10.
-2. **Cooling Basin vertical slice (§16):** Keep the boss-growth preview, terrain seam, local objectives, operator signage, main-lane Skyline affinity, and confirmed attacker Intel in one playtestable package. Use the debrief to distinguish district-influenced faction assignment from adaptive unit counter-picks. Validate deterministic preview and commit across routes from day one, but defer secondary-lane affinity, the Greenbelt, and the Write-Off Belt until the main-lane slice proves the hook. Include the art and UI polish needed to read the slice; keep unrelated menu, music, and asset work separate.
+### Now — the systems week (week of 2026-12-10)
 
-### Later — Run identity, then something worth unlocking
+The seven systems picked 2026-12-10, in execution order. Items 1–5 are code and measurement work;
+items 6–7 are decision briefs first, implementation only after the call is made.
 
-- Try a small **Creeds** pack (§8). If players want more decisions between waves, try **Subcontracts** (§12) as the first mid-run bargain. Keep their implementations separate: one affects setup and the other affects wave locking. Don't build a shared framework before the ideas prove themselves.
-- Group **Firsts, codex, and unlocks** (§9) as one progression package once there is meaningful content to unlock. Fine Print can follow. Defer base-tower gating, cross-run debt, and corporate memory.
-- Keep new factions, bosses, events, affixes, and playable cults out of the Basin experiment. Revisit additional air-control towers only if playtests identify a roster gap rather than an Intel or balance problem.
+| # | System | State / next step |
+|---|---|---|
+| 1 | **Asset weight — the 4096² albedos** (§4) | ✅ **DONE (2026-12-10).** 58 albedos → 2048² (capture-verified: differences at/below run noise) and 4 derived maps → 512²; tracked PNGs **1261 → 422 MB**, import cache **4 370 → 1 969 MB**; the standard is in `graphics_generation/README.md` rule 8. Follow-ups parked in §4: the GLB-embedded 4096 bakes (~1.1 GB), `city_block_a`, the wallpapers, the PCK re-measure. |
+| 2 | **Legal-ground cue design** (§18) | ✅ **DONE (2026-12-10).** The ground carries the ambient cue now: a **ribbon** around the lane (band tint + edge line, `ContinuousGround.cue_at`) sampled per vertex from the hex metric — full over the build band, `0.5` on the line half a hex out, gone a hex beyond — with the **ambient per-hex ring layer retired** and the build overlay remaining the formal, exact cue. Guarded by `test_continuous_ground::test_05/06` and the updated `test_build_menu_ui`. Costs ~1 ms on a lane-crossing chunk, nothing elsewhere. Plates: the corridor reads as a green swath with a smooth hexagon-free boundary at play zoom; the edge LINE does not yet separate from the equally-green per-hex kerbs — recorded as a hard requirement on §19's re-authored tiles (§19.3). Also fixed a third stale fabric-slice guard suite found in the pass (`test_terrain_biome_resolution`: the crossing GATE piece, and the frontier slab's flush-at-GRADE_SINK contract). |
+| 3 | **Performance backbone** (§16, §18) | ✅ **DONE (2026-12-10).** `ground_blend_at` **22.4 → 8.0 µs** (boundary points; core-interior 1.1 µs), with the field's exactness held against the pre-change recording (`test_district_map::test_10`, 1,560 points). The §16 pan recipe re-ran at **99 avg / 51 P1 / 33.5 ms worst** (baseline on the same editor today: 63/31/36.5). Wave-45 re-measured at **17.26 ms (sim 15.64 / render 1.62)** — sim-bound, unchanged by this render-side fix; it stays the tracked residual in §16. |
+| 4 | **Playtest follow-ups** | **Analysis ✅ DONE (2026-12-10) → [`PLAYTEST_FINDINGS.md`](PLAYTEST_FINDINGS.md).** The channel is live (4,837 events) but there is **no versioned player-source run yet**; depth lives in the editor-source `release-12-2-26%` family (3 run ends, ~190 waves). Headlines: waves stop threatening (≈0 leaks W10–50 at 76–116 towers) and **both deep runs died to `rogue_entity`** (W36 @ corr 125/33 Rites; W44 @ corr 150/4 settlements); `the_prime_dispatcher` is the leaking boss (4/25). **Next: the fresh-run protocol (report §5) — needs the dev** (Main Menu start, playtester handle, 3+ runs, one to W25+ and one Reckoning, no cheats, clean quit). |
+| 5 | **Analytics path** | Keep the Cloudflare mirror as the source of truth while Ziva's hosted ingest is broken; `BUG_REPORT_ANALYTICS.md` is filled (version + repro). **Only remaining action: the dev sends it with the `/export-logs` zip.** Ziva's channel resumes when fixed. |
+| 6 | **Late-game growth freeze** (§16 check 4) | **Decision brief WRITTEN — see §14.6 below.** The call to take: accept + announce the freeze, or fund a designed answer. |
+| 7 | **District gameplay identity** (§16 deferred ideation) | **Design brief WRITTEN — see §14.7 below.** Spec only; sequencing (after the map overhaul) and the first lever are the calls to take. |
+
+### 14.6 — Late-game growth freeze (decision brief)
+
+**Evidence** (§16 check 4): the extension search refuses on ~9/10 seeds from **~wave 73** — every
+candidate fails the H1–H5 hard constraints and the ordered fallbacks (lower overlap → shorter
+extension → condemn → skip and log). **No run in the data has reached it yet** (deepest ended W58,
+deepest live W55), so it is a *future cliff* in a mode whose promise is endless — and today it would
+arrive silently, as an error-logged skip.
+
+- **A — Accept, and make the wall legible (recommended now).** The map's growth becomes a surveyed end
+  state: spawns stay on the mature lanes; bosses, the Ledger and the waves continue. Wire it as
+  PRESENTATION, not silence: a one-time `TelegraphLayer` banner + Intel line (`THE MAP IS FULLY
+  SURVEYED — the roads will grow no further`), plus a `RunDiagnostics`/event entry so telemetry can
+  see when it happens. Cost: ~a day, touches no rule.
+- **B — Fund a designed answer.** Loosen the search progressively with depth (raise
+  `CONDEMN_MAX_HEXES` past a commit threshold, shrink `MIN_LANE_LENGTH_FLOOR`, or allow a mid-lane
+  fork). Each touches a rule with its own guard suite (H1–H5, condemnation), changes lane count, and
+  ripples into delivery windows and performance expectations; needs re-taken baselines. Weeks of work,
+  and unverifiable today — nothing reaches W73.
+- **C — Middle.** A last-resort "extend an existing lane from its own spawn end" pass (no new fork,
+  relaxed overlap only). Smaller than B, still rule-touching.
+
+**Recommendation:** take **A** now — cheap, honest, and testable today via the `--start-wave`
+override (push a run to 73 and watch the banner); re-open the decision in fresh data when a run
+actually reaches the freeze. **Decision needed: approve A (and its banner copy), or fund B/C.**
+
+### 14.7 — District gameplay identity (design brief, spec only)
+
+**Context:** §16 shipped districts as place + operator affinity + ground, and left the mechanical
+levers deferred. Guardrails (§8 creeds, §13 gating): an effect must name its cost, may never be
+unbought power, and may never open a coverage hole the director can exploit. **Data note**
+([`PLAYTEST_FINDINGS.md`](PLAYTEST_FINDINGS.md)): the director counter-picks on measured coverage, and
+the only threat killing deep runs today is the settlement cycle — so any potency lever touches the one
+working danger first.
+
+**First lever to try — per-district buildable density** (`blocked_fraction` by district: the Belt is
+tight, the Basin open). Geography is the district's own promise, it is VISIBLE — it is the ground —
+and it turns placement tactical rather than numeric. Manage two costs: coverage holes (the director's
+counter-picks must see legal-ground coverage; `StrategyTracker.potential_tag_coverage` already models
+it) and the delta cap (±0.04 around the global 12%, so no district becomes untowerable).
+
+**Rejected for now:** income/potency/tax passives (flat value, not a bargain; they also duplicate
+site effects) and any per-district Corruption interaction (the Corruption Reservoir owns that
+identity).
+
+**Sequencing: after the map overhaul.** A district effect is only honest once its district is
+READABLE off the ground; the art pass is what makes "the Belt is tight" a fact the player knows before
+any number changes. Acceptance for any future lever: readable on the ground without Intel, and a
+bargain (a cost and a gift in the same place).
+
+**Decision needed: confirm post-overhaul sequencing and density as the first experiment. No
+implementation now.**
+
+### Next — the map look overhaul (§19)
+
+The one big asset push: footprint-authored built mass and cleared ground, the build cue moved onto
+the continuous surface, and the hexagon art retired — district by district. **Token-gated:** it is
+heavy image + 3D generation, so it **starts at the start of a week** (a Monday), when a fresh weekly
+budget covers the batch; the date is deliberately TBD. Scope, the open "hex stuff" and the
+acceptance test live in §19.
+
+### Then — the art queue (in this order)
+
+1. **Finish the towers** — 8 of 11 remain (`gutter_ritual_circle`, `tentacle_storm_drain`,
+   `watcher_in_the_billboard`, `rust_censer`, `fever_shrine`, `tithe_box`, `substation_effigy`,
+   `dead_air_altar`); all concepts exist; one tower per commit through the `create-tower-asset`
+   skill. **A usage signal exists after all** (`run_ended.tower_counts_by_type` — `branch_counts`
+   on `wave_completed` is only the branch mix): across the 20 finished runs the most-built remaining
+   towers are **tentacle_storm_drain (86) → substation_effigy (77) → gutter_ritual_circle (76) →
+   rust_censer (63) → watcher_in_the_billboard (56) → dead_air_altar (54) → fever_shrine (54) →
+   tithe_box (28)** (pooled builds, one dev's style — adjacency, not precision; [`PLAYTEST_FINDINGS.md`](PLAYTEST_FINDINGS.md) §4).
+2. **Unit models** — concepts for the 12 missing regular units first (a light batch), then the 16
+   unit models and 5 boss models through the pipeline.
+3. **Projectile + impact art** — replace the procedural signatures (11 towers, damage-tag
+   fallbacks, impact bursts).
+4. **Banner / presentation overhaul** — give `TelegraphLayer`'s banners (wave, event, Reckoning,
+   boss) a designed look instead of a styled panel.
+
+### Later — run identity, then something worth unlocking
+
+- Try a small **Creeds** pack (§8). If players want more decisions between waves, try
+  **Subcontracts** (§12) as the first mid-run bargain. Keep their implementations separate: one
+  affects setup and the other affects wave locking. Don't build a shared framework before the
+  ideas prove themselves.
+- Group **Firsts, codex, and unlocks** (§9) as one progression package once there is meaningful
+  content to unlock. Fine Print can follow. Defer base-tower gating, cross-run debt, and
+  corporate memory.
+- Keep new factions, bosses, events, affixes, and playable cults out of the district work.
+  Revisit additional air-control towers only if playtests identify a roster gap rather than an
+  Intel or balance problem.
 
 ---
 
@@ -444,29 +593,27 @@ counter-picking unfair, since coverage depends on ground the player does not cho
 
 ### Prototype and acceptance checks
 
-1. **Prove the seam: Urban Center → Cooling Basin.** Use seeded district lookup per hex rather than the current run-wide biome. Keep the existing chunk renderer and batch by biome plus archetype where they meet. Build a minimal kit: dry canal roadbed and matching connectors, open salt flats, blocked intake works, cleared tower pad, an urban-edge transition, three site landmarks, and Skyline freight signage. Keep path arrows, construction overlays, and objective state glyphs legible at normal zoom; don't spawn a node per tile.
-2. **Prove the director hook in the same slice.** Compare identical seeds with affinity on and off. Skyline should appear more often at eligible Basin spawns, never bypass a faction exclusion or replace Coalition, and the Intel assignment must match the locked roster. Check roster constraints, early-wave parity, and seeded replay across preview, commit, and fork selections. In a live playtest, check whether players recognize the Basin's landmarks and consider anti-air because of the confirmed assignment rather than assuming every Basin wave is Skyline.
-3. **Work inside the growth window, and size districts from the measurement.** A run's territory is
+1. ✅ **DONE (2026-12) — the seam is proven: Urban Center → Cooling Basin.** Seeded district lookup per hex (`DistrictMap`), the chunk renderer batching by biome plus archetype, and the minimal kit (a canal roadbed and connectors as a *crossing*, salt flats, intake works, cleared pads, an urban-edge seam with real props) all shipped and are guarded (`test_district_map`, `test_reveal_field`, `test_terrain_biome_resolution`, `test_district_transition`). Path arrows, construction overlays and objective glyphs stayed legible (checked in the capture plates). **Still open: physical operator signage** — the intel line carries the naming today, and the prop belongs to §19's vocabulary.
+2. ✅ **DONE (2026-12) — the director hook is proven.** District affinity (the main interval *and* per-lane forks) ships and is guarded (`test_district_affinity`): the local operator is weighted over every eligible faction, exclusions and Coalition still win, assignments lock once per interval, and a preview query cannot perturb them. The remaining half — the *live* read on whether players recognise the landmarks and react to the confirmed assignment — rides on the playtest follow-ups (§14 Now item 4).
+3. ✅ **DONE (2026-12) — districts are sized from the measurement.** A run's territory is
    small — roughly 35 hexes across, with the frontier ~20 hexes from the Sanctum, and a lattice wider
-   than ~20 hexes never gets crossed at all. Measured 2026-12 in
-   [`tests/baselines/growth_footprint.md`](tests/baselines/growth_footprint.md): pin the Sanctum's core
-   as a disc of ~12–14 hexes (first crossing lands around wave 20), and expect 4–6 districts inside the
-   reach, not a tour of the whole map.
-4. **Growth stops at depth, and the slice must degrade honestly past it.** From ~wave 73 the growth
-   search exhausts its fallbacks (clean → lower overlap → shorter extension → condemn →
+   than ~20 hexes never gets crossed at all. Measured in
+   [`tests/baselines/growth_footprint.md`](tests/baselines/growth_footprint.md): the Sanctum's core is
+   pinned as a disc of ~12–14 hexes (first crossing lands around wave 20), and 4–6 districts fit
+   inside the reach — not a tour of the whole map.
+4. **Growth stops at depth — PROMOTED to a decision (2026-12-10, §14 Now item 6).** From ~wave 73 the
+   growth search exhausts its fallbacks (clean → lower overlap → shorter extension → condemn →
    `skip_growth`) on 9 of 10 seeds and the path freezes: no new ground, no new overlaps, no new sites.
    That is **pre-existing and unrelated to biomes** (an empty map stalls earlier), and
-   `test_growth_condemnation.gd::test_05` misses it only because it stops testing 12 growths in. **Decided
-   2026-12: documented, not fixed in this workstream** — a deep run's ground has stopped changing, which
-   is an honest reading of a map that is full (H3 separation is a hard constraint by design). The
-   district system is therefore built to work inside the growth window (waves 10–75) and to freeze
-   *legibly* after it — the reveal frontier simply stops advancing, and nothing in the slice assumes the
-   road always travels. Revisit only if a designed late-game answer is wanted.
-5. **Expand after the slice reads well.** Greenbelt next for canopy/firebreak contrast; Write-Off Belt after its inhabited salvage look is unmistakable next to the Basin. Defer biome-wide hazards and unique faction-site rules. If districts still need more tactical identity, prototype one bespoke site before modifying a whole biome.
+   `test_growth_condemnation.gd::test_05` misses it only because it stops testing 12 growths in. It was
+   documented, not fixed, in this workstream — an honest reading of a map that is full (H3 separation is
+   a hard constraint by design) — but an **endless** mode wants a deliberate answer, so it now carries a
+   decision brief: a designed late-game growth path vs an accepted, legible wall.
+5. **Expand after the slice reads well — now re-homed into §19.** The Greenbelt (canopy/firebreak contrast) then the Write-Off Belt are still the order, but their kits are authored in the **map overhaul's footprint taxonomy**, not as more hex-tile kits. Defer biome-wide hazards and unique faction-site rules. If districts still need more tactical identity, that is §14 Now item 7's brief, and one bespoke site is prototyped before a whole biome is modified.
 
 **Later candidate:** **The Premium Floodplain** — rooftop roads and breakwater shadows in a district that flooded because private levees rerouted the water downhill.
 
-### Art pass: the Cooling Basin kit (approved 2026-12, in progress)
+### Art pass: the Cooling Basin kit (approved 2026-12; items 1–5 done — item 6 re-homed to §19)
 
 The districts read as *the city repainted* at play zoom — the procedural kit is a placeholder that earns
 its keep at territory scale and fails at close scale, because a district reuses the city's silhouettes
@@ -484,7 +631,7 @@ city kit. The approved order:
    the props were authored, the ground under them was not. `BiomeData.ground_surface` now names a
    triplanar surface (`TerrainView.GROUND_SURFACES`, palette-tinted so the build cues survive); the
    Cooling Basin ships `basin_salt_pan`. Additive and guarded (`test_district_kit` 7-8).
-2. **The Basin look pack, before any 3D spend.** Six references judged on three axes: same place as the
+2. **The Basin look pack, before any 3D spend** *(done 2026-12)*. Six references judged on three axes: same place as the
    concept, silhouette legible **at the play zoom**, and pipeline-legal (subject only, flat neutral light,
    sharp). A weak concept is replaced at the *reference* stage — one call, not concept-then-reference.
    Presented to the user as a plate for confirmation, the way the Congregation's concepts were.
@@ -515,8 +662,11 @@ city kit. The approved order:
    `capture_districts` also gained a `site_seized` shot: it drives the **real** capture path
    (`note_contested` → `end_wave`) with the real `TelegraphLayer` mounted, so the banner's wording, wrap
    and fit are verified in pixels rather than asserted in text.
-6. **Then** the seam/transition with real tiles on both sides, Greenbelt, the Belt, and per-district road
-   *geometry* (a canal roadbed, a dirt track) — in that order, and only after the slice has been played.
+6. **Then** the remaining districts — **re-homed into §19.** The seam itself already reads in pixels
+   (real props on both sides, guarded by `test_district_transition`); what follows — the Greenbelt and
+   Belt kits, per-district road *geometry* (a canal roadbed, a dirt track), and the replacement of the
+   hex-shaped kits — is authored in the map overhaul's footprint taxonomy instead of as another hex
+   tile kit, once the slice has been played.
 
 ### Status (2026-12)
 
@@ -530,14 +680,17 @@ and diagnostics. Guards: `test_district_map`, `test_reveal_field`, `test_terrain
 
 Two things to know before extending it:
 
-- **The three new districts have no tile KIT yet** (palette and operator only, reusing the Urban Center's
-  archetype ids). The seam reads in pixels — verified with `graphics_generation/districts/capture_districts`
-  — because the palette and the seam blend do the work, but the silhouettes are still the city's. That is
-  the deferred art pass, not a bug.
+- **The Basin's kit is AUTHORED (2026-12); the Belt and the Greenbelt still have none** (palette and
+  operator only, reusing the Urban Center's archetype ids). The seam reads in pixels — verified with
+  `graphics_generation/districts/capture_districts` — because the palette and the seam blend do the work.
+  But **every kit, old or new, is still drawn as hexagons per hex** (the shape is baked into the GLBs and
+  their albedos), which is now the map overhaul's problem (§19), not a patch to apply here: the remaining
+  district kits are authored in §19's footprint taxonomy.
 - **The wave-45 three-lane perf scenario is over budget, and was before this workstream** (18.77 ms against
   a 16.67 ms assertion). After the stutter work below it measures **18.83 ms** (down from 21.04 ms with the
   districts in, and sim-bound: sim 17.25 ms vs render 1.57 ms). See
   [`tests/baselines/growth_footprint.md`](tests/baselines/growth_footprint.md) for the attribution table.
+  **Tracked as §14 Now item 3.**
 
 ### Stutter: panning and the growth moment (2026-12, measured)
 
@@ -609,6 +762,11 @@ load-style cost rather than split across frames, which would put determinism at 
 
 ## 17. The World Renderer: Hexes as Rules, Ground as a Surface
 
+> **✅ SHIPPED (2026-12).** The continuous ground is the default renderer, the crossings and the
+> district fabric compose off the hex grid, and the reserved channel is the doctrine every guard
+> consults. What is left of the visible grid is the ART — §18's arms (a) and (b), now scheduled as
+> the map look overhaul (§19).
+
 **The problem, stated in pixels.** §16 asks for districts, and districts ask for boundaries. A boundary
 drawn a hex at a time can *only* be a stair of six-sided patches: the palette can cross-fade
 (`seam_mix_percent`), but the ground cannot. Measured at the City↔Cooling Basin crossing (one hex, tight,
@@ -623,7 +781,7 @@ as though it had been built first and the hexes laid over it afterwards. For an 
 order cannot literally be inverted (the rules must stay a pure function of the seed), so the renderer
 *composes* — it draws a continuous landscape from the same deterministic field the rules already use.
 
-**What landed (2026-12, opt-in, `MapBalanceData.continuous_ground`, default OFF):**
+**What landed (2026-12; opt-in at first, now the shipped default):**
 
 - **`DistrictMap.ground_blend_at(hex_f)`** — the continuous companion to `district_id_at`: the same
   jittered lattice, measured with the continuous form of the hex metric and weighted softly, defined at
@@ -697,9 +855,10 @@ which still describes a one-hex tile, and should now describe a surface, a prop,
 
 ## 18. The Visible Grid: what still draws it, and the plan to stop
 
-**Verdict.** Not done, and it is the last thing standing between the map and §17's promise. The grid is
-still *visible* in four ways, and only one of them is the ground surface — which is why §17's fix did not
-already remove it:
+**Verdict (updated 2026-12-10).** Not done, and it is the last thing standing between the map and §17's
+promise. The grid is still *visible* in four ways, and only one of them is the ground surface — which is
+why §17's fix did not already remove it. **The decision to finish it has been taken** (2026-12-10), and
+the remaining work is scheduled as the map look overhaul, **§19**.
 
 1. **Every authored tile is a HEXAGON, in its art.** The district tiles, the skyscrapers, the basin's kit,
    the street lots and the seam props were all drawn as one hex with a rim, so the shape is in the GLB and
@@ -719,12 +878,13 @@ already remove it:
 
 **The plan, in the order it pays:**
 
-- **(a) No authored entry is a hexagon.** A district's built mass comes from compositions
-  (footprint-authored blocks); what is left per hex is GROUND, and ground is the continuous surface.
-  Already started: `city_block` and the three `*_block` patch entries are the first footprint-authored
-  assets, and the art skill's taxonomy (§17's last line) is the tool.
-- **(b) The cleared-ground vocabulary becomes footprint-authored** — a lot or a pad authored to a WIDTH so
-  a plate can cross hex edges exactly as a block does. That kills (3) and most of (2) in one asset pass.
+- **(a) No authored entry is a hexagon — NOW SCHEDULED (§19).** A district's built mass comes from
+  compositions (footprint-authored blocks); what is left per hex is GROUND, and ground is the continuous
+  surface. Already started: `city_block` and the three `*_block` patch entries are the first
+  footprint-authored assets, and the art skill's taxonomy (§17's last line) is the tool.
+- **(b) The cleared-ground vocabulary becomes footprint-authored — NOW SCHEDULED (§19).** A lot or a pad
+  authored to a WIDTH so a plate can cross hex edges exactly as a block does. That kills (3) and most of
+  (2) in one asset pass.
 - **(c) DONE — the frontier joins the surface, unlit.** The district's own texture at
   `FRONTIER_GROUND_TINT`, flat, flush, covering its cell. It still draws one plate per hex: the LOOK of a
   grid is gone and the geometry can be merged later without anything visible changing.
@@ -732,13 +892,19 @@ already remove it:
   centimetres of salt pan was throwing a full hexagon of shadow onto the chalk beside it, which reads as a
   black hex that is not there. Tall things still cast, and everything still RECEIVES.
 
-**Why it is BACKLOGGED rather than next.** While the rules are still moving, the grid lines are
-*informative*: they are how a player finds the legal ground before the build overlay is the habit. It is a
-presentation pass for late polish, and it wants doing as ONE pass — half-removed, the map reads as two
-different games stitched together.
+**Why it sat BACKLOGGED until now, and why that flipped (2026-12-10).** While the rules were still
+moving, the grid lines were *informative*: they are how a player finds the legal ground before the build
+overlay is the habit. It is a presentation pass, and it wants doing as ONE pass — half-removed, the map
+reads as two different games stitched together. What changed: **the look is now the blocker** rather than
+a polish item. The play-zoom plates show the loudest hex read is the **build-zone kerb ring**, and it is
+baked into every authored tile's albedo (`concepts/biomes/urban_center/city_block.md`, finding 2) — no
+code change can retune it away, and more art authored in the hexagon vocabulary is just more to undo. So
+it gets its own workstream: **§19**, token-gated to start on a week boundary, **date TBD**.
 
-**Trigger to start it:** the district fabric is present in every shipped district (§16's remaining kits),
-and the build overlay has been playtested as the sole legal-ground cue.
+**The trigger that *was* written here** — "the district fabric is present in every shipped district
+(§16's remaining kits), and the build overlay has been playtested as the sole legal-ground cue" — is now
+**the workstream's own Phase 0/2 gate** (§19): the fabric machinery is present, and moving the cue onto
+the continuous ground (with the overlay as the formal cue) is item 2 of the systems week.
 
 **Acceptance (the same test the fabric slice uses, restated as the end state):** overlay OFF, a viewer
 cannot count hexes from the ground, the silhouettes, or the shadows; overlay ON in build mode, every legal
@@ -748,7 +914,9 @@ hex is unmistakable.
 **frontier passes** — it is ground, unlit, and the frames carried it from 0.33 to 0.42 mean with no
 hexagon left in it — and the **basin now passes on its GROUND** (district paving under the pads, cleared
 ground on compositions, no tile shadows). What the basin still shows is its own authored tile kit: arm
-**(a)**, the art, not the renderer. Arms (a) and (b) are what the remaining pass is for.
+**(a)**, the art, not the renderer. Arms (a) and (b) are what the remaining pass is for — and the v43
+play-zoom plates are the evidence for *why*: the green build-zone kerb ring around every buildable hex is
+the single loudest hex read on the map, louder than any building.
 
 ### Pan profile: what a chunk build costs, measured
 
@@ -777,9 +945,110 @@ FPS**, and the remaining two dips are **draw-call** bound (156 -> 227 and 166 ->
 not script. `MAX_CHUNK_BUILDS_PER_FRAME` is 1: a full chunk is ~20-30 ms warm, so two in a frame is a
 50 ms hitch and the ring filling a frame later is invisible.
 
-**The residual, quantified:** a chunk that *does* straddle a district boundary still pays the field per
-vertex — ~1,500 x 24 µs ≈ 35 ms on the frame it builds, which is where the 40.8 ms worst frame comes
-from. Two ways out when it is worth taking: evaluate the boundary blend only for the vertices inside the
-blend band (a neighbour-district test, memoised, ~1-2 µs) instead of all of them, or fold the softmin into
-cheaper arithmetic. Both are contained to `ground_blend_at` and are only felt when the camera first
-reaches a seam.
+**The residual, quantified — CLOSED (2026-12-10).** A chunk that *does* straddle a district boundary used
+to pay the full field per vertex — ~1,500 x 24 µs ≈ 35 ms on the frame it builds, which is where the
+40.8 ms worst frame came from. The field now takes two EXACT fast paths and an allocation-light fold,
+contained to `ground_blend_at`: a point a temperature inside the core's edge is the core alone (the
+lattice share is scaled by zero), and a point whose second-nearest district is farther than
+`ln(1 / MIN_SHARE)` temperatures is its nearest district alone (the rival share is below `MIN_SHARE`, so
+the fold would have dropped it anyway — measured against the pre-change field on 1,560 recorded points,
+the ids are identical everywhere and no weight moved beyond the fixture's own 1e-6 quantisation). The
+nine-cell scan reads a memoised per-cell candidate table and the per-vertex `fold_weights` is skipped for
+single-name fields. Measured in isolation: **22.4 → 8.0 µs per call** on boundary points (interior 20.3 →
+8.0; core-interior, which most of the early game is, **1.1 µs**). Re-run with the §16 pan recipe and the
+same inputs: **avg 63 → 99, 1% low 31 → 51, worst frame 36.5 → 33.5 ms** (both runs today, editor
+embedded; the quiet-box reference was 99/65/37.2, so the p1 spread is partly the editor — the worst frame
+is the comparable number). The field read is no longer the straddling chunk's dominant item: a fully
+in-band chunk is ~1,500 x 8 µs ≈ 12 ms against the ~35 it was. Drift is guarded by
+`tests/test_district_map.gd::test_10` against `tests/baselines/district_field_4242.json`.
+
+---
+
+## 19. The Map Look Overhaul (planned; starts on a week boundary, date TBD)
+
+**The decision (2026-12-10).** §18's analysis stands, and the order of operations has flipped: the grid
+cannot be retuned away in code, and more art authored in the hexagon vocabulary would only be more to
+undo. The map's look is now *the* blocker for the game's look, so it gets its own workstream — the
+biggest art push in the project so far, and the reason the art queue behind it (towers, units,
+projectiles, banners — §14 "Then") waits.
+
+**Token-gated by design.** This is heavy image + 3D generation. It **starts at the start of a week**
+(a Monday), so a fresh weekly budget covers the generation batch. Do not start it mid-week. The date is
+deliberately TBD.
+
+### The goal, stated as an acceptance test
+
+Overlay OFF, a viewer cannot count hexes from the ground, the silhouettes, or the shadows; overlay ON in
+build mode, every legal hex is unmistakable. (The same test the fabric slice uses, restated as the end
+state.)
+
+### What must change (the scope)
+
+1. **Built mass becomes footprint-authored.** A district's buildings/blocks are authored to a footprint
+   and placed by a kit — the `PatchKitData` / `PatchLayout` machinery already ships two kits, and
+   `city_block` is the first authored footprint object. Compositions cross hex edges, carry no pad, and
+   reserve every hex they touch through the reserved channel.
+2. **Cleared ground becomes footprint-authored.** The street-lot / tower-pad vocabulary is authored to a
+   WIDTH so one plate can cross hex edges exactly as a block does. That retires the hex-fitted lots and
+   most of the procedural hex-prism pads in one pass.
+3. **The build cue moves onto the continuous ground — PROTOTYPED (2026-12-10, §14 Now item 2).** The
+   loudest hex read at play zoom was the green kerb ring around every buildable hex — a *gameplay* cue,
+   so it cannot simply be deleted. It now lives on the continuous surface: a **ribbon** around the lane
+   (`ContinuousGround.cue_at`) sampled per vertex from the hex metric — full over the build band, `0.5`
+   on the line half a hex outside it, gone a hex out — drawn by the ground shader as a band tint plus an
+   edge line (colours in `VisualThemeData`, `ambient_build_zone_color` / `..._border_color`). The
+   per-hex ambient ring layer is retired; the build overlay remains the formal, exact per-hex cue.
+   Verified on the 2026-12-10 play-zoom plates: the corridor reads as a green swath with a smooth,
+   hexagon-free boundary, and it costs ~1 ms on a lane-crossing chunk. **What the plates also show —
+   and what this item must deliver: the edge LINE does not yet separate from the equally-green per-hex
+   kerbs, so the re-authored tiles DROP their own cue greens and kerb rings** (the in-zone tint in
+   `BiomeTileModels._build_street_foundation` and the baked kerb rings in the authored albedos). Until
+   then the two cue languages compete for the same colour.
+4. **The hexagon art in the kits is retired district by district.** The 11 Urban Center tiles, the 6
+   Cooling Basin tiles, the seam props and the landmark props are all drawn as one hex with a rim — the
+   shape is in the GLB and its albedo, and a hex prism's shadow is a hexagon. Each district's kit is
+   replaced by the new vocabulary (surfaces, props, compositions), and only then is its old per-hex art
+   removed.
+5. **Shadow policy holds.** Flat ground does not cast (`GROUND_DRESSING_MAX_HEIGHT = 0.30`); objects keep
+   casting. New pieces inherit the rule.
+
+### The hex stuff to figure out (Phase 0 — the spec)
+
+1. **Taxonomy: surface / prop / composition.** What each existing archetype becomes; how `BiomeData`,
+   `AuthoredTileModels`, the foundations and the patch kits evolve; what happens while a district's
+   vocabulary is half-authored (a mixed district reads as two games — plan the swap per district, not
+   per asset).
+2. **Seed conformance, reservation and reveal.** Footprint pieces are placed by the deterministic field
+   (kits at authored offsets/rotations from an anchor hex); they reserve every hex they touch through the
+   one `is_reserved` channel; the reveal gate is part of the anchor test, all-or-nothing on the
+   footprint; preview/commit and chunk streaming never change a committed piece. Extend the composition
+   doctrine to the whole vocabulary, and guard it.
+3. **Performance.** Compositions and footprint plates vs the MultiMesh batching path; the §16 pan recipe
+   and the wave-45 scenario are the acceptance measurements. The seam-chunk residual (§18, taken in the
+   systems week) is the floor to improve on.
+4. **The art skill.** `create-biome-tile` still describes a one-hex tile; rewrite it for the
+   surface / prop / composition taxonomy (a hex is no longer the unit of authorship) and carry the
+   budgets, prompts and traps into the new shape. `create-3d-asset` §7's record-the-prompt rule stands.
+5. **Weight.** The 4096² albedo decision (**done 2026-12-10** — §4/§14 Now item 1) landed before the
+   batch, so the new assets ship light from day one. The GLB-embedded 4096 bakes (§4) are the one
+   weight decision Phase 0 should still take before the count multiplies.
+
+### The phases
+
+- **Phase 0 — spec + the gates (cheap, no generation).** The five items above. The build-cue prototype
+  and the albedo decision land in the systems week; the rest is the first days of the overhaul week.
+- **Phase 1 — author the vocabulary, district by district. THE HEAVY BATCH.** Urban Center first (every
+  run starts there and it shares the screen most), then the Cooling Basin (its slice is the proof), then
+  the Greenbelt and the Write-Off Belt (which also completes §16's districts). One district per batch.
+  Each piece: clean footprint reference → plate approved → model → derived maps → registry entry.
+- **Phase 2 — integrate, verify, retire.** Mount through the kits; capture plates at play zoom and
+  close, in both overlay states; run the pan recipe and the perf checks; then delete that district's
+  superseded hex art. Acceptance is the test above.
+
+### Constraints (keep them)
+
+- Start on a week boundary; batch the generation; confirm plates before modelling.
+- Keep the existing art working until its district's replacement is complete — no half-and-half map.
+- Do not mix the overhaul's weeks with the other art queues (the towers/units/banners wait in §14).
+- When it ships: §17's doctrine (the world built first, the hexes a rule grid over it) moves into
+  `DESIGN_BIBLE.md`, and the mechanics (taxonomy, reservation, cue) into `AGENTS.md` §9.

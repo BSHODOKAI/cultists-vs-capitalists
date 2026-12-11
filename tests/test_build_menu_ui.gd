@@ -240,7 +240,16 @@ func test_03_urban_center_biome_skyscrapers_districts_and_cleared_street_under_t
 	# Verify build-mode lowers tileset opacity, highlights buildable/unbuildable zone hexes, and differentiates buff tower aura color
 	var overlay_view: OverlayView = main_inst.get_node("GameWorld/OverlayView") as OverlayView
 	assert(not terrain_view.is_build_mode_dimmed, "Tileset starts at full opacity when not in build mode")
-	assert(overlay_view._ambient_build_zone_multimesh.multimesh != null, "Ambient build-zone border must be visible when not in build mode")
+	assert(
+		overlay_view._ambient_build_zone_multimesh.multimesh == null,
+		"No per-hex ambient rings outside build mode: the ambient cue is the GROUND's own ribbon"
+	)
+	var cued_grounds: int = 0
+	for key_var: Variant in terrain_view._continuous_ground_materials.keys():
+		var ground_mat: ShaderMaterial = terrain_view._continuous_ground_materials[key_var] as ShaderMaterial
+		if ground_mat != null and ground_mat.get_shader_parameter("cue_edge_tint") != null:
+			cued_grounds += 1
+	assert(cued_grounds > 0, "The continuous ground must carry the ambient build cue (band tint + edge line)")
 	gs.hovered_hex = buildable_hexes[1]
 	gs.has_hovered_hex = true
 	gs.set_build_tower(_TowerLibrary.get_tower("chanting_choir"))

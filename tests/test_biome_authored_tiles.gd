@@ -44,7 +44,14 @@ func test_01_every_registered_tile_loads() -> void:
 		assert(entry.get("material") != null, "'%s' produced no material" % id)
 		var foundation: String = String(entry.get("foundation", ""))
 		var depth: float = float(entry.get("depth", 0.0))
-		if depth > 0.005:
+		if bool(entry.get("patch", false)):
+			# A PATCH asset is authored to a FOOTPRINT, not to a hex (`ROADMAP.md` §17): it crosses hex
+			# edges by design and stands on the cleared ground its composition hex draws, so it must NOT
+			# carry a foundation — a pad under a footprint object is exactly the hex-shaped ground the
+			# fabric slice removed.
+			assert(foundation.is_empty(),
+				"'%s' is a PATCH and must not declare a foundation (patches carry no pad)" % id)
+		elif depth > 0.005:
 			# A tile with DEPTH carries its own ground: the hex's foundation slab is not drawn (its top
 			# face sits at Y = 0 and would cap the hole — `_build_entry` drops it loudly). What has to
 			# hold instead is that the tile's own plate really does COVER the hex, or an unslabbed hex
@@ -92,6 +99,36 @@ func test_02_every_tile_is_grounded_scaled_and_inside_one_hex() -> void:
 		# and it rejected an elongated tile that fits the hex comfortably. A pointy-top hex (corners
 		# on +/-z at radius 1.0, flats facing +/-x at 0.866) is two half-planes: |x| <= 0.866 and
 		# 0.5*|x| + 0.866*|z| <= 0.866.
+		#
+		# A PATCH is exempt: it is authored to a WIDTH and its silhouette is free to cross hex edges
+		# by design, so containment in one hex is the one thing it must NOT do. What has to hold
+		# instead is the fit's own contract — that the baked footprint really measures its declared
+		# width. That is checked by un-rotating the baked mesh by the placement's yaw and taking the
+		# long side of the recovered (unrotated) box, exactly the quantity `fit_into_patch` sized.
+		if bool(entry.get("patch", false)):
+			var declared: float = float((_AuthoredTileModels.TILES[id] as Dictionary).get("target_width", 0.0))
+			var yaw: float = float((_AuthoredTileModels.TILES[id] as Dictionary).get("yaw", 0.0))
+			var cos_y: float = cos(yaw)
+			var sin_y: float = sin(yaw)
+			var min_x: float = 1e9
+			var max_x: float = -1e9
+			var min_z: float = 1e9
+			var max_z: float = -1e9
+			for s_p: int in range(mesh.get_surface_count()):
+				for v: Vector3 in mesh.surface_get_arrays(s_p)[Mesh.ARRAY_VERTEX]:
+					# Un-rotate by the yaw (the inverse of Basis(UP, yaw)): the frame the width was
+					# measured in before the placement turned the block.
+					var rx: float = v.x * cos_y - v.z * sin_y
+					var rz: float = v.x * sin_y + v.z * cos_y
+					min_x = minf(min_x, rx)
+					max_x = maxf(max_x, rx)
+					min_z = minf(min_z, rz)
+					max_z = maxf(max_z, rz)
+			var measured: float = maxf(max_x - min_x, max_z - min_z)
+			assert(absf(measured - declared) <= 0.02,
+				"'%s' is a %.2f-wide PATCH; its baked footprint measures %.2f (the width fit regressed)"
+					% [id, declared, measured])
+			continue
 		var worst_flat: float = 0.0
 		var worst_x: float = 0.0
 		var worst_at := Vector2.ZERO
@@ -187,6 +224,10 @@ func test_06_every_foundation_is_one_hex_and_flat() -> void:
 			if not _AuthoredTileModels.is_authored_for_biome(id, b.id):
 				continue
 			var entry_d: Dictionary = _AuthoredTileModels.get_entry(id, b.id)
+			# A PATCH block carries no pad by design (`ROADMAP.md` §17): it stands on the cleared
+			# ground its composition hex draws, so there is no foundation shape to validate for it.
+			if bool(entry_d.get("patch", false)):
+				continue
 			var found_id: String = String(entry_d.get("foundation", ""))
 			# A tile with depth declares no foundation ON PURPOSE (test_01 says why: the slab would cap
 			# its cavity), so there is no foundation shape to validate for it.

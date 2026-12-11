@@ -824,7 +824,7 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 		_append_bucket(buckets, hex_biome.id, archetype_id, in_zone, false, xform, ground_col)
 
 	if continuous and not ground_entries.is_empty():
-		_add_continuous_ground(chunk_root, ground_entries, district_map)
+		_add_continuous_ground(chunk_root, ground_entries, district_map, _cue_path_near(pgen, ground_entries))
 
 	if not fabric_patches.is_empty():
 		_add_patch_fabric(chunk_root, fabric_patches)
@@ -983,11 +983,14 @@ static func _is_district_ground_archetype(archetype_id: String) -> bool:
 
 ## Adds the chunk's continuous ground: one mesh and one material for every mapped hex in the chunk.
 ##
-## The mesh is built from [param entries] (`{ "hex", "cue" }` each) and [param district_map], which
-## answers the blend at every vertex position — see [ContinuousGround] for why that is what makes the
+## The mesh is built from [param entries] (`{ "hex", "cue" }` each), the district field that answers the
+## blend at every vertex position, and the lane hexes near this chunk ([param cue_path]) the build cue's
+## ribbon is measured against — see [ContinuousGround] for why position-sampling is what makes the
 ## surface continuous rather than merely joined.
-func _add_continuous_ground(chunk_root: Node3D, entries: Array, district_map: DistrictMap) -> void:
-	var built: Dictionary = _ContinuousGround.build(entries, district_map)
+func _add_continuous_ground(
+	chunk_root: Node3D, entries: Array, district_map: DistrictMap, cue_path: PackedVector2Array
+) -> void:
+	var built: Dictionary = _ContinuousGround.build(entries, district_map, cue_path)
 	var mesh: ArrayMesh = built.get("mesh") as ArrayMesh
 	if mesh == null:
 		return
@@ -1002,6 +1005,35 @@ func _add_continuous_ground(chunk_root: Node3D, entries: Array, district_map: Di
 	# A chunk built while build mode is already active has to dim immediately, like the authored tiles.
 	mi.transparency = (1.0 - BUILD_MODE_TILESET_ALPHA) if is_build_mode_dimmed else 0.0
 	chunk_root.add_child(mi)
+
+
+## The lane hex centres within reach of one chunk's ground, in fractional axial coordinates — the input
+## the build cue's ribbon is measured against.
+##
+## Gathered from the CHUNK's side: the lanes are scanned once and filtered by the chunk's own bounding
+## box, padded by six. The pad safes the filter because the hex metric between two hexes is at least
+## their largest axis offset, so a lane hex the ground could reach (four and a half hexes at most) is
+## inside a six-hex pad — and a lane hex outside it is one no vertex would have found anyway. A chunk
+## with no lane within reach returns an empty list, and its ground draws no ribbon at all.
+func _cue_path_near(pgen: PathGenerator, entries: Array) -> PackedVector2Array:
+	const PAD: int = 6
+	var min_q: int = 1 << 30
+	var max_q: int = -(1 << 30)
+	var min_r: int = 1 << 30
+	var max_r: int = -(1 << 30)
+	for entry: Dictionary in entries:
+		var h: Vector2i = entry["hex"] as Vector2i
+		min_q = mini(min_q, h.x)
+		max_q = maxi(max_q, h.x)
+		min_r = mini(min_r, h.y)
+		max_r = maxi(max_r, h.y)
+	var out := PackedVector2Array()
+	for lane_i: int in range(pgen.get_lane_count()):
+		for h: Vector2i in pgen.get_lane(lane_i):
+			if h.x < min_q - PAD or h.x > max_q + PAD or h.y < min_r - PAD or h.y > max_r + PAD:
+				continue
+			out.append(Vector2(h))
+	return out
 
 
 ## Draws a chunk's DISTRICT FABRIC: one MultiMesh per kit archetype, holding every block the chunk's
@@ -1065,12 +1097,13 @@ func _continuous_ground_material(districts: Array[String]) -> ShaderMaterial:
 		return cached as ShaderMaterial
 	var mat := ShaderMaterial.new()
 	mat.shader = _GROUND_SHADER
-	# Set EXPLICITLY, never left to the shader's own default. That default once carried the off-band dim,
-	# and a value that lives only in a shader's uniform is a value two places can disagree about: the
-	# ground read black exactly where it could be seen (a composition's floor) while this code believed it
-	# was lit like its neighbours. 1.0 means one value from the Sanctum to the frontier; the build cue is
-	# the overlay's job.
-	mat.set_shader_parameter("outer_ground_value", 1.0)
+	# Set EXPLICITLY from the theme, never left to the shader's own defaults: a value that lives only in
+	# a shader's uniform is a value two places can disagree about — the ground once read black exactly
+	# where it could be seen (a composition's floor) while this code believed it was lit like its
+	# neighbours. The ambient cue's colours are theme data, and its GEOMETRY belongs to the rule itself
+	# (`ContinuousGround`, which derives the ribbon from the build zone's own distance).
+	mat.set_shader_parameter("cue_band_tint", theme_data.ambient_build_zone_color)
+	mat.set_shader_parameter("cue_edge_tint", theme_data.ambient_build_zone_border_color)
 	var slots: Array[String] = ["a", "b", "c"]
 	for i: int in range(slots.size()):
 		# A chunk naming fewer districts binds the first one again: its weight is zero, so it draws

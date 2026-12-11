@@ -107,7 +107,8 @@ street lamp at one corner.
 ### Step 2 — the model (`generate_3d_model`, `name "tile_<id>"`)
 
 One call per tile, `image:` the reference above → `res://assets/generated/models/tile_<id>.glb`,
-~38-40k triangles, one textured surface, 4096² baked albedo.
+~38-40k triangles, one textured surface, a 4096² baked albedo **downscaled to 2048² for shipping**
+(2026-12 — `graphics_generation/README.md` rule 8).
 
 ### Step 3 — the derived maps
 
@@ -120,7 +121,8 @@ tile), down from 2048 — the towers came down with it, and the job list can be 
 so 512 still spans ~930 texels per world unit ≈ **10 texels per screen pixel** at the closest zoom (ortho
 size 7 ≈ 93 px per unit). 2048 was 16x the pixels of the shipped map for detail no zoom can resolve, and
 the reduction is most of a **74 MB** cut in tracked source PNGs across the kit and the towers. The albedo
-stays 4096² — it is the recovery copy — so raising one tile back up is a single re-derivation.
+now ships at **2048²** (downscaled in place, 2026-12); the full 4096² bake still rides inside each GLB,
+which is the recovery copy — raising a tile back up stays a single re-derivation.
 
 **A re-derivation in place is the trap:** a PNG's content changing does **not** change its `.import` (the
 imported name hashes path + params, not pixels), so the editor can keep serving the previous `.ctex` and

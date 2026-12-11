@@ -535,7 +535,11 @@ func _refresh_build_zone_highlights(pgen: PathGenerator, build_tower: TowerData,
 	else:
 		_build_zone_valid_multimesh.multimesh = null
 		_build_zone_invalid_multimesh.multimesh = null
-		_populate_ring_multimesh(_ambient_build_zone_multimesh, valid_hexes, theme_data.ambient_build_zone_border_color, 0.016, _thin_ring_mesh)
+		# NO per-hex ambient border. It drew "may build" one hex at a time — the grid's own read — and
+		# the ambient cue is the GROUND's ribbon now (the continuous surface's build cue, §19 item 2:
+		# a smooth corridor around the lane). The exact per-hex answer is still here the moment a
+		# palette opens, which is the cue that has to be precise.
+		_ambient_build_zone_multimesh.multimesh = null
 
 
 ## Draws Objective sites in three distinct rings: unclaimed (pale), claimed by the

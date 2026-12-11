@@ -360,6 +360,49 @@ func test_09_a_ground_blend_is_continuous() -> void:
 	assert(one == two, "the blend field must answer the same point the same way twice")
 
 
+## The field's fast paths must return what the full fold would have. A boundary chunk's vertices are
+## mostly interior, and the shortcut exists to stop paying a dictionary construction per vertex for
+## them — but it must fire only where the fold would have dropped the rival share anyway. Firing early
+## would move visible ground (the skipped share is bounded by MIN_SHARE, four orders below what a ground
+## material can show); firing late would only cost the frame it was built to save.
+##
+## `tests/baselines/district_field_4242.json` records the field as it answered on 2026-12-10, before the
+## fast paths existed: walks across eight boundaries, samples across the core's edge, and seeded noise.
+## Every point must still name the same districts in the same slots, to the fixture's own 1e-6.
+func test_10_the_recorded_field_survives_the_fast_paths() -> void:
+	var dm: DistrictMap = _map(4242)
+	var text: String = FileAccess.get_file_as_string("res://tests/baselines/district_field_4242.json")
+	assert(not text.is_empty(), "the field fixture is missing")
+	var doc: Dictionary = JSON.parse_string(text)
+	assert(int(doc["seed"]) == 4242, "the fixture is for a different seed")
+	var points: Array = doc["points"]
+	var fields: Array = doc["fields"]
+	assert(points.size() == fields.size() and points.size() >= 1000,
+		"the fixture is incomplete (%d points, %d fields)" % [points.size(), fields.size()])
+	var worst: float = 0.0
+	var worst_index: int = -1
+	for i: int in range(points.size()):
+		var p := Vector2(float(points[i][0]), float(points[i][1]))
+		var now: Dictionary = dm.ground_blend_at(p)
+		var recorded: Array = fields[i]
+		var now_ids: Array[String] = [String(now["a"]), String(now["b"]), String(now["c"])]
+		var now_w: Array[float] = [float(now["wa"]), float(now["wb"]), float(now["wc"])]
+		for k: int in range(3):
+			assert(now_ids[k] == String(recorded[k]),
+				"at %s the field now names '%s' where it named '%s' (slot %d)"
+					% [str(p), now_ids[k], recorded[k], k])
+			var moved: float = absf(now_w[k] - float(recorded[k + 3]))
+			if moved > worst:
+				worst = moved
+				worst_index = i
+	# The fixture is quantised to 1e-6, so a matching field reads within a quantisation step of it; the
+	# bound allows for both readings landing on opposite sides of a step edge.
+	assert(worst <= 0.000002,
+		"the blend moved %.8f at point %d (%s) — a fast path fired where the fold would not have"
+			% [worst, worst_index,
+				str(Vector2(float(points[worst_index][0]), float(points[worst_index][1])))])
+
+
 ## The operator and the place name come from the district's own data resource, so adding a district is
 ## a data change rather than a code change.
 func test_07_operators_and_names_come_from_the_district_data() -> void:
