@@ -12,6 +12,7 @@ extends RefCounted
 
 const PATCH_PATHS: Array[String] = [
 	"res://data/patches/city_block_kit.tres",
+	"res://data/patches/city_row_kit.tres",
 ]
 
 

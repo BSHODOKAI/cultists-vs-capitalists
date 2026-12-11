@@ -150,14 +150,20 @@ static func _footprint_is_clear(
 	return true
 
 
-## True when no other wanting hex within conflict range outranks this one. The range is two compositions
-## plus a gap: kits this close would put their blocks through each other, and the order is total, so
-## exactly one survives and no chunk order can change which.
+## True when no other wanting hex within conflict range outranks this one.
+##
+## The range has to be SYMMETRIC, and it has to be the sum of two reaches: two footprints are disjoint
+## only when their anchors are further apart than the reaches add up to. Testing each candidate against
+## its own kit's reach instead let a small kit sit inside a big kit's footprint with neither of them
+## seeing the other — both won, and a hex drawn by one was reserved for the other (found by test_05 the
+## day a second kit shipped). The other side's reach is taken as the widest shipped, which makes the sum
+## a bound rather than an estimate: it can only ever make the field sparser, never overlapping.
 static func _outranks_neighbours(
 	hex: Vector2i, kit: PatchKitData, dm: DistrictMap, grid: HexGrid, pgen: PathGenerator,
 	reveal: RevealField
 ) -> bool:
-	for c: Vector2i in _HexGrid.hex_disk(hex, maxi(2 * kit.reach_hexes() + 1, 1)):
+	var conflict: int = kit.reach_hexes() + maxi(dm.max_patch_reach(), kit.reach_hexes())
+	for c: Vector2i in _HexGrid.hex_disk(hex, maxi(conflict, 1)):
 		if c == hex:
 			continue
 		if not dm.patch_candidate_at(c, grid, pgen, reveal):

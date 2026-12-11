@@ -30,7 +30,11 @@ class Fixture:
 	var grid: HexGrid = null
 	var pgen: PathGenerator = null
 	var dm: DistrictMap = null
+	## Where the invariants are CHECKED.
 	var hexes: Array[Vector2i] = []
+	## Where anchors are ENUMERATED: the checked window grown by a full reach, so that every composition
+	## standing over a checked hex is found.
+	var scan: Array[Vector2i] = []
 
 
 var _fixtures: Dictionary = {}
@@ -46,17 +50,27 @@ func _fixture(seed_val: int) -> Fixture:
 	f.pgen.generate_initial_path(Vector2i.ZERO, INITIAL_PATH_LENGTH)
 	f.dm = _DistrictMap.from_library(seed_val, _MapBalance.load_default(), f.pgen.path_hexes)
 	f.pgen.district_map = f.dm
-	for q: int in range(-WINDOW, WINDOW + 1):
-		for r: int in range(-WINDOW, WINDOW + 1):
+	# TWO windows, and the difference is load-bearing. `hexes` is where the invariants are checked;
+	# `scan` is where anchors are enumerated, a full reach further out. An anchor just outside the
+	# checked window still stands a composition over hexes inside it — that is what a footprint straddling
+	# a boundary means — so a scan that stopped at the checked edge would report those hexes as covered
+	# but unreserved. That is a property of the window, not of the fabric: it is how this test failed the
+	# day a second kit shipped, twice, one ring apart.
+	var pad: int = f.dm.max_patch_reach()
+	for q: int in range(-(WINDOW + pad), WINDOW + pad + 1):
+		for r: int in range(-(WINDOW + pad), WINDOW + pad + 1):
 			f.hexes.append(Vector2i(q, r))
+	for q2: int in range(-(WINDOW + 2 * pad), WINDOW + 2 * pad + 1):
+		for r2: int in range(-(WINDOW + 2 * pad), WINDOW + 2 * pad + 1):
+			f.scan.append(Vector2i(q2, r2))
 	_fixtures[seed_val] = f
 	return f
 
 
-## Every anchor in the window, as anchor hex -> kit.
+## Every anchor whose composition can reach the checked window, as anchor hex -> kit.
 func _anchors(f: Fixture) -> Dictionary:
 	var out: Dictionary = {}
-	for h: Vector2i in f.hexes:
+	for h: Vector2i in f.scan:
 		var kit: PatchKitData = f.dm.patch_anchor_at(h, f.grid, f.pgen)
 		if kit != null:
 			out[h] = kit
@@ -125,11 +139,17 @@ func _fixture_permuted(seed_val: int) -> Fixture:
 	f.pgen.generate_initial_path(Vector2i.ZERO, INITIAL_PATH_LENGTH)
 	f.dm = _DistrictMap.from_library(seed_val, _MapBalance.load_default(), f.pgen.path_hexes)
 	f.pgen.district_map = f.dm
+	var pad: int = f.dm.max_patch_reach()
 	var shuffled: Array[Vector2i] = []
-	for i: int in range(WINDOW, -WINDOW - 1, -1):
-		for q: int in range(WINDOW, -WINDOW - 1, -1):
-			shuffled.append(Vector2i(q, i))
+	for r: int in range(WINDOW + pad, -(WINDOW + pad) - 1, -1):
+		for q: int in range(WINDOW + pad, -(WINDOW + pad) - 1, -1):
+			shuffled.append(Vector2i(q, r))
 	f.hexes = shuffled
+	var shuffled_scan: Array[Vector2i] = []
+	for r2: int in range(WINDOW + 2 * pad, -(WINDOW + 2 * pad) - 1, -1):
+		for q2: int in range(WINDOW + 2 * pad, -(WINDOW + 2 * pad) - 1, -1):
+			shuffled_scan.append(Vector2i(q2, r2))
+	f.scan = shuffled_scan
 	return f
 
 

@@ -24,11 +24,19 @@ const HEX_STEP: float = 1.5
 ## The archetype id this kit stands: a registered PATCH entry (`AuthoredTileModels.TILES`), so the kit
 ## never names a GLB and a re-take of the model needs no change here.
 @export var block_archetype: String = ""
-## The block's authored long side, in world units — the same number its registry entry fits it to.
+## The block's authored long side, in world units — the same number the WIDEST block's registry entry
+## fits it to. The footprint math uses this one number for every block in the kit, so naming the widest
+## over-covers rather than under-covers (a narrower block claims ground it does not need; a wider one
+## would leave a corner of itself unreserved).
 @export var block_width: float = 2.2
 ## Where each block stands, relative to the anchor hex's centre, in WORLD units. Deliberately not hex
 ## steps: half a hex of stagger is what stops a group from reading as a lattice.
 @export var block_offsets: PackedVector3Array = PackedVector3Array()
+## The archetype each block draws, in the same order as [member block_offsets]. Empty entries fall back
+## to [member block_archetype], so a kit of one repeated block stays one line of data — and a kit that
+## mixes models (a commercial slab beside a low shed beside a tenement) is what keeps a composed street
+## from reading as the same building stamped six times.
+@export var block_archetypes: PackedStringArray = PackedStringArray()
 ## Each block's rotation about Y, in radians, in the same order as [member block_offsets]. The registry
 ## entry's own yaw presents the model to the camera; this one turns it where the kit wants it.
 @export var block_yaws: PackedFloat32Array = PackedFloat32Array()
@@ -45,6 +53,14 @@ func block_count() -> int:
 	return block_offsets.size()
 
 
+## The archetype block [param index] draws: its own when the kit names one, the kit's single archetype
+## otherwise.
+func archetype_at(index: int) -> String:
+	if index < block_archetypes.size() and not block_archetypes[index].is_empty():
+		return block_archetypes[index]
+	return block_archetype
+
+
 func yaw_at(index: int) -> float:
 	return block_yaws[index] if index < block_yaws.size() else 0.0
 
@@ -59,20 +75,28 @@ func radius_units() -> float:
 	return r + block_width * 0.5
 
 
-## Hexes from the anchor the composition can reach, given how far its blocks stand and how wide they
-## are. A hex is 1.73 world units corner-to-corner but only ~1.5 centre-to-centre in its narrowest
-## direction, and dividing by the smaller number over-covers — the safe direction for a footprint.
+## Hexes from the anchor the composition can reach. Two things have to fit inside it, and leaving either
+## out is a live bug, not a rounding detail: how far the blocks stand (plus half a block), AND the slack
+## the coverage test allows a hex centre beyond that. `_covers` counts a hex as covered when its centre
+## is within half a block plus a hex step of a block's centre, so the farthest covered centre sits
+## `radius_units() + HEX_STEP` from the anchor — a reach one ring short of that leaves a hex suppressed
+## by a composition whose own footprint does not claim it, drawn but unreserved. `test_05` catches it.
 func reach_hexes() -> int:
-	return clampi(ceili(radius_units() / HEX_STEP), 1, 6)
+	return clampi(ceili((radius_units() + HEX_STEP) / HEX_STEP), 1, 6)
 
 
 ## True when the kit is complete enough to compose. A half-authored kit is worse than none: it would
 ## place a block whose offset, size or rotation came from a default nobody chose.
 func is_valid() -> bool:
-	if biome.is_empty() or block_archetype.is_empty():
+	if biome.is_empty():
 		return false
 	if block_count() < 1 or block_yaws.size() != block_count():
 		return false
+	if block_archetypes.size() > 0 and block_archetypes.size() != block_count():
+		return false
+	for i: int in range(block_count()):
+		if archetype_at(i).is_empty():
+			return false
 	if block_width <= 0.0 or spacing_hexes < 1 or min_path_distance < 1:
 		return false
 	return true

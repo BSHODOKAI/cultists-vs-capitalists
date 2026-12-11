@@ -81,6 +81,47 @@ const TILES: Dictionary = {
 		"yaw": PI * 0.25,
 		"foundation": "block_foundation",
 	},
+	# --- PATCH BLOCKS ------------------------------------------------------------------------------
+	# A patch block is the same GLB a district tile draws, fitted to an AUTHORED WIDTH instead of to a
+	# hex (`fit_into_patch`) and placed by a kit (`PatchKitData`) at offsets the kit chooses. Its
+	# silhouette therefore crosses hex edges, it carries no foundation, and the hex it stands over keeps
+	# its own cleared ground. The ids are take-free and distinct from the tile ids on purpose: the same
+	# asset registered twice, once per dressing, is the honest way to say "this mesh is a surface here
+	# and a freestanding building there".
+	"commercial_block": {
+		"glb": "res://assets/generated/models/tile_commercial_district.glb",
+		"albedo": "res://assets/generated/models/tile_commercial_district_texture_20250901.png",
+		"normal": "res://assets/generated/models/tile_commercial_district_normal.png",
+		"orm": "res://assets/generated/models/tile_commercial_district_orm.png",
+		"biome": "urban_center",
+		# 1.75 wide: the tile fits this same mesh to 0.90 tall, which is roughly 1.05 across, so as a
+		# patch block it stands ~1.5 — a mid-rise beside the kit's 1.36-tall hero block, not a monument.
+		"target_width": 1.75,
+		"yaw": PI * 0.25,
+	},
+	"residential_block": {
+		"glb": "res://assets/generated/models/tile_residential_district.glb",
+		"albedo": "res://assets/generated/models/tile_residential_district_texture_20250901.png",
+		"normal": "res://assets/generated/models/tile_residential_district_normal.png",
+		"orm": "res://assets/generated/models/tile_residential_district_orm.png",
+		"biome": "urban_center",
+		# Kept narrow (1.35) because this mesh is the tall one of the three: fitted by width it lands
+		# ~1.65, so the low wide shed and this thin tenement give a composed row a skyline.
+		"target_width": 1.35,
+		"yaw": PI * 0.25,
+	},
+	"industrial_block": {
+		"glb": "res://assets/generated/models/tile_industrial_district.glb",
+		"albedo": "res://assets/generated/models/tile_industrial_district_texture_20250901.png",
+		"normal": "res://assets/generated/models/tile_industrial_district_normal.png",
+		"orm": "res://assets/generated/models/tile_industrial_district_orm.png",
+		"biome": "urban_center",
+		# 1.95 wide, and it is the widest of the kit's blocks — which is what `block_width` in the kit
+		# has to name, or the footprint would leave its corners unreserved. Fitted by width it is only
+		# ~0.5 tall: the shed in the middle of the row.
+		"target_width": 1.95,
+		"yaw": PI * 0.25,
+	},
 	"commercial_district": {
 		"glb": "res://assets/generated/models/tile_commercial_district.glb",
 		"albedo": "res://assets/generated/models/tile_commercial_district_texture_20250901.png",

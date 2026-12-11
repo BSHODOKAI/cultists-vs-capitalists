@@ -942,25 +942,27 @@ func _add_patch_fabric(chunk_root: Node3D, patches: Dictionary) -> void:
 		var kit: PatchKitData = patches[anchor] as PatchKitData
 		if kit == null:
 			continue
-		var key: String = kit.block_archetype + "|" + kit.biome
-		if not by_key.has(key):
-			by_key[key] = {"kit": kit, "xforms": []}
-			order.append(key)
 		var anchor_w: Vector3 = _HexMath.hex_to_world(anchor, 0.0)
-		var xforms: Array = (by_key[key] as Dictionary)["xforms"]
 		for i: int in range(kit.block_count()):
-			xforms.append(Transform3D(
+			# Bucketed per BLOCK, not per kit: one kit may mix models (a commercial slab beside a low
+			# shed beside a tenement), and a bucket is one draw call per (archetype, biome) either way.
+			var key: String = kit.archetype_at(i) + "|" + kit.biome
+			if not by_key.has(key):
+				by_key[key] = {"kit": kit, "archetype": kit.archetype_at(i), "xforms": []}
+				order.append(key)
+			(by_key[key]["xforms"] as Array).append(Transform3D(
 				Basis(Vector3.UP, kit.yaw_at(i)), anchor_w + kit.block_offsets[i]))
 	order.sort()   # buckets must not depend on dictionary iteration order
 	for key2: String in order:
 		var group: Dictionary = by_key[key2]
 		var kit2: PatchKitData = group["kit"] as PatchKitData
-		var entry: Dictionary = _AuthoredTileModels.get_entry(kit2.block_archetype, kit2.biome)
+		var arch: String = String(group["archetype"])
+		var entry: Dictionary = _AuthoredTileModels.get_entry(arch, kit2.biome)
 		var mesh: Mesh = entry.get("mesh") as Mesh
 		var mat: Material = entry.get("material") as Material
 		if mesh == null or mat == null:
 			push_error("[TerrainView] district fabric '%s' has no authored entry; %d block(s) are not drawn." % [
-				kit2.block_archetype, (group["xforms"] as Array).size()])
+				arch, (group["xforms"] as Array).size()])
 			continue
 		var xforms2: Array = group["xforms"]
 		var mm := MultiMesh.new()
@@ -970,7 +972,7 @@ func _add_patch_fabric(chunk_root: Node3D, patches: Dictionary) -> void:
 		for i: int in range(xforms2.size()):
 			mm.set_instance_transform(i, xforms2[i] as Transform3D)
 		var mi := MultiMeshInstance3D.new()
-		mi.name = "patch_fabric_" + kit2.block_archetype
+		mi.name = "patch_fabric_" + arch
 		mi.multimesh = mm
 		mi.material_override = mat
 		mi.set_meta("patch_fabric", true)
