@@ -83,6 +83,11 @@ var _core_cells: Dictionary = {}
 ## (its own tile, its neighbours' for the seam, the boundary test), and every answer costs a 9-cell
 ## nearest-site search. Set once per run; the answer is a pure function of (seed, anchors, hex).
 var _id_cache: Dictionary = {}
+## Site-level memos, beside the hex-level ones. Both are PURE functions of the seed, the balance and the
+## pool — and a ground vertex asks about NINE sites per call (see [method ground_blend_at]), so a single
+## chunk of the surface recomputed tens of thousands of hashes to arrive at answers that cannot change.
+var _site_center_cache: Dictionary = {}
+var _site_id_cache: Dictionary = {}
 ## Hex -> the archetype a crossing puts there ("", memoised, so the empty answer is cached too). A
 ## chunk build asks about the same hex several times; the crossing's answer is a pure function of the
 ## seed and the district field, so it can be memoised exactly like the id itself.
@@ -166,6 +171,8 @@ func set_core_anchors(hexes: Array[Vector2i]) -> void:
 	_anchor_radius = maxi(0, balance.core_anchor_radius)
 	_core_cells.clear()
 	_id_cache.clear()
+	_site_center_cache.clear()
+	_site_id_cache.clear()
 	_composition_cache.clear()   # crossings are placed relative to the districts, which just moved
 	_composition_axis_cache.clear()
 	_candidate_cache.clear()
@@ -529,12 +536,22 @@ func site_of(hex: Vector2i) -> Vector2i:
 ## boundaries are organic rather than a lattice of straight rays. Integer arithmetic throughout — a
 ## float round-trip here is a determinism hole waiting for a different platform.
 func site_center(site: Vector2i) -> Vector2i:
+	# Memoised: two hashes is cheap ONCE, and a blend query asks about nine sites (see the class note on
+	# `_site_center_cache`). Vector2i(0, 0) is a legitimate answer here, which is why the miss test is
+	# `null` and not a falsy check.
+	var cached: Variant = _site_center_cache.get(site)
+	if cached != null:
+		return cached as Vector2i
 	var s: int = maxi(1, balance.lattice_spacing)
 	var j: int = int(roundf(clampf(balance.site_jitter, 0.0, 0.45) * float(s)))
 	var span: int = 2 * j + 1
 	var dx: int = int(BiomeData.hash_hex(run_seed, site, _SALT_SITE_X) % span) - j
 	var dy: int = int(BiomeData.hash_hex(run_seed, site, _SALT_SITE_Y) % span) - j
-	return Vector2i(site.x * s + dx, site.y * s + dy)
+	var out: Vector2i = Vector2i(site.x * s + dx, site.y * s + dy)
+	if _site_center_cache.size() >= MAX_ID_CACHE_ENTRIES:
+		_site_center_cache.clear()
+	_site_center_cache[site] = out
+	return out
 
 
 ## The site whose centre is nearest to [param hex]. The 3x3 cell neighbourhood is sufficient (and
@@ -713,6 +730,20 @@ func ground_blend_at(hex_f: Vector2) -> Dictionary:
 func district_id_for_site(site: Vector2i) -> String:
 	if pool.is_empty():
 		return core_biome_id
+	# Memoised: the answer is a pure function of the site, the seed and the pool (the repair below reads
+	# other sites' RAW picks, never their repaired ones), and it costs SEVEN hashes — itself plus the six
+	# neighbours — which the ground asked for at every vertex of every boundary chunk.
+	var cached: Variant = _site_id_cache.get(site)
+	if cached != null:
+		return String(cached)
+	var out: String = _compute_district_id_for_site(site)
+	if _site_id_cache.size() >= MAX_ID_CACHE_ENTRIES:
+		_site_id_cache.clear()
+	_site_id_cache[site] = out
+	return out
+
+
+func _compute_district_id_for_site(site: Vector2i) -> String:
 	var idx: int = _raw_site_index(site)
 	if pool.size() >= 3:
 		var nbr_raw: Array[int] = []

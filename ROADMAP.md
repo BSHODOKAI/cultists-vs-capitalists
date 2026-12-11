@@ -749,3 +749,37 @@ hex is unmistakable.
 hexagon left in it — and the **basin now passes on its GROUND** (district paving under the pads, cleared
 ground on compositions, no tile shadows). What the basin still shows is its own authored tile kit: arm
 **(a)**, the art, not the renderer. Arms (a) and (b) are what the remaining pass is for.
+
+### Pan profile: what a chunk build costs, measured
+
+The stutter that opened this pass — four 50-56 ms frames while panning, `hash_hex` and
+`patch_anchor_at` at the top of the script profile — was not the hash and not the fabric. It was the
+**continuous ground evaluating the district field once per VERTEX**: `ground_blend_at` measures ~24 µs
+per call (9 lattice cells, each a distance, a district id and a dictionary insert), and a chunk is ~220
+hexes x 7 vertices, so a single build spent ~35 ms there. The `hash_hex` line was that cost's shadow.
+
+Three fixes, in the order they paid:
+
+- **A chunk that names ONE district has a constant blend.** `fold_weights` gives the whole share to the
+  districts a chunk holds, so with a single name every vertex folds to `(1, 0, 0)` whatever the field
+  says — a constant that was being computed ~1,500 times per chunk. Short-circuited in
+  `ContinuousGround.vertex_colour`; only a chunk straddling a boundary reads the field now.
+- **The fabric asked `placement_for` (a scan of every anchor within reach) to answer "am I an anchor"**
+  — nineteen memo lookups per hex per build, ~2,100 `patch_anchor_at` calls in a measured frame, to
+  answer what one memoised lookup answers. Now it asks `patch_anchor_at`.
+- **The authored tiles were the last cold path**: a GLB is measured, fitted, baked and materialised on
+  first use, which is the frame the camera first reaches that district. `AuthoredTileModels.prewarm()`
+  builds all 31 at load (1,160 ms, with the other prewarms). The three functions the pan profile named —
+  `measure_grade_hint`, `bake_parts`, `_build_material` — are gone from it.
+
+Result, same recipe and inputs, three runs: **worst frame 55.6 / 140.5 -> 40.8 ms**, 1% low **26 -> 31
+FPS**, and the remaining two dips are **draw-call** bound (156 -> 227 and 166 -> 297 as chunks arrive),
+not script. `MAX_CHUNK_BUILDS_PER_FRAME` is 1: a full chunk is ~20-30 ms warm, so two in a frame is a
+50 ms hitch and the ring filling a frame later is invisible.
+
+**The residual, quantified:** a chunk that *does* straddle a district boundary still pays the field per
+vertex — ~1,500 x 24 µs ≈ 35 ms on the frame it builds, which is where the 40.8 ms worst frame comes
+from. Two ways out when it is worth taking: evaluate the boundary blend only for the vertices inside the
+blend band (a neighbour-district test, memoised, ~1-2 µs) instead of all of them, or fold the softmin into
+cheaper arithmetic. Both are contained to `ground_blend_at` and are only felt when the camera first
+reaches a seam.

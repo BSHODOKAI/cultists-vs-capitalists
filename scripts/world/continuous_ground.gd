@@ -160,6 +160,14 @@ static func build(entries: Array, district_map: DistrictMap) -> Dictionary:
 static func vertex_colour(
 	pos: Vector3, district_map: DistrictMap, districts: Array[String], cue: float
 ) -> Color:
+	# A chunk that names ONE district has one answer for every one of its vertices: `fold_weights` gives
+	# the whole share to the districts the chunk holds, so with a single name the field's own answer is
+	# discarded and the fold returns (1, 0, 0) — a CONSTANT. Reading the field anyway cost ~1,500
+	# evaluations of a hash-driven Voronoi per chunk (seven vertices per hex), which measured as the
+	# largest single item in a chunk build and showed up as the pan and zoom-out stutter. Only a chunk
+	# that straddles a boundary needs the field, and that is a minority of them.
+	if districts.size() <= 1:
+		return Color(1.0, 0.0, 0.0, clampf(cue, 0.0, 1.0))
 	var field: Dictionary = district_map.ground_blend_at(_HexMath.world_to_fractional_hex(pos))
 	var w: Vector3 = fold_weights(field, districts)
 	return Color(w.x, w.y, w.z, clampf(cue, 0.0, 1.0))

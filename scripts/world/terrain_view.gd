@@ -125,7 +125,10 @@ var _focus_chunk: Vector2i = Vector2i.ZERO
 ## and 30 ms on a full one. At least one chunk is always built, so the ring cannot stall, and the ground
 ## the camera is looking at is built first — what a player sees is a distant edge arriving a beat late
 ## rather than the whole game stopping.
-const MAX_CHUNK_BUILDS_PER_FRAME: int = 2
+## One, not two. A full chunk costs ~20-30 ms warm, so two in a frame is a ~50 ms hitch — and that is
+## exactly the stutter the pan and the end-of-run zoom-out measured. The ring fills a frame later per
+## chunk, which is invisible at the screen edge; a freeze is not.
+const MAX_CHUNK_BUILDS_PER_FRAME: int = 1
 const CHUNK_BUILD_BUDGET_MSEC: float = 4.0
 ## A warm-up faster than this is not worth a line in the log; one slower is worth knowing about.
 const PREWARM_LOG_MSEC: float = 50.0
@@ -321,6 +324,13 @@ func _prewarm_tile_models() -> void:
 	var surf_ms: float = float(Time.get_ticks_usec() - surf_started) / 1000.0
 	if surf_ms >= PREWARM_LOG_MSEC:
 		print("[TerrainView] ground surfaces prewarmed in %.0f ms" % surf_ms)
+	# And the AUTHORED tiles, which were the last cold path left: a GLB is measured, fitted, baked and
+	# materialised on first use, and first use is the frame the camera first reaches that district.
+	var auth_started: int = Time.get_ticks_usec()
+	var auth_built: int = _AuthoredTileModels.prewarm()
+	var auth_ms: float = float(Time.get_ticks_usec() - auth_started) / 1000.0
+	if auth_ms >= PREWARM_LOG_MSEC:
+		print("[TerrainView] %d authored tiles prewarmed in %.0f ms" % [auth_built, auth_ms])
 
 
 func clear_all_chunks() -> void:
@@ -739,9 +749,15 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 		# does for a tower's hex — the renderer does not second-guess it here, and the first pass that did
 		# (suppressing the tile and the foundation together) is the hole the probe measured.
 		if continuous and district_map != null and not district_map.patches.is_empty():
-			var placed: Dictionary = _PatchLayout.placement_for(h, district_map, grid, pgen, reveal)
-			if not placed.is_empty() and (placed["anchor"] as Vector2i) == h:
-				fabric_patches[h] = placed["kit"] as PatchKitData
+			# `patch_anchor_at` IS this question — "is this hex an anchor, and for which kit" — and it is
+			# already memoised. The loop used to ask `placement_for`, which scans every anchor within
+			# reach and then throws the answer away unless the anchor turned out to be the hex itself:
+			# nineteen memo lookups per hex, per build, to answer what one lookup answers. Measured while
+			# panning it was the second-largest script cost in a frame (2,109 `patch_anchor_at` calls),
+			# all of it from this one line.
+			var kit: PatchKitData = district_map.patch_anchor_at(h, grid, pgen, reveal)
+			if kit != null:
+				fabric_patches[h] = kit
 
 		var inst_col: Color = Color.WHITE
 		if is_unmapped:

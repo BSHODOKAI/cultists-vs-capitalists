@@ -528,6 +528,27 @@ static func has_authored(archetype_id: String) -> bool:
 ## True when [param archetype_id] is authored AND belongs to [param biome_id]. An EMPTY
 ## [param biome_id] means "do not judge the biome" — the icon renderer, the ghost preview and the
 ## capture harness ask for an archetype without knowing where it will end up standing.
+## Builds every registered tile's mesh, baked parts, grade hint and material NOW, and reports how many.
+##
+## The same rule the procedural tiles and the ground surfaces already follow: a GLB is measured, fitted,
+## baked and materialised on FIRST USE, and first use is the frame the camera first reaches that district
+## — mid-pan, which is where it reads as a stutter rather than as loading. The pan profile named exactly
+## these three (`measure_grade_hint`, `bake_parts`, `_build_material`) as its remaining script cost.
+##
+## Deterministic order: the same work in the same sequence for every run, so a capture is reproducible.
+static func prewarm() -> int:
+	var keys: Array = TILES.keys()
+	keys.sort()
+	var built: int = 0
+	for k: Variant in keys:
+		var id: String = String(k)
+		var entry: Dictionary = TILES[k] as Dictionary
+		var biome: String = String(entry.get("biome", ""))
+		if not get_entry(id, biome).is_empty():
+			built += 1
+	return built
+
+
 static func is_authored_for_biome(archetype_id: String, biome_id: String = "") -> bool:
 	if not TILES.has(archetype_id):
 		return false
