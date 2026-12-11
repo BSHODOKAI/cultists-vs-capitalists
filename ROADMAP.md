@@ -386,7 +386,7 @@ Starting with a smaller roster would help onboarding and give early runs an arc.
 
 ---
 
-## 14. Now / Next / Later (the current working order — updated 2026-12-10)
+## 14. Now / Next / Later (the current working order — updated 2026-12-11)
 
 > This is the one section that carries a working order. Still not a promise — but it *is* what is
 > being worked on; the other sections remain the parking lot.
@@ -412,7 +412,7 @@ items 6–7 are decision briefs first, implementation only after the call is mad
 | 1 | **Asset weight — the 4096² albedos** (§4) | ✅ **DONE (2026-12-10).** 58 albedos → 2048² (capture-verified: differences at/below run noise) and 4 derived maps → 512²; tracked PNGs **1261 → 422 MB**, import cache **4 370 → 1 969 MB**; the standard is in `graphics_generation/README.md` rule 8. Follow-ups parked in §4: the GLB-embedded 4096 bakes (~1.1 GB), `city_block_a`, the wallpapers, the PCK re-measure. |
 | 2 | **Legal-ground cue design** (§18) | ✅ **DONE (2026-12-10).** The ground carries the ambient cue now: a **ribbon** around the lane (band tint + edge line, `ContinuousGround.cue_at`) sampled per vertex from the hex metric — full over the build band, `0.5` on the line half a hex out, gone a hex beyond — with the **ambient per-hex ring layer retired** and the build overlay remaining the formal, exact cue. Guarded by `test_continuous_ground::test_05/06` and the updated `test_build_menu_ui`. Costs ~1 ms on a lane-crossing chunk, nothing elsewhere. Plates: the corridor reads as a green swath with a smooth hexagon-free boundary at play zoom; the edge LINE does not yet separate from the equally-green per-hex kerbs — recorded as a hard requirement on §19's re-authored tiles (§19.3). Also fixed a third stale fabric-slice guard suite found in the pass (`test_terrain_biome_resolution`: the crossing GATE piece, and the frontier slab's flush-at-GRADE_SINK contract). |
 | 3 | **Performance backbone** (§16, §18) | ✅ **DONE (2026-12-10).** `ground_blend_at` **22.4 → 8.0 µs** (boundary points; core-interior 1.1 µs), with the field's exactness held against the pre-change recording (`test_district_map::test_10`, 1,560 points). The §16 pan recipe re-ran at **99 avg / 51 P1 / 33.5 ms worst** (baseline on the same editor today: 63/31/36.5). Wave-45 re-measured at **17.26 ms (sim 15.64 / render 1.62)** — sim-bound, unchanged by this render-side fix; it stays the tracked residual in §16. |
-| 4 | **Playtest follow-ups** | **Analysis ✅ DONE (2026-12-10) → [`PLAYTEST_FINDINGS.md`](PLAYTEST_FINDINGS.md).** The channel is live (4,837 events) but there is **no versioned player-source run yet**; depth lives in the editor-source `release-12-2-26%` family (3 run ends, ~190 waves). Headlines: waves stop threatening (≈0 leaks W10–50 at 76–116 towers) and **both deep runs died to `rogue_entity`** (W36 @ corr 125/33 Rites; W44 @ corr 150/4 settlements); `the_prime_dispatcher` is the leaking boss (4/25). **Next: the fresh-run protocol (report §5) — needs the dev** (Main Menu start, playtester handle, 3+ runs, one to W25+ and one Reckoning, no cheats, clean quit). |
+| 4 | **Playtest follow-ups** | ✅ **DONE (2026-12-11) → [`PLAYTEST_FINDINGS.md`](PLAYTEST_FINDINGS.md).** The channel is live and complete (5,138 events, last receipt 2026-12-11 16:44) and the **fresh-run protocol has been executed**: 9 handle-tagged untainted runs, two on post-systems-week builds — **w62** (`pre-world-overhaul-17-ge0c366e`: 3 settlements / 4 Ledgers / 114 Rites) and **w35 on the accrual build** (`…-18-g069970f`: 2 / 1 / 30). Headlines: the wave curve still flattens by w13 and stays ≈0 through w55; the w62 run died to a **`siege_walker`** — the first deep death to a regular unit — and the accrual run died to its own correctly-sized settlement (its w34 call fired at standing corruption **18**; the pre-fix run was `cap_dodging` on 20 waves, the post-fix one on none). `the_prime_dispatcher` remains the leaking boss (4/28). |
 | 5 | **Analytics path** | Keep the Cloudflare mirror as the source of truth while Ziva's hosted ingest is broken; `BUG_REPORT_ANALYTICS.md` is filled (version + repro). **Only remaining action: the dev sends it with the `/export-logs` zip.** Ziva's channel resumes when fixed. |
 | 6 | **Late-game growth freeze** (§16 check 4) | **Decision brief WRITTEN — see §14.6 below.** The call to take: accept + announce the freeze, or fund a designed answer. |
 | 7 | **District gameplay identity** (§16 deferred ideation) | **Design brief WRITTEN — see §14.7 below.** Spec only; sequencing (after the map overhaul) and the first lever are the calls to take. |
@@ -518,10 +518,11 @@ acceptance test live in §19.
    `watcher_in_the_billboard`, `rust_censer`, `fever_shrine`, `tithe_box`, `substation_effigy`,
    `dead_air_altar`); all concepts exist; one tower per commit through the `create-tower-asset`
    skill. **A usage signal exists after all** (`run_ended.tower_counts_by_type` — `branch_counts`
-   on `wave_completed` is only the branch mix): across the 20 finished runs the most-built remaining
-   towers are **tentacle_storm_drain (86) → substation_effigy (77) → gutter_ritual_circle (76) →
-   rust_censer (63) → watcher_in_the_billboard (56) → dead_air_altar (54) → fever_shrine (54) →
-   tithe_box (28)** (pooled builds, one dev's style — adjacency, not precision; [`PLAYTEST_FINDINGS.md`](PLAYTEST_FINDINGS.md) §4).
+   on `wave_completed` is only the branch mix): across the 9 handle-tagged runs the most-built
+   remaining towers are **tentacle_storm_drain (100) → gutter_ritual_circle (93) →
+   substation_effigy (92) → rust_censer (78) → watcher_in_the_billboard (69) →
+   fever_shrine (68) → dead_air_altar (63) → tithe_box (35)** (pooled builds, one dev's style —
+   adjacency, not precision; [`PLAYTEST_FINDINGS.md`](PLAYTEST_FINDINGS.md) §4).
 2. **Unit models** — concepts for the 12 missing regular units first (a light batch), then the 16
    unit models and 5 boss models through the pipeline.
 3. **Projectile + impact art** — replace the procedural signatures (11 towers, damage-tag
