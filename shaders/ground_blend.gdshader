@@ -15,8 +15,15 @@
 // Colour channels: RGB is the district weights (in the order the three samplers are bound), A is the
 // build-zone cue — 1 inside the two-hex build band, 0 outside it. The cue is per VERTEX, so a hex keeps
 // its own cue and the band's edge stays as crisp as the rules that define it.
+// `specular_disabled` used to be in this render mode, and it is why the ground read black exactly where
+// it could be seen. The pads beside it are a StandardMaterial3D, which takes the environment's specular
+// as well as its diffuse irradiance; a surface that refuses specular takes only the diffuse half, and
+// under a sky-lit night environment that is several stops darker — measured on the composition floor at
+// 0.27x the luminance of the pad beside it, with the same albedo, the same up-facing normal and the same
+// light. The band cue has nothing to do with it (that is `outer_ground_value`, now 1.0, and removing it
+// moved the ratio not at all). The ground is one material now: whatever the tiles get, it gets.
 shader_type spatial;
-render_mode world_vertex_coords, cull_disabled, specular_disabled;
+render_mode world_vertex_coords, cull_disabled;
 
 uniform sampler2D ground_a : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D ground_b : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -34,11 +41,14 @@ uniform float uv_scale_c = 1.15;
 uniform float value_a = 1.0;
 uniform float value_b = 1.0;
 uniform float value_c = 1.0;
-uniform float ground_roughness : hint_range(0.0, 1.0) = 0.88;
-// Ground outside the build band. It used to be dimmed as a per-hex TILE (0.52 on the tile's colour),
-// which is what made an outer block read as a hole: a whole hex dropped to half value with nothing
-// continuous around it. Dimming the continuous surface instead reads as distance rather than as absence.
-uniform float outer_ground_value : hint_range(0.0, 1.0) = 0.62;
+uniform float ground_roughness : hint_range(0.0, 1.0) = 0.86;
+// Ground outside the build band is NOT dimmed. It was, first as a per-hex tile colour and then as a
+// factor here, to make distance read — but the cue it served now lives in the build overlay, and in
+// continuous mode the dim became a lie: every building's foundation pad covers the surface, so the one
+// place a player ever SEES bare surface in a district is exactly where a composition stands — and there
+// the floor read as a patch of dirt against its neighbours ("the ground under the new hi-rise sections is
+// black compared to the surrounding lighting"). One surface, one value; the band is the overlay's job.
+uniform float outer_ground_value : hint_range(0.0, 1.0) = 1.0;
 // Diagnostic: draw the district WEIGHTS as colour (red = slot A, green = slot B, blue = slot C) instead
 // of the sampled surfaces. A ground that renders black is either a weight that is not there or a texture
 // that is not there, and at play zoom the two look identical — this tells them apart in one frame.

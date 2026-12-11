@@ -18,6 +18,7 @@ const _HexGrid = preload("res://scripts/path/hex_grid.gd")
 const _PathGen = preload("res://scripts/path/path_generator.gd")
 const _AuthoredTileModels = preload("res://scripts/world/authored_tile_models.gd")
 const _PatchLibrary = preload("res://scripts/world/patch_library.gd")
+const _RevealField = preload("res://scripts/world/reveal_field.gd")
 
 const SEEDS: Array[int] = [4242, 7]
 const WINDOW: int = 22
@@ -187,6 +188,39 @@ func test_04_footprints_are_whole_and_never_overlap() -> void:
 
 
 # --- 05: what is drawn is exactly what is reserved ------------------------------------------------
+
+# --- 06: the fog --------------------------------------------------------------------------------
+
+## A composition stands only on ground the player has MAPPED, and the rule is all-or-nothing on the
+## footprint. Per-hex would let a group hang its blocks over the unmapped slab or pop in piecemeal, and
+## — the reason this is a test and not a comment — the RESERVE is derived from the revealed area, so a
+## group drawn one hex into the fog is a group the rules never reserved.
+func test_06_a_composition_stands_only_on_mapped_ground() -> void:
+	for seed_val: int in SEEDS:
+		var f: Fixture = _fixture(seed_val)
+		var reveal: RevealField = _RevealField.new(_MapBalance.load_default())
+		reveal.refresh(f.pgen.path_hexes, [], f.pgen.path_hexes)
+		var anchors: Dictionary = {}
+		for h: Vector2i in f.hexes:
+			var kit: PatchKitData = f.dm.patch_anchor_at(h, f.grid, f.pgen, reveal)
+			if kit != null:
+				anchors[h] = kit
+		assert(not anchors.is_empty(),
+			"seed %d: the opening reveal must still leave room for fabric somewhere in the window" % seed_val)
+		for anchor: Vector2i in anchors.keys():
+			var kit2: PatchKitData = anchors[anchor] as PatchKitData
+			assert(reveal.is_revealed(anchor),
+				"seed %d: anchor %s stands in the fog" % [seed_val, str(anchor)])
+			for covered: Vector2i in _PatchLayout.footprint(anchor, kit2):
+				assert(reveal.is_revealed(covered),
+					"seed %d: the composition at %s covers %s, which is not mapped" % [
+						seed_val, str(anchor), str(covered)])
+		# With nothing mapped at all there is no fabric anywhere: the gate is the reveal, not a corner.
+		var dark: RevealField = _RevealField.new(_MapBalance.load_default())
+		for h2: Vector2i in f.hexes:
+			assert(f.dm.patch_anchor_at(h2, f.grid, f.pgen, dark) == null,
+				"seed %d: %s composed on ground nobody has mapped" % [seed_val, str(h2)])
+
 
 func test_05_reserved_hexes_and_suppressed_hexes_are_the_same_set() -> void:
 	for seed_val: int in SEEDS:

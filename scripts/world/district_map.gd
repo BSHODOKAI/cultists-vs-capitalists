@@ -102,6 +102,12 @@ var _anchor_cache: Dictionary = {}
 var _patch_anchor_cache: Dictionary = {}
 var _patch_candidate_cache: Dictionary = {}
 var _patch_reach: int = -1
+## WHICH reveal the patch memos were filled against: the field's instance and its revision. The answer
+## depends on how much of the map the player has explored, so a memo that outlived a reveal change — or
+## that was filled for a DIFFERENT field, as a test or a second view will do — would compose fabric in
+## the fog. Cheaper to compare two ints than to trust every caller to call `clear_patch_cache()`.
+var _patch_cache_reveal_id: int = 0
+var _patch_cache_reveal_revision: int = -1
 ## Hex -> the mutually-agreed crossing edge ([method seam_installation_direction]). Each answer costs two
 ## six-neighbour scans plus their biome lookups, and the seam channel, the palette and every crossing
 ## candidate all ask about the same hexes.
@@ -210,14 +216,18 @@ func biome_at(hex: Vector2i) -> BiomeData:
 
 
 ## The kit [param hex] anchors a composition for, or null when it anchors none.
-func patch_anchor_at(hex: Vector2i, grid: HexGrid = null, pgen: PathGenerator = null) -> PatchKitData:
+func patch_anchor_at(
+	hex: Vector2i, grid: HexGrid = null, pgen: PathGenerator = null, reveal: RevealField = null
+) -> PatchKitData:
 	if patches.is_empty():
 		return null
-	# Cached only when BOTH the terrain and the path were consulted: the answer depends on what stands
-	# on the ground and on how near the road runs, and a caller without them would store an answer the
-	# drawing path would then trust — which is how a block ends up standing over a road.
-	if grid == null or pgen == null:
-		return _PatchLayout.compute_anchor_kit(hex, self, grid, pgen)
+	# Cached only when the TERRAIN, the PATH and the REVEAL were all consulted. The answer depends on
+	# what stands on the ground, on how near the road runs, and on how much of it the player has mapped —
+	# and a caller missing any of the three would store an answer the drawing path would then trust,
+	# which is how a block ends up standing in the fog or across a road.
+	if grid == null or pgen == null or reveal == null:
+		return _PatchLayout.compute_anchor_kit(hex, self, grid, pgen, reveal)
+	_sync_patch_cache(reveal)
 	var cached: Variant = _patch_anchor_cache.get(hex)
 	if cached != null:
 		# `false` means "asked, and it anchors nothing" — the sentinel that lets a negative answer be
@@ -226,7 +236,7 @@ func patch_anchor_at(hex: Vector2i, grid: HexGrid = null, pgen: PathGenerator = 
 		if cached is PatchKitData:
 			return cached
 		return null
-	var kit: PatchKitData = _PatchLayout.compute_anchor_kit(hex, self, grid, pgen)
+	var kit: PatchKitData = _PatchLayout.compute_anchor_kit(hex, self, grid, pgen, reveal)
 	if _patch_anchor_cache.size() >= MAX_ID_CACHE_ENTRIES:
 		_patch_anchor_cache.clear()
 	# `false` is the "asked, and it anchors nothing" sentinel: a null would be indistinguishable from a
@@ -240,15 +250,18 @@ func patch_anchor_at(hex: Vector2i, grid: HexGrid = null, pgen: PathGenerator = 
 
 ## Whether [param hex] wants to anchor a composition on its own account — the cheap half of the test,
 ## which the rank scan runs on candidates.
-func patch_candidate_at(hex: Vector2i, grid: HexGrid = null, pgen: PathGenerator = null) -> bool:
+func patch_candidate_at(
+	hex: Vector2i, grid: HexGrid = null, pgen: PathGenerator = null, reveal: RevealField = null
+) -> bool:
 	if patches.is_empty():
 		return false
-	if grid == null or pgen == null:
-		return _PatchLayout.compute_candidate(hex, self, grid, pgen)
+	if grid == null or pgen == null or reveal == null:
+		return _PatchLayout.compute_candidate(hex, self, grid, pgen, reveal)
+	_sync_patch_cache(reveal)
 	var cached: Variant = _patch_candidate_cache.get(hex)
 	if cached != null:
 		return bool(cached)
-	var wants: bool = _PatchLayout.compute_candidate(hex, self, grid, pgen)
+	var wants: bool = _PatchLayout.compute_candidate(hex, self, grid, pgen, reveal)
 	if _patch_candidate_cache.size() >= MAX_ID_CACHE_ENTRIES:
 		_patch_candidate_cache.clear()
 	_patch_candidate_cache[hex] = wants
@@ -265,12 +278,27 @@ func max_patch_reach() -> int:
 	return _patch_reach
 
 
-## Drops the patch memos. Called when the PATH moves: "clear of the build band" is one of the anchor
-## tests, so a grown lane can dissolve a composition, and a memo that outlived that would keep drawing
-## blocks across a road.
+## Drops the patch memos. Called when the PATH or the REVEAL moves — both are part of the anchor test
+## ("clear of the build band", "mapped"), so a grown lane can dissolve a composition and newly revealed
+## ground can compose one, and a memo that outlived either would keep drawing the wrong fabric.
 func clear_patch_cache() -> void:
 	_patch_anchor_cache.clear()
 	_patch_candidate_cache.clear()
+	_patch_cache_reveal_id = 0
+	_patch_cache_reveal_revision = -1
+
+
+## Drops the patch memos when the caller's reveal is not the one they were filled against. The same
+## dependency `clear_patch_cache()` exists for, enforced here so it cannot be forgotten: a caller that
+## holds a *different* `RevealField` — a second view, a test, a replay — gets its own answers.
+func _sync_patch_cache(reveal: RevealField) -> void:
+	var id: int = reveal.get_instance_id()
+	if id == _patch_cache_reveal_id and reveal.revision() == _patch_cache_reveal_revision:
+		return
+	_patch_anchor_cache.clear()
+	_patch_candidate_cache.clear()
+	_patch_cache_reveal_id = id
+	_patch_cache_reveal_revision = reveal.revision()
 
 
 ## The archetype a CROSSING puts on [param hex] (`CompositionField`), or "" when no crossing runs

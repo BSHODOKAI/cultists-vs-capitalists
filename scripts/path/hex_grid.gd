@@ -426,6 +426,13 @@ func get_composition_hexes() -> Array[Vector2i]:
 	return out
 
 
+## Whether a district FABRIC composition stands on [param hex]. Asked by the renderer as well as the
+## rules: the hex keeps its GROUND (the same cleared-ground object a tower's hex draws) and loses its
+## building, which is what keeps a composition's floor identical to the floor around it.
+func is_composition_hex(hex: Vector2i) -> bool:
+	return _composition_hexes.has(hex)
+
+
 func is_reserved(hex: Vector2i) -> bool:
 	# Base footprint hexes answer True here too. Every guard in the project already consults
 	# is_reserved() -- path stepping, preview validation, tower placement, objective sites -- so

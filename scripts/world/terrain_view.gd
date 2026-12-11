@@ -399,7 +399,14 @@ static func resolve_archetype_for_hex(
 		return UNMAPPED_ARCHETYPE
 	if grid.is_blocked(hex):
 		return b.pick_unbuildable_variant(grid.run_seed, hex)
-	if grid.is_tower_occupied(hex):
+	# A hex the rules have given to a TOWER, or to a district FABRIC composition (`PatchLayout`), draws
+	# CLEARED GROUND: the building is gone and the ground it stood on is the district's own paving. For a
+	# composition this is the entire floor its blocks stand on, so it has to be the same object every
+	# other cleared hex draws — the first pass suppressed the ground with the building and left the group
+	# as the only bare continuous surface in the city, which read as a darker hole in the middle of it
+	# (user report: "the ground under the new hi-rise sections is black compared to the surrounding
+	# lighting"; the ground probe put it at 0.31 of the neighbouring ground).
+	if grid.is_tower_occupied(hex) or grid.is_composition_hex(hex):
 		return b.pick_street_lot_variant(grid.run_seed, hex)
 	# A CROSSING (CompositionField) is the organised version of the boundary, and it comes first: where
 	# a composition runs, it owns its stretch of the seam and the scattered seam props stand aside. The
@@ -721,19 +728,15 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 		if continuous and not is_unmapped:
 			ground_entries.append({"hex": h, "cue": 1.0 if in_zone else 0.0})
 
-		# DISTRICT FABRIC (`PatchLayout`, `ROADMAP.md` §17): where a composition stands, the per-hex tile
-		# is not drawn at all. The block is — after this loop, by the chunk that owns its anchor — and the
-		# GROUND still is, from the surface contributed just above. This is what removes the city tiles'
-		# baked hex rims from the map, which no colour setting could: the rims are in the tile art.
-		#
-		# Only while the continuous surface is on. With it off, a suppressed hex is a hex with no ground
-		# under it, and the per-hex renderer has nothing else to fill it with — a hole in the world.
+		# DISTRICT FABRIC (`PatchLayout`, `ROADMAP.md` §17): the chunk that owns a group's anchor draws
+		# its blocks; every hex the group stands on keeps its own GROUND. What that ground IS comes from
+		# `resolve_archetype_for_hex`, which answers "cleared ground" for a composition hex exactly as it
+		# does for a tower's hex — the renderer does not second-guess it here, and the first pass that did
+		# (suppressing the tile and the foundation together) is the hole the probe measured.
 		if continuous and district_map != null and not district_map.patches.is_empty():
-			var placed: Dictionary = _PatchLayout.placement_for(h, district_map, grid, pgen)
-			if not placed.is_empty():
-				if (placed["anchor"] as Vector2i) == h:
-					fabric_patches[h] = placed["kit"] as PatchKitData
-				continue
+			var placed: Dictionary = _PatchLayout.placement_for(h, district_map, grid, pgen, reveal)
+			if not placed.is_empty() and (placed["anchor"] as Vector2i) == h:
+				fabric_patches[h] = placed["kit"] as PatchKitData
 
 		var inst_col: Color = Color.WHITE
 		if is_unmapped:
@@ -777,15 +780,11 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 				var base_col: Color = Color.WHITE
 				if found_id == _BiomeTileModels.DISTRICT_GROUND_ARCHETYPE:
 					base_col = ground_jitter
-				# In CONTINUOUS mode a foundation pad sits on the one surface, so it has to take that
-				# surface's own off-band dimming. Without this a building's pad is the brightest thing in
-				# a dim field, and the only places the surface is actually VISIBLE — the ground a
-				# composition stands on — read as patches of dirt rather than as the same city floor
-				# (measured in `districts_v42_fabric_city_close`). In per-hex mode the dim stays off the
-				# pad: there each hex is its own island, and a dim island reads as a hole, which is the
-				# finding that moved the cue into the surface in the first place.
-				if continuous:
-					base_col *= inst_col
+				# NOT dimmed with the hex's outer/blocked tint. In continuous mode the pad stands on ONE
+				# surface at one value (see `ground_blend.gdshader`), and a pad that dimmed while that
+				# surface did not — the first pass dimmed the pad and left the surface bright, which is
+				# the same mismatch from the other side — makes the one place the surface is actually
+				# visible, a composition's own floor, read as a patch of dirt.
 				_append_bucket(buckets, hex_biome.id, found_id, in_zone, false, xform, base_col)
 			_append_bucket(buckets, hex_biome.id, archetype_id, in_zone, true, xform, Color.WHITE)
 			continue
@@ -988,6 +987,12 @@ func _continuous_ground_material(districts: Array[String]) -> ShaderMaterial:
 		return cached as ShaderMaterial
 	var mat := ShaderMaterial.new()
 	mat.shader = _GROUND_SHADER
+	# Set EXPLICITLY, never left to the shader's own default. That default once carried the off-band dim,
+	# and a value that lives only in a shader's uniform is a value two places can disagree about: the
+	# ground read black exactly where it could be seen (a composition's floor) while this code believed it
+	# was lit like its neighbours. 1.0 means one value from the Sanctum to the frontier; the build cue is
+	# the overlay's job.
+	mat.set_shader_parameter("outer_ground_value", 1.0)
 	var slots: Array[String] = ["a", "b", "c"]
 	for i: int in range(slots.size()):
 		# A chunk naming fewer districts binds the first one again: its weight is zero, so it draws

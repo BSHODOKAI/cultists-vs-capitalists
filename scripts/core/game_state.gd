@@ -549,9 +549,9 @@ func _refresh_fabric_reserves() -> void:
 	district_map.clear_patch_cache()
 	var reserved: Array[Vector2i] = []
 	for h: Vector2i in reveal_field.revealed_hexes():
-		if not district_map.patch_candidate_at(h, hex_grid, path_generator):
+		if not district_map.patch_candidate_at(h, hex_grid, path_generator, reveal_field):
 			continue
-		var kit: PatchKitData = district_map.patch_anchor_at(h, hex_grid, path_generator)
+		var kit: PatchKitData = district_map.patch_anchor_at(h, hex_grid, path_generator, reveal_field)
 		if kit != null:
 			reserved.append_array(_PatchLayout.footprint(h, kit))
 	hex_grid.set_composition_hexes(reserved)

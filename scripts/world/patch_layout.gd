@@ -12,11 +12,19 @@
 ## 1. **An anchor owns its footprint.** A composition is enumerated from ONE hex, so exactly one chunk
 ##    ever draws it; every other hex it covers resolves to "owned by that anchor" and draws no tile of
 ##    its own. Nothing is drawn twice and nothing is split across a chunk boundary.
-## 2. **A composition stands only where the rules never needed the ground.** Off the road, off the base,
-##    off rubble, and clear of the build band. That is what makes reserving its hexes free rather than a
-##    tax on the player: the ground it takes was never offered. A later growth that brings a lane within
-##    the band DISSOLVES the composition — its hexes go back to tiles and its reservation is released —
-##    which is the honest reading of a road being driven through an old block.
+## 2. **A composition stands only where the rules never needed the ground, and only where the player has
+##    mapped it.** Off the road, off the base, off rubble, clear of the build band — and every hex of it
+##    revealed. That is what makes reserving its hexes free rather than a tax on the player: the ground it
+##    takes was never offered. A later growth that brings a lane within the band DISSOLVES the composition
+##    — its hexes go back to tiles and its reservation is released — which is the honest reading of a road
+##    being driven through an old block.
+##
+##    The reveal rule is all-or-nothing on the FOOTPRINT, not per hex. A group is one object: drawn from
+##    one anchor, so a group half in the fog would either hang its blocks over the unmapped slab or pop in
+##    piecemeal. Requiring the whole footprint means the fog replaces the last slab hex with the finished
+##    block, exactly as it replaces a slab with a tile — and it keeps the one invariant that matters:
+##    every hex that is SUPPRESSED for a composition is also a hex that is RESERVED for it, because both
+##    sides ask this same question.
 class_name PatchLayout
 extends RefCounted
 
@@ -33,7 +41,8 @@ const ANCHOR_RANK_SALT: int = 7102
 ## no composition covers it. A caller that gets an anchor back draws the whole composition; a caller
 ## that gets `{}` draws the hex normally.
 static func placement_for(
-	hex: Vector2i, dm: DistrictMap, grid: HexGrid = null, pgen: PathGenerator = null
+	hex: Vector2i, dm: DistrictMap, grid: HexGrid = null, pgen: PathGenerator = null,
+	reveal: RevealField = null
 ) -> Dictionary:
 	if dm == null or dm.patches.is_empty():
 		return {}
@@ -43,7 +52,7 @@ static func placement_for(
 	var best_rank: int = 1 << 30
 	var best: Dictionary = {}
 	for anchor: Vector2i in _HexGrid.hex_disk(hex, reach):
-		var kit: PatchKitData = dm.patch_anchor_at(anchor, grid, pgen)
+		var kit: PatchKitData = dm.patch_anchor_at(anchor, grid, pgen, reveal)
 		if kit == null or not _covers(anchor, kit, hex):
 			continue
 		# Nearest anchor wins, and the rank test keeps two of them from ever being this close; the
@@ -91,27 +100,31 @@ static func _covers(anchor: Vector2i, kit: PatchKitData, hex: Vector2i) -> bool:
 ## memoises it — every coverage query weighs every anchor near a hex, and every anchor weighs every
 ## candidate near itself.
 static func compute_anchor_kit(
-	hex: Vector2i, dm: DistrictMap, grid: HexGrid = null, pgen: PathGenerator = null
+	hex: Vector2i, dm: DistrictMap, grid: HexGrid = null, pgen: PathGenerator = null,
+	reveal: RevealField = null
 ) -> PatchKitData:
 	var kits: Array = dm.patches.get(dm.district_id_at(hex), [])
 	for kit: PatchKitData in kits:
 		if BiomeData.hash_hex(dm.run_seed, hex, ANCHOR_SALT) % kit.spacing_hexes != 0:
 			continue
-		if not _footprint_is_clear(hex, kit, grid, pgen):
+		if not _footprint_is_clear(hex, kit, grid, pgen, reveal):
 			continue
-		if _outranks_neighbours(hex, kit, dm, grid, pgen):
+		if _outranks_neighbours(hex, kit, dm, grid, pgen, reveal):
 			return kit
 	return null
 
 
 ## Whether this hex WANTS a composition on its own account — the cheap half, split out so the rank test
 ## can run it on candidates without recursing, and memoised by the district map for the same reason.
-static func compute_candidate(hex: Vector2i, dm: DistrictMap, grid: HexGrid = null, pgen: PathGenerator = null) -> bool:
+static func compute_candidate(
+	hex: Vector2i, dm: DistrictMap, grid: HexGrid = null, pgen: PathGenerator = null,
+	reveal: RevealField = null
+) -> bool:
 	var kits: Array = dm.patches.get(dm.district_id_at(hex), [])
 	for kit: PatchKitData in kits:
 		if BiomeData.hash_hex(dm.run_seed, hex, ANCHOR_SALT) % kit.spacing_hexes != 0:
 			continue
-		if _footprint_is_clear(hex, kit, grid, pgen):
+		if _footprint_is_clear(hex, kit, grid, pgen, reveal):
 			return true
 	return false
 
@@ -121,9 +134,14 @@ static func compute_candidate(hex: Vector2i, dm: DistrictMap, grid: HexGrid = nu
 ## `build_zone_distance`, so "outside the zone" and `min_path_distance` agree exactly while the kit's
 ## margin is one past that distance — checked in `test_patch_layout`, so the two cannot drift silently.
 static func _footprint_is_clear(
-	anchor: Vector2i, kit: PatchKitData, grid: HexGrid, pgen: PathGenerator
+	anchor: Vector2i, kit: PatchKitData, grid: HexGrid, pgen: PathGenerator, reveal: RevealField
 ) -> bool:
 	for h: Vector2i in footprint(anchor, kit):
+		# UNMAPPED GROUND IS NOT GROUND YET. A composition is enumerated hex by hex as chunks build, so
+		# without this a block stands in the fog with no slab under it — and the reserve, which is
+		# derived from the REVEALED area, would not know it was there. See the class comment.
+		if reveal != null and not reveal.is_revealed(h):
+			return false
 		if grid != null:
 			if grid.is_blocked(h) or grid.is_path_hex(h) or grid.is_base_hex(h):
 				return false
@@ -136,12 +154,13 @@ static func _footprint_is_clear(
 ## plus a gap: kits this close would put their blocks through each other, and the order is total, so
 ## exactly one survives and no chunk order can change which.
 static func _outranks_neighbours(
-	hex: Vector2i, kit: PatchKitData, dm: DistrictMap, grid: HexGrid, pgen: PathGenerator
+	hex: Vector2i, kit: PatchKitData, dm: DistrictMap, grid: HexGrid, pgen: PathGenerator,
+	reveal: RevealField
 ) -> bool:
 	for c: Vector2i in _HexGrid.hex_disk(hex, maxi(2 * kit.reach_hexes() + 1, 1)):
 		if c == hex:
 			continue
-		if not dm.patch_candidate_at(c, grid, pgen):
+		if not dm.patch_candidate_at(c, grid, pgen, reveal):
 			continue
 		if _outranks(dm.run_seed, c, hex):
 			return false
