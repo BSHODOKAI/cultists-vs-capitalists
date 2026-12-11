@@ -716,7 +716,12 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 		var rot_steps: int = 0 if is_path else hex_biome.pick_orientation_steps(grid.run_seed, h)
 		var yaw_rad: float = float(rot_steps) * (PI / 3.0)
 		if archetype_id.begins_with("seam_") and district_map != null:
-			var dir: Vector2i = district_map.seam_installation_direction(h)
+			# The CORRIDOR's axis, not this hex's own nearest boundary edge: one crossing, one bearing,
+			# so a run of pieces faces along the line they are laid out on and the canal lines up with
+			# the gate it leads to. A hex that no corridor owns falls back to its own boundary edge.
+			var dir: Vector2i = district_map.composition_axis_at(h, grid)
+			if dir == Vector2i.ZERO:
+				dir = district_map.seam_installation_direction(h)
 			if dir != Vector2i.ZERO:
 				var across: Vector3 = _HexMath.hex_to_world(dir, 0.0)
 				yaw_rad = atan2(across.x, across.z)
@@ -825,6 +830,11 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 			mesh = _BiomeTileModels.get_tile_mesh(bucket_biome, arch_id, in_z)
 			if (arch_id == "road_tile" or arch_id == "block_foundation" \
 					or arch_id == "street_foundation") and _foundation_material != null:
+				# ... but the paving itself is the DISTRICT'S surface wherever it names one. A single
+				# material built from the city's paving laid a grey pad under every basin tile, and on
+				# white chalk that pad reads as a dark hexagon of grid: the tile's own footprint, drawn.
+				# A district with no surface of its own IS the city, which is why the fallback is this
+				# material and not a third one.
 				# Paved ground: the authored tiles' plaza base, and the path hex's pavement (the
 				# sidewalk the carriageway is cut into -- PathView lays the tarmac on top). Both are
 				# painted with the triplanar paving. Their vertex colours are TINTS near white, never
@@ -832,7 +842,8 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 				# `street_foundation` carries the build-zone cue in those tints, so buildable ground
 				# still reads as buildable. NOTE: those tints are the URBAN palette's — see the
 				# per-biome build cue in MapBalanceData's roadmap note.
-				mat = _foundation_material
+				var district_ground: StandardMaterial3D = _ground_surface_material(bucket_biome)
+				mat = district_ground if district_ground != null else _foundation_material
 			elif _is_district_ground_archetype(arch_id):
 				# A DISTRICT's own ground: its surface texture in place of the city's paving (or of a
 				# bare vertex colour), with the district palette still arriving as the vertex tint.
@@ -845,6 +856,14 @@ func _build_or_update_chunk(chunk_coord: Vector2i, grid: HexGrid, pgen: PathGene
 		# archetype+zone name, and Godot would silently rename one of them.
 		mmi.name = "%s_%s" % [biome_id, "authored_%s" % arch_id if is_auth else "%s_%s" % [arch_id, "zone" if in_z else "outer"]]
 		mmi.material_override = mat
+		# FLAT GROUND DOES NOT CAST (see GROUND_DRESSING_MAX_HEIGHT): the authored tiles are measured,
+		# because their mesh is already fitted to final size; the procedural ones are judged by name,
+		# because a procedural prism's bounds include the depth it is sunk by.
+		var casts_shadow: bool = (mesh.get_aabb()).size.y > GROUND_DRESSING_MAX_HEIGHT
+		if not is_auth:
+			casts_shadow = not _is_ground_dressing(arch_id)
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if casts_shadow \
+				else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -899,6 +918,27 @@ func _append_bucket(
 ## True for the archetypes painted with a DISTRICT's own ground surface: its ground, and the pads it
 ## draws under the player's own towers. Both are the district's ground; the city's equivalents are
 ## authored (paving, lots) and take the paving material instead.
+## Ground dressing this tall or shorter does not CAST a shadow. A plate a few centimetres thick still
+## throws a full hexagon of shadow onto the ground beside it, and over the basin's chalk that shadow
+## reads as a black hex that is not there — the "random darkened hexes" a player reports. It still
+## RECEIVES shadows: the buildings standing on it must keep grounding it.
+const GROUND_DRESSING_MAX_HEIGHT: float = 0.30
+
+
+## Whether a PROCEDURAL ground tile is dressing rather than a building, by name.
+##
+## Authored tiles are measured instead (their mesh is fitted to final size before it is handed over), so
+## this covers only the procedural ones — whose prisms carry their sunk depth in the same bounds and
+## would otherwise measure as thick.
+static func _is_ground_dressing(archetype_id: String) -> bool:
+	if archetype_id == UNMAPPED_ARCHETYPE or archetype_id == "road_tile" \
+			or archetype_id == "block_foundation" or archetype_id == "street_foundation":
+		return true
+	if archetype_id.begins_with("pad_") or archetype_id.begins_with("street_lot"):
+		return true
+	return _is_district_ground_archetype(archetype_id)
+
+
 static func _is_district_ground_archetype(archetype_id: String) -> bool:
 	if archetype_id == _BiomeTileModels.DISTRICT_GROUND_ARCHETYPE:
 		return true

@@ -87,6 +87,9 @@ var _id_cache: Dictionary = {}
 ## chunk build asks about the same hex several times; the crossing's answer is a pure function of the
 ## seed and the district field, so it can be memoised exactly like the id itself.
 var _composition_cache: Dictionary = {}
+## The corridor's axis per hex, memoised beside the archetype: the bearing every piece of one crossing
+## shares, asked once per instance while a chunk is built.
+var _composition_axis_cache: Dictionary = {}
 ## Hex -> whether it wants to anchor a crossing, and hex -> the axis it actually anchors. Both are pure
 ## functions of the seed, the field and the terrain, and both are asked MANY times: a crossing query
 ## weighs every anchor candidate near a hex, and every candidate weighs every candidate near ITSELF to
@@ -164,6 +167,7 @@ func set_core_anchors(hexes: Array[Vector2i]) -> void:
 	_core_cells.clear()
 	_id_cache.clear()
 	_composition_cache.clear()   # crossings are placed relative to the districts, which just moved
+	_composition_axis_cache.clear()
 	_candidate_cache.clear()
 	_anchor_cache.clear()
 	_installation_cache.clear()
@@ -307,6 +311,25 @@ func _sync_patch_cache(reveal: RevealField) -> void:
 ## Memoised like [method district_id_at], and for the same reason: a chunk build resolves the same hex
 ## more than once. The gate order matters here — most pairs ship no composition at all, so the common
 ## case has to cost one dictionary test and stop, never a band walk. [param grid] is the terrain the
+## The axis of the crossing that owns [param hex] — the bearing all of its pieces are turned to — or
+## [constant Vector2i.ZERO]. Memoised on the same terms as the archetype below, and for the same reason:
+## it is asked once per drawn instance, and a corridor that cannot agree on its own axis draws its canal
+## and its gate facing different ways.
+func composition_axis_at(hex: Vector2i, grid: HexGrid = null) -> Vector2i:
+	if compositions.is_empty():
+		return Vector2i.ZERO
+	if grid == null:
+		return _CompositionField.axis_at(hex, self, null)
+	var cached: Variant = _composition_axis_cache.get(hex)
+	if cached != null:
+		return cached as Vector2i
+	var axis: Vector2i = _CompositionField.axis_at(hex, self, grid)
+	if _composition_axis_cache.size() >= MAX_ID_CACHE_ENTRIES:
+		_composition_axis_cache.clear()
+	_composition_axis_cache[hex] = axis
+	return axis
+
+
 ## crossing has to fit around (it will not run through rubble, a road or the base), and is a pure
 ## function of the seed, so the memo cannot hold an answer the field would not give again.
 func composition_archetype_at(hex: Vector2i, grid: HexGrid = null) -> String:

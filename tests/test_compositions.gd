@@ -54,6 +54,10 @@ func _composition_wearing(comps: Dictionary, district_id: String, worn: String) 
 		var c: CompositionData = comps[key] as CompositionData
 		if c.archetype_for(district_id) == worn:
 			return c
+		# The GATE stands on a first-district hex too, one inside the run, so it is declared for that
+		# district without being the piece that district wears everywhere.
+		if district_id == c.first_id() and c.gate_archetype == worn:
+			return c
 	return null
 
 
@@ -99,6 +103,16 @@ func test_01_the_shipped_catalogue_is_complete() -> void:
 		assert(_AuthoredTileModels.is_authored_for_biome(c.second_archetype, c.second_id()),
 			"%s is not authored for %s, its own district" % [c.second_archetype, c.second_id()])
 		assert(c.reach_hexes() >= 1, "a crossing that does not reach across the boundary is not one")
+		if not c.gate_archetype.is_empty():
+			assert(_AuthoredTileModels.has_authored(c.gate_archetype),
+				"composition %s names an unregistered gate: %s" % [String(key), c.gate_archetype])
+			assert(_AuthoredTileModels.is_authored_for_biome(c.gate_archetype, c.first_id()),
+				"%s is not authored for %s, the district whose hex it stands on" % [c.gate_archetype, c.first_id()])
+		# A run of one piece is a run of ONE piece. Two hexes of the same model laid end to end read as a
+		# mistake — two spillway gates side by side — so a corridor longer than one hex must name a gate.
+		assert(c.first_hexes <= 1 or not c.gate_archetype.is_empty(),
+			"%s lays %d hexes of '%s' along its run with no gate_archetype: the two stand side by side"
+				% [String(key), c.first_hexes, c.first_archetype])
 
 
 ## The same property the district field itself keeps: same seed, fresh instance, different visit order,
@@ -166,7 +180,11 @@ func test_04_corridors_are_whole_lines() -> void:
 			var axis: Vector2i = info["axis"] as Vector2i
 			for k: int in range(-(comp.first_hexes - 1), comp.second_hexes + 1):
 				var h: Vector2i = anchor + axis * k
+				# Mirrors `CompositionField._resolve`, the GATE rule included: this test's whole point is
+				# that the resolver's answer for a corridor is the one the data declares, hex by hex.
 				var expected: String = comp.second_archetype if k > 0 else comp.first_archetype
+				if k == -1 and not comp.gate_archetype.is_empty():
+					expected = comp.gate_archetype
 				assert(crossings.has(h),
 					"seed %d: the corridor at %s is missing its hex %s (offset %d)"
 						% [run_seed, str(anchor), str(h), k])
@@ -286,3 +304,33 @@ func test_09_a_crossing_hex_keeps_its_own_district_palette() -> void:
 					% [run_seed, str(h), drawn.id if drawn != null else "null", dm.district_id_at(h)])
 			checked += 1
 	assert(checked > 0, "no crossing hex was checked on any seed")
+
+
+## Two identical pieces standing next to each other read as a mistake, not as a canal. The gate exists
+## for this: it stands one hex inside the run, so a corridor reads gate -> canal mouth -> the other
+## district's piece instead of the same model twice in a line.
+##
+## Checked on real placements across seeds, not on the data alone: the rule is about ADJACENT hexes, and
+## only a walked corridor knows which hexes those are.
+func test_10_no_two_neighbours_wear_the_same_piece() -> void:
+	var comps: Dictionary = _CompositionLibrary.load_compositions()
+	var checked: int = 0
+	for run_seed: int in SEEDS:
+		var dm: DistrictMap = _map(run_seed)
+		var grid: HexGrid = _HexGrid.new(run_seed)
+		var crossings: Dictionary = _crossings(dm, grid)
+		var anchors: Dictionary = _anchors(dm, comps, crossings)
+		for anchor: Vector2i in anchors.keys():
+			var info: Dictionary = anchors[anchor]
+			var comp: CompositionData = info["composition"] as CompositionData
+			var axis: Vector2i = info["axis"] as Vector2i
+			var previous: String = ""
+			for k: int in range(-(comp.first_hexes - 1), comp.second_hexes + 1):
+				var worn: String = String(crossings.get(anchor + axis * k, ""))
+				if not worn.is_empty():
+					assert(worn != previous,
+						"seed %d: the corridor at %s wears '%s' on two hexes in a row (offset %d)"
+							% [run_seed, str(anchor), worn, k])
+				previous = worn
+				checked += 1
+	assert(checked > 0, "no corridor hex was checked on any seed")

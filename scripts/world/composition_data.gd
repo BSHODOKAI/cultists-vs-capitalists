@@ -20,6 +20,16 @@ extends Resource
 ## own length to another candidate lose to it (`CompositionField` ranks them), so this is a density, not
 ## a stride.
 @export_range(1, 40) var spacing_hexes: int = 6
+## The piece that stands INSIDE the run, one hex before the boundary hex — a gate, a lock, a headwall —
+## or "" for a corridor that is only ever one piece per district.
+##
+## A run of one piece is a run of ONE piece: with `first_hexes` above 1 the corridor would otherwise lay
+## the same model on two hexes in a row, and two spillway gates side by side read as a mistake rather
+## than as a canal. The gate is owned by the FIRST district — it stands on one of its hexes — so it must
+## be authored for `first_id()`, like any other piece on that side. It does not take the boundary hex:
+## the hex that meets the other district stays the run piece, so the corridor reads gate -> canal mouth
+## -> the other district's piece, in one line.
+@export var gate_archetype: String = ""
 ## How many hexes of the FIRST district the corridor covers, the boundary hex included.
 @export_range(1, 4) var first_hexes: int = 2
 ## How many hexes of the SECOND district it reaches across the boundary.
@@ -68,6 +78,8 @@ func is_valid() -> bool:
 		return false   # the pair must be in sorted order; the corridor's enumeration depends on it
 	if first_archetype.is_empty() or second_archetype.is_empty():
 		return false
+	if not gate_archetype.is_empty() and gate_archetype == first_archetype:
+		return false   # a gate that IS the run piece is not a gate
 	if first_hexes < 1 or second_hexes < 1 or spacing_hexes < 1:
 		return false
 	return true

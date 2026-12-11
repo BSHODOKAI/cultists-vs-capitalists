@@ -46,12 +46,30 @@ static func max_reach(compositions: Dictionary) -> int:
 ## boundary to hold one, costs a lookup or two and stops. `DistrictMap.composition_archetype_at` memoises
 ## the rest.
 static func archetype_at(hex: Vector2i, dm: DistrictMap, grid: HexGrid = null) -> String:
+	return String(_resolve(hex, dm, grid).get("archetype", ""))
+
+
+## The axis of the corridor that owns [param hex], or [constant Vector2i.ZERO] when none does.
+##
+## One corridor, one axis, for every hex of it. A piece that took its bearing from its OWN nearest
+## boundary edge could take a different one from the piece beside it, and then the canal and the gate it
+## leads to face different ways — which is exactly what a crossing must not do.
+static func axis_at(hex: Vector2i, dm: DistrictMap, grid: HexGrid = null) -> Vector2i:
+	return _resolve(hex, dm, grid).get("axis", Vector2i.ZERO) as Vector2i
+
+
+## The corridor that owns [param hex], as `{ "archetype": String, "axis": Vector2i }`, or `{}`.
+##
+## Called per hex while a chunk is built, so it is gated hard: no compositions, or ground too far from a
+## boundary to hold one, costs a lookup or two and stops. `DistrictMap` memoises the rest.
+static func _resolve(hex: Vector2i, dm: DistrictMap, grid: HexGrid = null) -> Dictionary:
 	if dm == null or dm.compositions.is_empty() or dm.pool.is_empty():
-		return ""
+		return {}
 	var reach: int = max_reach(dm.compositions)
 	if not dm.is_within_band(hex, dm.balance.seam_band_hexes + reach):
-		return ""
+		return {}
 	var best: String = ""
+	var best_axis: Vector2i = Vector2i.ZERO
 	var best_rank: int = 1 << 30
 	for anchor: Vector2i in _HexGrid.hex_disk(hex, reach):
 		var axis: Vector2i = dm.crossing_anchor_axis(anchor, grid)
@@ -68,8 +86,17 @@ static func archetype_at(hex: Vector2i, dm: DistrictMap, grid: HexGrid = null) -
 		var rank: int = absi(k)
 		if rank < best_rank:
 			best_rank = rank
-			best = comp.second_archetype if k > 0 else comp.first_archetype
-	return best
+			if k == -1 and not comp.gate_archetype.is_empty():
+				# The GATE stands one hex inside the run, never on the boundary hex: the hex meeting the
+				# other district keeps the run piece, which is what makes the corridor reach across.
+				# Without it a run of 2 lays one model twice in a row.
+				best = comp.gate_archetype
+			else:
+				best = comp.second_archetype if k > 0 else comp.first_archetype
+			best_axis = axis
+	if best.is_empty():
+		return {}
+	return {"archetype": best, "axis": best_axis}
 
 
 ## The axis a crossing runs along when [param hex] is its anchor — the direction across the boundary,

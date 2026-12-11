@@ -452,6 +452,21 @@ const TILES: Dictionary = {
 		"albedo_tint": Color(0.90, 0.90, 0.88),
 		"foundation": "district_ground",
 	},
+	# The crossing's GATE, and the same pump gantry the works cluster uses (`basin_gantry_block`): one GLB
+	# registered twice says honestly what it is in each place — a works block among other blocks, and here
+	# the gate that straddles the canal one hex inside the seam. It exists so a two-hex run has two
+	# DIFFERENT pieces on it; two copies of the canal read as a spillway built twice.
+	"seam_basin_gate": {
+		"glb": "res://assets/generated/models/tile_basin_pump_gantry.glb",
+		"albedo": "res://assets/generated/models/tile_basin_pump_gantry_texture_20250901.png",
+		"normal": "res://assets/generated/models/tile_basin_pump_gantry_normal.png",
+		"orm": "res://assets/generated/models/tile_basin_pump_gantry_orm.png",
+		"biome": "cooling_basin",
+		"target_height": 0.95,
+		"yaw": PI * 0.5,
+		"albedo_tint": Color(0.92, 0.92, 0.90),
+		"foundation": "district_ground",
+	},
 	"seam_belt_salvage_stack": {
 		"glb": "res://assets/generated/models/tile_seam_belt_salvage_stack.glb",
 		"albedo": "res://assets/generated/models/tile_seam_belt_salvage_stack_texture_20250901.png",

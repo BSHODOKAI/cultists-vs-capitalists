@@ -10,4 +10,5 @@ first_hexes = 2
 second_hexes = 1
 first_archetype = "seam_basin_intake_canal"
 second_archetype = "seam_city_storm_drain"
+gate_archetype = "seam_basin_gate"
 junction_margin_hexes = 2
