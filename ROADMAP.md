@@ -659,3 +659,86 @@ NOT fixed, and the next lever: **the city's own tiles are objects with their bas
 block still ends at a hex edge. Thinning those toward a boundary (a district composition) is the piece
 that follows. Also untouched: the Belt and Greenbelt crossings, reveal-order rebuilds, and the art skill —
 which still describes a one-hex tile, and should now describe a surface, a prop, or a composition.
+
+**Since §17 landed (2026-12), all of it shipped:**
+
+- The continuous ground is the **shipped default** (`MapBalanceData.continuous_ground = true`). It cost a
+  pan regression on the way — the crossing query on the hot path took 100 FPS down to 50 (p1) with
+  `BiomeData.hash_hex` at 11,774 calls/frame — fixed by memoising the crossing/seam queries, which the
+  §16 recipe confirms at 100 FPS again.
+- **Crossings** (`CompositionData` / `CompositionField`): a boundary's organised form — a canal, an anchor
+  and a city drain on ONE axis, each piece standing on its own district's ground. A crossing is a LINE,
+  not a hex: it is enumerated from the pair's first district and its anchors are ranked over the range
+  where two corridors would otherwise touch.
+- **District fabric** (`PatchKitData` / `PatchLayout`): a composition is a GROUP of blocks placed by a kit
+  at authored offsets and rotations from one anchor hex, drawn by the chunk that owns the anchor. It
+  composes, so it does not use the hex grid either — a block is authored to a FOOTPRINT
+  (`fit_into_patch`), crosses hex edges, and carries no pad. Two kits ship (a three-block hero row and a
+  four-block mixed row built from the district tiles' own GLBs registered a second time as blocks).
+- **The reserved channel** (`HexGrid._composition_hexes` folded into `is_reserved`) is doctrine, not a
+  detail: every guard in the project already consults that one function, so a composition is off-limits to
+  paths, previews, towers and objective sites at once, and a guard added later cannot forget about it.
+
+**Two lessons worth the ink, both reported from play and both caused by the first pass being "simplest":**
+
+- A composition ignored the **reveal**, so a block could stand in unexplored ground — and the reserve,
+  derived from the revealed area, never knew it was there. The gate is now part of the anchor test,
+  all-or-nothing on the footprint. With it came a second hole: the memos were keyed on the hex alone, so a
+  different `RevealField` inherited the first one's answers; they now carry (field, revision) and drop
+  themselves.
+- A composition suppressed its tile **and its ground**, which made it the only hex in the city showing bare
+  continuous surface — and in the city that surface is hidden under every other hex's own paving, so
+  nothing had ever shown how it reads beside them. It read as a hole (measured with a new harness ground
+  probe: **0.121** luminance against **0.441** beside it). A composition hex now draws CLEARED GROUND —
+  the same object a tower's hex draws, from the district's own vocabulary — and the floor matches
+  (**0.379**).
+
+---
+
+## 18. The Visible Grid: what still draws it, and the plan to stop
+
+**Verdict.** Not done, and it is the last thing standing between the map and §17's promise. The grid is
+still *visible* in four ways, and only one of them is the ground surface — which is why §17's fix did not
+already remove it:
+
+1. **Every authored tile is a HEXAGON, in its art.** The district tiles, the skyscrapers, the basin's kit,
+   the street lots and the seam props were all drawn as one hex with a rim, so the shape is in the GLB and
+   its texture; no shading, tint or value change can reach it. Worse than the silhouette is the **shadow**:
+   a hex prism casts a hexagon, so from the air a tiled district is a lattice of hexagonal shadows even
+   where the ground beneath it is continuous. This is the dominant source.
+2. **The procedural pads are hex prisms with a raised kerb ring** (`BiomeTileModels` foundations and
+   `district_ground`): the ground each object stands on is six-sided by construction.
+3. **The cleared-ground vocabulary is hex-fitted too** — the street lots and the basin's pads, and
+   therefore the floor under a tower's hex and under a composition. This one is a *deliberate* trade from
+   the fabric slice: a matching floor bought with a hex shape.
+4. **The unmapped frontier slab** is one tile per hex, by construction — the largest single grid pattern
+   on screen.
+
+**The plan, in the order it pays:**
+
+- **(a) No authored entry is a hexagon.** A district's built mass comes from compositions
+  (footprint-authored blocks); what is left per hex is GROUND, and ground is the continuous surface.
+  Already started: `city_block` and the three `*_block` patch entries are the first footprint-authored
+  assets, and the art skill's taxonomy (§17's last line) is the tool.
+- **(b) The cleared-ground vocabulary becomes footprint-authored** — a lot or a pad authored to a WIDTH so
+  a plate can cross hex edges exactly as a block does. That kills (3) and most of (2) in one asset pass.
+- **(c) The frontier slab joins the continuous surface**, with an unexplored look (dark, flat, no per-hex
+  tile). The reveal boundary then reads as an edge in the ground rather than as a grid, and the field
+  already computes that boundary — this is mostly deleting a special case.
+- **(d) Shadows follow (a)-(c) for free**, because they are geometry.
+
+**Why it is BACKLOGGED rather than next.** While the rules are still moving, the grid lines are
+*informative*: they are how a player finds the legal ground before the build overlay is the habit. It is a
+presentation pass for late polish, and it wants doing as ONE pass — half-removed, the map reads as two
+different games stitched together.
+
+**Trigger to start it:** the district fabric is present in every shipped district (§16's remaining kits),
+and the build overlay has been playtested as the sole legal-ground cue.
+
+**Acceptance (the same test the fabric slice uses, restated as the end state):** overlay OFF, a viewer
+cannot count hexes from the ground, the silhouettes, or the shadows; overlay ON in build mode, every legal
+hex is unmistakable.
+
+**Where it stands right now (measured on `districts_v43`):** the city **passes** at play zoom — no
+countable lattice in its fabric or its ground — while the **basin still fails** on its own tile kit and the
+**frontier fails by decision**. Those two are the arms this pass is for.

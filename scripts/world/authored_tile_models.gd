@@ -122,6 +122,36 @@ const TILES: Dictionary = {
 		"target_width": 1.95,
 		"yaw": PI * 0.25,
 	},
+	"basin_gantry_block": {
+		"glb": "res://assets/generated/models/tile_basin_pump_gantry.glb",
+		"albedo": "res://assets/generated/models/tile_basin_pump_gantry_texture_20250901.png",
+		"normal": "res://assets/generated/models/tile_basin_pump_gantry_normal.png",
+		"orm": "res://assets/generated/models/tile_basin_pump_gantry_orm.png",
+		"biome": "cooling_basin",
+		# The tall element of the basin's works cluster: ~1.7 at 1.9 wide, where its tile dressing is 1.15.
+		"target_width": 1.9,
+		"yaw": PI * 0.5,
+	},
+	"basin_works_block": {
+		"glb": "res://assets/generated/models/tile_basin_cooling_works.glb",
+		"albedo": "res://assets/generated/models/tile_basin_cooling_works_texture_20250901.png",
+		"normal": "res://assets/generated/models/tile_basin_cooling_works_normal.png",
+		"orm": "res://assets/generated/models/tile_basin_cooling_works_orm.png",
+		"biome": "cooling_basin",
+		"target_width": 2.4,
+		"yaw": PI * 0.25,
+	},
+	"basin_pan_block": {
+		"glb": "res://assets/generated/models/tile_basin_salt_plates.glb",
+		"albedo": "res://assets/generated/models/tile_basin_salt_plates_texture_20250901.png",
+		"normal": "res://assets/generated/models/tile_basin_salt_plates_normal.png",
+		"orm": "res://assets/generated/models/tile_basin_salt_plates_orm.png",
+		"biome": "cooling_basin",
+		# The WIDEST block of the basin kit (2.6), and therefore the number `basin_works_kit.block_width`
+		# has to name. Fitted by width it is only ~0.7 tall: the evaporating pan the works stand in.
+		"target_width": 2.6,
+		"yaw": 0.0,
+	},
 	"commercial_district": {
 		"glb": "res://assets/generated/models/tile_commercial_district.glb",
 		"albedo": "res://assets/generated/models/tile_commercial_district_texture_20250901.png",

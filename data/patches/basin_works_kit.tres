@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="PatchKitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/patch_kit_data.gd" id="1_patchkit"]
+
+[resource]
+script = ExtResource("1_patchkit")
+biome = "cooling_basin"
+block_archetype = "basin_works_block"
+block_width = 2.6
+block_offsets = PackedVector3Array(0, 0, 0, 2.2, 0, 0.9, 0.8, 0, 2.1)
+block_yaws = PackedFloat32Array(0.4, -0.35, 0.75)
+block_archetypes = PackedStringArray("basin_pan_block", "basin_works_block", "basin_gantry_block")
+spacing_hexes = 3
+min_path_distance = 3

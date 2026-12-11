@@ -62,8 +62,13 @@ const PROBE_OFFSET: float = 0.78
 
 ## Where the nearest composition the LAYOUT composed stands, and how many it found. Nothing here is
 ## hand-placed any more: the fabric shots frame what the real system composed, at the anchor it chose.
+## The district whose fabric the shots frame when it has one. The basin is the newest kit and the district
+## whose OWN tiles still fail the count-the-hexes test (`ROADMAP.md` §18), so its work is the one worth
+## looking at; anything else falls back to the nearest composition of any district.
+const PATCH_PREFERRED_DISTRICT: String = "cooling_basin"
 var _patch_anchor_hex: Vector2i = Vector2i.ZERO
 var _patch_kit: PatchKitData = null
+var _patch_district: String = ""
 var _patch_focus: Vector3 = Vector3.ZERO
 var _patch_placed: int = 0
 
@@ -268,8 +273,8 @@ func _ready() -> void:
 	# The district FABRIC with the per-hex renderer: the same anchor the continuous pair below frames, so
 	# the two shots are a controlled A/B of the renderer and of nothing else.
 	if _patch_placed > 0:
-		await _shoot(cam, "fabric_legacy_close", _patch_focus, 8.0, 16.0)
-		await _shoot(cam, "fabric_legacy_mid", _patch_focus, 20.0, 32.0)
+		await _shoot(cam, "fabric_%s_legacy_close" % _patch_district, _patch_focus, 8.0, 16.0)
+		await _shoot(cam, "fabric_%s_legacy_mid" % _patch_district, _patch_focus, 20.0, 32.0)
 	# The frontier: mapped ground, then the unmapped slab, with the road's end in frame.
 	await _shoot(cam, "frontier", _HexMath.hex_to_world(spawn_end, 0.0), 24.0, 38.0)
 	# The whole territory, so the place sizes can be judged against each other.
@@ -314,10 +319,10 @@ func _ready() -> void:
 	if _patch_placed > 0:
 		# The acceptance pair, first arm: overlay OFF, the city read as a city. If a viewer can count
 		# hexes from the ground and the silhouettes here, the overhaul has not done its job.
-		await _shoot(cam, "fabric_city_close", _patch_focus, 8.0, 16.0)
-		await _shoot(cam, "fabric_city_mid", _patch_focus, 20.0, 32.0)
+		await _shoot(cam, "fabric_%s_close" % _patch_district, _patch_focus, 8.0, 16.0)
+		await _shoot(cam, "fabric_%s_mid" % _patch_district, _patch_focus, 20.0, 32.0)
 		_probe_ground(cam, dm, grid, pgen, reveal, _patch_anchor_hex, _patch_kit)
-		await _shoot(cam, "fabric_city_playzoom", _patch_focus, 30.0, 44.0)
+		await _shoot(cam, "fabric_%s_playzoom" % _patch_district, _patch_focus, 30.0, 44.0)
 	terrain.call("set_continuous_ground", false)
 	terrain.call("build_all_pending_chunks")
 
@@ -350,7 +355,7 @@ func _ready() -> void:
 		if td_f != null and ts_f != null:
 			var val_f: Dictionary = gs.call("validate_placement", _patch_anchor_hex, td_f) as Dictionary
 			overlay.call("update_hover", _patch_anchor_hex, true, td_f, val_f, null, ts_f)
-			await _shoot(cam, "fabric_city_buildmode", _patch_focus, 20.0, 32.0)
+			await _shoot(cam, "fabric_%s_buildmode" % _patch_district, _patch_focus, 20.0, 32.0)
 
 	# The SEIZURE, as the player meets it: the state flip runs through the real capture path and the
 	# real signal chain, and the real TelegraphLayer draws the banner over the ground it describes.
@@ -601,10 +606,18 @@ func _report_fabric(
 		return
 	anchors.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		return _HexGrid.hex_distance(a, near) < _HexGrid.hex_distance(b, near))
-	_patch_anchor_hex = anchors[0]
+	var chosen: Vector2i = anchors[0]
+	for a2: Vector2i in anchors:
+		if dm.district_id_at(a2) == PATCH_PREFERRED_DISTRICT:
+			chosen = a2
+			break
+	_patch_anchor_hex = chosen
+	_patch_district = dm.district_id_at(chosen)
 	_patch_kit = dm.patch_anchor_at(_patch_anchor_hex, grid, pgen, reveal)
 	_patch_focus = _HexMath.hex_to_world(_patch_anchor_hex, 0.0)
 	_patch_placed = anchors.size()
+	print("[%s] framing the fabric in %s at %s (%d composition(s) in range)" % [
+		BUILD_TAG, _patch_district, str(_patch_anchor_hex), anchors.size()])
 
 
 ## Ground probes. The eye is the gate for a look, but "the floor under a composition reads darker than
@@ -626,23 +639,34 @@ func _probe_ground(
 	var claimed: Dictionary = {}
 	for h: Vector2i in fp:
 		claimed[h] = true
+	# The composition's FLOOR is the ground it stands on that no block covers. It is not "the footprint's
+	# outer ring": `reach_hexes()` counts the coverage slack as well as the blocks, so the outer ring can
+	# be a ring of nothing at all (which is exactly what this probe measured when it first tried that).
 	var fabric: Array[Vector2i] = []
-	var outer: int = kit.reach_hexes()
+	var anchor_w: Vector3 = _HexMath.hex_to_world(anchor, 0.0)
 	for h2: Vector2i in fp:
-		if _HexGrid.hex_distance(h2, anchor) >= outer:
+		var hw: Vector3 = _HexMath.hex_to_world(h2, 0.0)
+		var bare: bool = true
+		for i: int in range(kit.block_count()):
+			var bc: Vector3 = anchor_w + kit.block_offsets[i]
+			if Vector2(hw.x - bc.x, hw.z - bc.z).length() <= kit.block_width * 0.5 + 0.9:
+				bare = false
+				break
+		if bare:
 			fabric.append(h2)
 	var pads: Array[Vector2i] = []
-	for d: Vector2i in _HexGrid.hex_disk(anchor, outer + 3):
+	for d: Vector2i in _HexGrid.hex_disk(anchor, kit.reach_hexes()):
 		if claimed.has(d) or not reveal.is_revealed(d) or grid.is_blocked(d):
 			continue
 		if dm.district_id_at(d) != kit.biome:
 			continue
 		# The reference arm is CLEARED GROUND of the same district — the object a composition hex draws
-		# too. Sampling raw neighbour hexes measured building FACADES (a building's model is wider than
-		# the probe offset), which is how a matched pair of floors read as a 0.27 ratio.
+		# too. Both of this project's vocabularies count: the city's `street_lot_*` and the basin's
+		# `pad_*`. Sampling raw neighbour hexes measured building FACADES (a building's model is wider
+		# than the probe offset), which is how a matched pair of floors once read as a 0.27 ratio.
 		var aid: String = _TerrainView.resolve_archetype_for_hex(
 			d, grid, pgen, dm, reveal, _BiomeLibrary.get_default_biome())
-		if not aid.begins_with("street_lot"):
+		if not (aid.begins_with("street_lot") or aid.begins_with("pad_")):
 			continue
 		pads.append(d)
 	print("[%s] ground probe over %s at %s: composition floor %s  |  neighbouring %s cleared ground %s  |  ratio %s" % [
@@ -652,14 +676,27 @@ func _probe_ground(
 		_ratio_lum(img, cam, fabric, pads, toward)])
 
 
-func _sample_lum(img: Image, cam: Camera3D, hexes: Array[Vector2i], toward: Vector3) -> String:
+## Mean luminance of the rendered pixels at [param hexes]' ground, or -1.0 when none of them landed in the
+## image.
+##
+## The projection is in the CAMERA'S viewport coordinates and the image is whatever the window rendered
+## at; they are not always the same size (a stretch mode or a capture viewport makes them differ), so the
+## projection is scaled into image space rather than compared against image bounds raw. Without that the
+## probe reported `n/a (offscreen)` for compositions that were dead centre in frame.
+func _lum_of(img: Image, cam: Camera3D, hexes: Array[Vector2i], toward: Vector3) -> float:
+	var vp_size: Vector2 = cam.get_viewport().get_visible_rect().size
+	if vp_size.x <= 0.0 or vp_size.y <= 0.0:
+		return -1.0
+	var to_image := Vector2(
+		float(img.get_width()) / vp_size.x, float(img.get_height()) / vp_size.y)
 	var acc: Vector3 = Vector3.ZERO
 	var n: int = 0
+	var first := Vector2(-1.0, -1.0)
 	for h: Vector2i in hexes:
 		var w: Vector3 = _HexMath.hex_to_world(h, 0.02) + toward * PROBE_OFFSET
-		if cam.is_position_behind(w):
-			continue
-		var vp: Vector2 = cam.unproject_position(w)
+		var vp: Vector2 = cam.unproject_position(w) * to_image
+		if n == 0:
+			first = vp
 		var px: int = int(vp.x)
 		var py: int = int(vp.y)
 		if px < 1 or py < 1 or px >= img.get_width() - 1 or py >= img.get_height() - 1:
@@ -668,9 +705,24 @@ func _sample_lum(img: Image, cam: Camera3D, hexes: Array[Vector2i], toward: Vect
 		acc += Vector3(c.r, c.g, c.b)
 		n += 1
 	if n == 0:
-		return "n/a (offscreen)"
+		if not hexes.is_empty():
+			print("[%s]   probe: %d hex(es), first projected to %s, image %dx%d, viewport %s" % [
+				BUILD_TAG, hexes.size(), str(first), img.get_width(), img.get_height(), str(vp_size)])
+		return -1.0
 	var m: Vector3 = acc / float(n)
-	return "lum %.3f (n=%d)" % [0.2126 * m.x + 0.7152 * m.y + 0.0722 * m.z, n]
+	return 0.2126 * m.x + 0.7152 * m.y + 0.0722 * m.z
+
+
+func _sample_lum(img: Image, cam: Camera3D, hexes: Array[Vector2i], toward: Vector3) -> String:
+	# Two different failures, named separately: an empty set means there was nothing of that kind to
+	# measure (the basin has almost no tower-cleared pads yet), a projected miss means the camera is
+	# framed elsewhere. Saying "offscreen" for both cost an afternoon of chasing the wrong one.
+	if hexes.is_empty():
+		return "n/a (none in range)"
+	var lum: float = _lum_of(img, cam, hexes, toward)
+	if lum < 0.0:
+		return "n/a (offscreen)"
+	return "lum %.3f (n=%d)" % [lum, hexes.size()]
 
 
 ## The ratio the complaint is about: 1.00 means the composition's floor is lit like the ground it stands
@@ -683,27 +735,6 @@ func _ratio_lum(
 	if la < 0.0 or lb <= 0.0:
 		return "n/a"
 	return "%.2f" % (la / lb)
-
-
-func _lum_of(img: Image, cam: Camera3D, hexes: Array[Vector2i], toward: Vector3) -> float:
-	var acc: Vector3 = Vector3.ZERO
-	var n: int = 0
-	for h: Vector2i in hexes:
-		var w: Vector3 = _HexMath.hex_to_world(h, 0.02) + toward * PROBE_OFFSET
-		if cam.is_position_behind(w):
-			continue
-		var vp: Vector2 = cam.unproject_position(w)
-		var px: int = int(vp.x)
-		var py: int = int(vp.y)
-		if px < 1 or py < 1 or px >= img.get_width() - 1 or py >= img.get_height() - 1:
-			continue
-		var c: Color = img.get_pixel(px, py)
-		acc += Vector3(c.r, c.g, c.b)
-		n += 1
-	if n == 0:
-		return -1.0
-	var m: Vector3 = acc / float(n)
-	return 0.2126 * m.x + 0.7152 * m.y + 0.0722 * m.z
 
 
 func _shoot_sites(cam: Camera3D, gs: Node) -> void:
