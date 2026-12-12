@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="DirectiveData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/director/directive_data.gd" id="1_dir"]
+
+[resource]
+script = ExtResource("1_dir")
+id = "overtime"
+display_name = "OVERTIME"
+description = "Overtime: the city runs 25% faster, and every kill feeds Corruption by 1."
+counter_text = "Answer: fast clears and blockers — and a Penance budget."
+family = 3
+enemy_speed_mult = 1.25
+corruption_per_kill = 1

@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="DirectiveData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/director/directive_data.gd" id="1_dir"]
+
+[resource]
+script = ExtResource("1_dir")
+id = "surge_pricing"
+display_name = "SURGE PRICING"
+description = "Kills pay double tonight — and the streets run 15% faster."
+counter_text = "The bribe is real. Decide whether tonight's leak is worth the payout."
+family = 2
+enemy_speed_mult = 1.15
+kill_offering_mult = 2.0
+kill_scrap_mult = 2.0

@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="DirectiveData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/director/directive_data.gd" id="1_dir"]
+
+[resource]
+script = ExtResource("1_dir")
+id = "insured"
+display_name = "INSURED"
+description = "Every claim has a deductible: no single hit may settle above 60 damage tonight."
+counter_text = "Answer: attrition and many small hits — burst gets settled at the flat rate."
+family = 1
+hit_damage_cap = 60.0

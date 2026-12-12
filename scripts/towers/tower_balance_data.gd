@@ -168,6 +168,18 @@ const JANK_DISABLE_DURATION: float = 10.0
 const MAINTENANCE_SCRAP_COST: int = 15
 const MAINTENANCE_JANK_REDUCTION: int = 10
 
+# --- DoT / plague constants ---------------------------------------------------
+## Hard bound on the TOTAL DoT stacks one unit may carry from plague spread (rust_censer's
+## Revealed branch, `plague_incense`). A corpse spreads ONE stack per distinct source tower to
+## each ground enemy within 1 hex and never past this cap (at it, the shortest-remaining stack is
+## refreshed). It was once unbounded -- every eligible stack cloned onto every neighbour -- so a
+## dense scrum multiplied stacks exponentially: one live run froze 22 s in a SINGLE w54 tick with
+## ~2 GB of stack Dictionaries (reproduced headless from its command log; guarded by
+## `tests/test_dot_stack_bounds.gd`). Raise it deliberately to embolden the plague branch; the
+## per-tick cost stays bounded by units x this cap. Direct censer application keeps honouring the
+## tower's own `dot_max_stacks`.
+const PLAGUE_SPREAD_CAP_PER_UNIT: int = 3
+
 # --- Special Wave & Synergy constants ----------------------------------------
 const BOSS_WAVE_INTERVAL: int = 5
 ## Wave of the FIRST boss; bosses recur every BOSS_WAVE_INTERVAL after it. Kept in sync with
@@ -280,6 +292,7 @@ const CC_DR_STEP_3_MULT: float = 0.25
 
 @export var jank_min: int = JANK_MIN
 @export var jank_cap: int = JANK_CAP
+@export var plague_spread_cap_per_unit: int = PLAGUE_SPREAD_CAP_PER_UNIT
 @export var jank_disable_duration: float = JANK_DISABLE_DURATION
 @export var maintenance_scrap_cost: int = MAINTENANCE_SCRAP_COST
 @export var maintenance_jank_reduction: int = MAINTENANCE_JANK_REDUCTION

@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="DirectiveData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/director/directive_data.gd" id="1_dir"]
+
+[resource]
+script = ExtResource("1_dir")
+id = "compound_interest"
+display_name = "COMPOUND INTEREST"
+description = "Compound interest: every kill tonight feeds Corruption by 2."
+counter_text = "Answer: settle the meter before this wave, or budget the Penance."
+family = 6
+corruption_per_kill = 2

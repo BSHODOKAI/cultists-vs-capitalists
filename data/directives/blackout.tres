@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="DirectiveData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/director/directive_data.gd" id="1_dir"]
+
+[resource]
+script = ExtResource("1_dir")
+id = "blackout"
+display_name = "BLACKOUT"
+description = "Blackout: continuous detection auras reach half as far tonight."
+counter_text = "Answer: Gutter Ritual pulses pin the Cloaked for 3 s — auras alone will not."
+family = 5
+detection_range_mult = 0.5
+require_cloaked_roster = true

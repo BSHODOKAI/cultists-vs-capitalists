@@ -14,6 +14,7 @@ var _faction_icon: TextureRect
 var _header_label: Label
 var _unit_icons_row: HBoxContainer
 var _categories_label: Label
+var _directives_label: Label
 var _boss_label: Label
 var _brink_label: Label
 var _stars_banner: Label
@@ -23,6 +24,11 @@ var _fork_choice_box: VBoxContainer
 var _fork_choice_header: Label
 var _fork_decide_button: Button
 var _view_preview_button: Button
+var _collapse_button: Button
+var _root_box: VBoxContainer
+## Player-toggled: late-game the panel can eat a third of the left rail, so the content rows can
+## be folded away on demand. Session state, not per-wave -- the point is that it STAYS folded.
+var _collapsed: bool = false
 
 
 func _ready() -> void:
@@ -43,6 +49,7 @@ func _build_ui() -> void:
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 6)
+	_root_box = vbox
 	add_child(vbox)
 
 	var header_hbox := HBoxContainer.new()
@@ -62,6 +69,17 @@ func _build_ui() -> void:
 	_header_label.add_theme_color_override("font_color", Color(0.65, 0.90, 1.0))
 	header_hbox.add_child(_header_label)
 
+	# Collapse toggle. Late-game this panel stacks notices, boss notes and site lines on top of the
+	# rail; the player asked for a way to fold it away. The header and the Reckoning/Ledger warning
+	# stay visible when collapsed (see _apply_collapse) -- a minimised panel must never hide
+	# "THE DEBT IS CALLED".
+	_collapse_button = Button.new()
+	_collapse_button.text = "HIDE"
+	_collapse_button.focus_mode = Control.FOCUS_NONE
+	_collapse_button.tooltip_text = "Fold the wave intel away (the warnings and header stay)."
+	_collapse_button.pressed.connect(_toggle_collapsed)
+	header_hbox.add_child(_collapse_button)
+
 	_unit_icons_row = HBoxContainer.new()
 	_unit_icons_row.add_theme_constant_override("separation", 4)
 	vbox.add_child(_unit_icons_row)
@@ -70,6 +88,17 @@ func _build_ui() -> void:
 	_categories_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_categories_label.add_theme_font_size_override("font_size", 13)
 	vbox.add_child(_categories_label)
+
+	# Corporate Directive notices are FILED IN ADVANCE AND ADVERTISED -- the deliberate opposite
+	# of the Run-Event deck: the corporation serves notice, the universe does not. Each line
+	# carries its own answer ([member DirectiveData.counter_text]) so the notice period is real
+	# counterplay rather than a gotcha the player reads after the leak.
+	_directives_label = Label.new()
+	_directives_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_directives_label.add_theme_font_size_override("font_size", 12)
+	_directives_label.add_theme_color_override("font_color", VisualThemeData.DIRECTIVE_NOTICE_COLOR)
+	_directives_label.visible = false
+	vbox.add_child(_directives_label)
 
 	_boss_label = Label.new()
 	_boss_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -160,6 +189,7 @@ func _connect_signals() -> void:
 	gs.connect("next_faction_announced", func(fac: String, logo: String) -> void:
 		_next_faction_banner.visible = true
 		_next_faction_banner.text = "BOSS SLAIN! Next Faction: %s (%s)" % [fac.replace("_", " ").to_upper(), logo]
+		_apply_collapse()
 	)
 	gs.connect("wave_started", _on_wave_started)
 	gs.connect("state_changed", _on_state_changed)
@@ -265,6 +295,7 @@ func _refresh_bounty_only() -> void:
 		_bounty_label.text = "Salvage Bounty Pool: +%d Off / +%d Scrap remaining" % [b_off, b_scr]
 	else:
 		_bounty_label.visible = false
+	_apply_collapse()
 
 
 func refresh() -> void:
@@ -278,8 +309,10 @@ func refresh() -> void:
 	if roster == null:
 		_header_label.text = "WAVE INTEL"
 		_categories_label.text = "Awaiting director lock..."
+		_categories_label.visible = true
 		_boss_label.visible = false
 		_stars_banner.visible = false
+		_apply_collapse()
 		return
 
 	var intel: Dictionary = roster.intel
@@ -308,6 +341,9 @@ func refresh() -> void:
 			b_icon.texture = _PlaceholderIcons.get_unit_icon(roster.boss_id, raw_fac, 32)
 			b_icon.tooltip_text = roster.boss_display_name
 			_unit_icons_row.add_child(b_icon)
+		# Re-assert: only the collapse toggle ever hides these rows, so a refresh (and with it an
+		# expand) must put them back; a collapsed panel re-hides them again at the end of refresh().
+		_unit_icons_row.visible = true
 
 	var cat_text: String = String(intel.get("unit_categories_text", ""))
 	if cat_text.is_empty():
@@ -325,6 +361,25 @@ func refresh() -> void:
 		else:
 			lane_text = "\nActive Lanes: %d" % roster.lane_count
 	_categories_label.text = "Detected Signatures: %s%s" % [cat_text, lane_text]
+	_categories_label.visible = true
+
+	if _directives_label != null:
+		var dir_entries: Array = roster.directive_entries
+		if dir_entries.is_empty():
+			_directives_label.visible = false
+		else:
+			var dir_parts: PackedStringArray = []
+			for d_var: Variant in dir_entries:
+				var d: Dictionary = d_var as Dictionary
+				dir_parts.append("• %s — %s\n   %s" % [
+					String(d.get("display_name", "DIRECTIVE")),
+					String(d.get("description", "")),
+					String(d.get("counter_text", "")),
+				])
+			_directives_label.text = "CORPORATE NOTICES SERVED (%d)\n%s" % [
+				dir_entries.size(), "\n".join(dir_parts)
+			]
+			_directives_label.visible = true
 
 	var tsys: TowerSystem = gs.get("tower_system") as TowerSystem
 	if _bounty_label != null and tsys != null:
@@ -376,12 +431,40 @@ func refresh() -> void:
 		# "Show on Map"), so there is no single "the preview" to jump to here.
 		_view_preview_button.visible = false
 
+	_apply_collapse()
+
 
 func _on_fork_decide_pressed() -> void:
 	var gs: Node = get_node_or_null("/root/GameState")
 	if gs == null:
 		return
 	gs.call("request_fork_decision_attention", "button")
+
+
+# --- Collapse (player-toggled) --------------------------------------------------
+
+func _toggle_collapsed() -> void:
+	_collapsed = not _collapsed
+	if _collapse_button != null:
+		_collapse_button.text = "SHOW" if _collapsed else "HIDE"
+	if _collapsed:
+		_apply_collapse()
+	else:
+		# Re-expanding rebuilds every row from live state, so nothing stale is ever un-folded.
+		refresh()
+
+
+## Hides every content row of the panel, deliberately EXCEPT the two things a collapsed player
+## still needs: the header (which wave and faction) and the Reckoning/Ledger warning line. Called
+## after anything that can turn a row back on, so a collapsed panel cannot leak a row open again.
+func _apply_collapse() -> void:
+	if not _collapsed or _root_box == null:
+		return
+	var rows: Array[Node] = _root_box.get_children()
+	for i in range(1, rows.size()):
+		var c: Control = rows[i] as Control
+		if c != null and c != _brink_label:
+			c.visible = false
 
 
 func _on_view_preview_pressed() -> void:

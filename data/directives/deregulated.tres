@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="DirectiveData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/director/directive_data.gd" id="1_dir"]
+
+[resource]
+script = ExtResource("1_dir")
+id = "deregulated"
+display_name = "DEREGULATED"
+description = "Deregulated loads: slows run at half strength tonight."
+counter_text = "Answer: roots, blockers and raw damage — control alone will not hold them."
+family = 4
+slow_strength_mult = 0.5

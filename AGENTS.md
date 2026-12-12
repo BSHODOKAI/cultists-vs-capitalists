@@ -143,6 +143,7 @@ All 11 cult towers live in `res://data/towers/*.tres` and their upgrade resource
 - **Variety Bonus:** Each tower gains `+3%` damage per distinct *other* tower type within `3` hexes (max `+12%`).
 - **Entangled:** Ground enemies slowed or rooted by `tentacle_storm_drain` take `+25%` damage from `gutter_ritual_circle` pulses.
 - **Armor Shred:** Each stack adds `+5%` damage taken from all sources (default max `5` stacks; `rust_communion` raises cap to `8` and doubles effect vs `Cybernetic`; `solvent_tank` raises cap to `10`).
+- **Plague spread is BOUNDED (`TowerBalanceData.plague_spread_cap_per_unit`, default `3`):** on death, `plague_incense` transfers ONE DoT stack per distinct source tower to each ground enemy within 1 hex, and a unit never exceeds its spread cap (at the cap the shortest-remaining stack is refreshed — the same discipline direct censer application uses). It previously cloned *every* eligible stack onto *every* neighbour, so a dense scrum multiplied stacks exponentially: one real run froze 22 s in a SINGLE wave-54 tick with ~2 GB of stack Dictionaries, reproduced headless from its command log. Raise the knob deliberately to embolden the branch; per-tick cost stays bounded by units × the cap. Guarded by `tests/test_dot_stack_bounds.gd`.
 - **Detection:** `Cloaked` enemies cannot be targeted until revealed by continuous detector auras (`chanting_choir`, `watcher_in_the_billboard`) or `gutter_ritual_circle` pulses (reveals for `3s`).
 
 ### Tower Roster Summary
@@ -225,7 +226,7 @@ All 16 regular units live in `res://data/units/*.tres` and all 5 bosses live in 
 
 ## 7. Adaptive Wave Director
 
-Implemented in `WaveDirector`, `WaveRoster`, `CoverageTracker`, `DirectorBalanceData`, and `DirectorSimulator` (`res://scripts/director/`).
+Implemented in `WaveDirector`, `WaveRoster`, `CoverageTracker`, `DirectorBalanceData`, `DirectorSimulator`, `DirectiveData`, and `DirectiveLibrary` (`res://scripts/director/`).
 
 - **Schedule & Factions:**
 - 5 waves per interval (`WAVES_PER_INTERVAL = 5`). Intervals `1..4` of each 5-interval cycle are **Faction** intervals (seeded RNG, no consecutive regular faction repeats); the 5th interval of each cycle (waves `21-25`, `46-50`, ...) is a **Coalition Mixed** interval (`all 16 units`, `the_holding_company` boss).
@@ -236,6 +237,33 @@ Implemented in `WaveDirector`, `WaveRoster`, `CoverageTracker`, `DirectorBalance
 - **Rubber-Banding:** Starts at `1.0` (`[0.80, 1.25]`); `-0.10` if `2+` lives lost last wave; `+0.10` after `3` consecutive zero-leak waves; else moves `0.05` toward `1.0`. Ignored (`max(1.0, rubber_factor)`) on Boss waves.
 - **Boss Waves:** Boss is not bought from budget; escorts receive **60%** of `B(w)` (`40%` withheld) and are capped at `MAX_BOSS_ESCORT_UNITS = 60`.
 - **Unit Cost & Excess Budget:** `effective_cost = cost * (1 + 0.03 * level)`. Regular waves cap at `MAX_UNITS_PER_WAVE = 120`. **Bodies before levels:** a final cheap-fill pass buys the cheapest eligible unit until the *effective* cap is full, so levels are only ever bought on an already-full-cap wave — the trap it removes is the director spending a whole budget on a handful of over-leveled units (a small, spiky wave) instead of the bodies the budget was rated for. Only then is leftover budget spent as `+1` bonus spawn levels, bounded per type by a **wave-scaled cap** `get_max_bonus_levels_for_wave(w) = base + min(MAX_BONUS_LEVELS_PER_UNIT_CEILING = 40, (w - 1) / BONUS_LEVELS_PER_WAVE_DIVISOR = 8)` (base `5`; base `0` disables the whole phase, which the ablation presets rely on), because a flat `MAX_BONUS_LEVELS_PER_UNIT = 5` flat-lined late waves once the budget outgrew the units (the earlier unbounded form reached `+86..+152` spawn levels, i.e. thousands of × HP). **The sink is priced against the budget** (`get_bonus_level_cost_multiplier(budget) = max(1, budget / BONUS_LEVEL_COST_REFERENCE_BUDGET = 200)`, `0` = flat price), so its capacity tracks the budget at every depth and the remainder is genuinely a remainder: measured on a real late profile, `unspent_budget` fell from **33–47% at waves 61-64 and 50%+ by wave 75 to ≤0.5% (worst 17.7 of a 5,630 rating) through wave 80**. The recount charges the same premium back (`level_surcharge`) so `total_cost` / `unspent_budget` report what the wave actually cost. The explicit trade-off: pricing the sink means the same caps buy *fewer, pricier* levels — pack HP ≈ 21× the wave-30 pack at wave 64 versus ≈ 39× with a flat-priced sink (`bonus_level_cost_reference_budget = 0`, which also brings the residue back). Whatever is still unspendable is recorded on the roster as `unspent_budget` (never silently discarded) and is reserved for future fork/objective budgets. Boss waves gate on their own `MAX_BOSS_ESCORT_UNITS = 60` cap, so escorts receive the same bonus-level compensation. Never cap unit count below `MAX_UNITS_PER_WAVE` from path length — the compensation phase gates on the effective cap, so a lower cap makes waves weaker, not denser. **The unit cap and the delivery window are two halves of one budget**: `path_delivery_cap = floor(wave_time_window / min_spawn_interval)` (default `60.0 / 0.5 = 120`), and the effective cap is `min(MAX_UNITS_PER_WAVE, path_delivery_cap)`. Raise one without the other and the smaller silently becomes the real cap. The old `60`/`24` caps flat-lined the threat curve from ~wave 30 — every non-boss wave pinned at 60 bodies while the budget kept growing.
+- **Corporate Directives (`DirectiveData`, `DirectiveLibrary`, `res://data/directives/*.tres`):**
+  From `directives_start_wave` (**20**) the director may serve wave-scoped **rule notices** alongside the
+  roster. A notice changes the **shape** of a wave — it never buys it HP or bodies (Phases 2b/3 own the
+  budget), so the ramp can't cliff. Bounded by construction: depth-gated slots (`get_directive_slots_for_wave`:
+  1 @ 20, 2 @ 35, 3 @ 50), a global cooldown between notice waves (**2**), a per-id repeat cooldown
+  (**10**), at most one notice per `DirectiveData.Family` per wave, and first-contact softening (the first
+  serve of every id is lerped from neutral by `directive_first_seen_scale = 0.5` — the same "gentle on
+  first contact" doctrine as the first settlement). The slot count is a CEILING, not a quota: family
+  exclusivity plus the repeat cooldown mean most notice waves land 1–2 notices, and a 3-notice wave is
+  rare (measured on a real seed: 2 of the 61 waves from 20 to 80 served three). A notice is **never** served on a wave that already
+  carries a danger beat: boss waves are suppressed inside the director, and a called settlement / THE
+  LEDGER suppress via the `suppress_directives` input `GameState` computes at roster lock (**one beat per
+  wave, always**). Picked ids and their aggregated modifiers are frozen into the locked `WaveRoster`
+  (`directives`, `directive_entries`, `directive_mods`) so replays read the roster instead of re-drawing;
+  the draw uses its own seed (`compute_wave_seed ^ DIRECTIVE_SEED_SALT`), so serving a notice never
+  perturbs which **bodies** a wave bought. Effects apply at wave start via
+  `TowerSystem.apply_directive_modifiers` (cleared in `end_wave`): enemy speed (multiplies with the Run
+  Event), a Kinetic resistance shift, a per-hit damage cap, kill payout multipliers, per-kill Corruption
+  feed (through the same per-wave kill-feed cap as Rite kills), a slow-strength multiplier (snapshotted
+  per unit at spawn), and a detector-aura range multiplier (reveal **pulses** unaffected — the notice
+  names them as the answer). First tranche (8): `reinforced`, `insured`, `non_refundable`,
+  `surge_pricing`, `overtime`, `deregulated`, `compound_interest`, `blackout` — each carries its answer in
+  `counter_text`; **IntelPanel** shows a `CORPORATE NOTICES SERVED` block through the build phase
+  (`VisualThemeData.DIRECTIVE_NOTICE_COLOR`) and **TelegraphLayer** restates them in a `NOTICE SERVED`
+  banner at wave start (emitted before the Run-Event banner, so a rare event + notice night leaves the
+  event on screen). Unlike Run Events, directives are **advertised in advance** — *the corporation serves
+  notice; the universe does not.*
 - **Hard Constraints (H1–H6) & Early-Wave Guards:**
 - Total cost `<= budget`; single unit type `<= 50%` of budget; from wave `6+`, `>= 3` distinct unit types; Air `<= 40%` of budget unless Skyline (or interval 1); Spawners `<= 2` and Healers `<= 2` per wave; never exceed path delivery window.
 - `Cloaked` units are withheld until after the first boss (`wave > 10`). Early Skyline intervals (`wave <= 10`) mix in basic Ground units so wave 1 is never 100% Air.
@@ -367,7 +395,7 @@ counts, guaranteeing claimability).
 - `SettingsMenu` & `DisplaySettings` (`user://display_settings.cfg`): machine-bounded resolution & aspect-ratio filtering, PC window modes (hidden on Steam Deck), 5-second confirmation with auto-revert, and `0..100` Background/FX audio sliders.
 - `BuildPalette`: Toggle with `B`, inspect with `1–9` or single click, confirm build with `Enter`, a second click, or double-click.
 - `TowerPanel`: **Selling takes two presses** — the first arms the button (`_sell_armed_for`, keyed by `tower_id`, so changing selection disarms), the second sells. Confirming a Rite tower's sale states that the Rite is **not** refunded. Selling is irreversible and Rites are never returned, so a single misclick used to destroy both the tower and a drawn Rite.
-- `IntelPanel` & `TelegraphLayer`: Pre-wave Intel preview; post-boss "BOSS SLAIN / Next Faction" banners automatically clear when the next wave starts.
+- `IntelPanel` & `TelegraphLayer`: Pre-wave Intel preview; post-boss "BOSS SLAIN / Next Faction" banners automatically clear when the next wave starts. The Intel panel **folds away on demand** (`HIDE`/`SHOW` in its header; session state, survives refreshes and waves): every content row hides, but the header and the Reckoning/Ledger warning line stay on screen — a minimised panel must never hide `THE DEBT IS CALLED` (guarded by `tests/test_intel_panel_collapse.gd`).
 - `ForkDecisionPanel`: The COMPANY DROP route decision (see §4) — a left-rail window that opens expanded when a fork is surveyed, holds the wave until a route is picked, then minimizes to a one-line bar. Its frame is fitted ONCE to the free space between the intel panel and the wave controls (and held for the life of that decision), so the two left-rail windows can never overlap as the intel panel grows with the wave's warnings; the route cards scroll inside it. The frame is sized to what the decision NEEDS (`DECISION_BASE_HEIGHT + DECISION_CARD_HEIGHT * routes`, capped by the rail and by `EXPANDED_HEIGHT`), so a two-route survey is a small window rather than a full-rail slab.
 - `CameraRig`: Orthographic (`size 7..48`, default `18`), WASD/arrow pan, middle-mouse drag pan, single-finger touchscreen drag pan, mouse-wheel & two-finger pinch zoom, `Home` (focus base), `End` (focus spawn/preview).
 - **Background input:** The `PlayerInput` autoload (`WindowInputGate`) gates viewport input and polled camera controls on game-window focus and minimize state. Losing focus cancels mouse/touch gestures, but never pauses or changes SimClock speed. The gate re-derives focus from the LIVE window every frame (`_process` polls `has_focus()`), so a dropped `focus_entered` — which the editor can swallow for an embedded game after a minimize/maximize — self-heals next frame instead of leaving the game ignoring ALL input. (`Engine.is_embedded_in_editor()` is NOT usable as an exemption: the headless test harness reports it true, so the focus tests must keep passing.)
@@ -447,6 +475,7 @@ res://
 │   ├── unit_balance.tres
 │   ├── visual_theme.tres
 │   ├── biomes/         # BiomeData resources (urban_center.tres)
+│   ├── directives/     # 8 Corporate Directive notices (DirectiveData)
 │   ├── towers/         # 11 TowerData resources
 │   ├── upgrades/       # 77 UpgradeNode resources
 │   └── units/          # 16 regular UnitData + rogue_entity.tres + bosses/ (5 Boss UnitData)
@@ -457,7 +486,7 @@ res://
 ├── scripts/
 │   ├── audio/          # AudioBalanceData, AudioCueSystem, AudioSettings, SoundManager
 │   ├── core/           # SimClock, GameState, HexMath, HexSpatialIndex, DisplaySettings, VisualThemeData
-│   ├── director/       # WaveDirector, WaveRoster, CoverageTracker, DirectorBalanceData, DirectorSimulator
+│   ├── director/       # WaveDirector, WaveRoster, CoverageTracker, DirectorBalanceData, DirectorSimulator, DirectiveData, DirectiveLibrary
 │   ├── events/         # RunEventSystem, EventData, EventBalanceData, EventLibrary
 │   ├── objectives/     # ObjectiveSystem, ObjectiveInstance, ObjectiveData, ObjectiveBalanceData, ObjectiveLibrary
 │   ├── path/           # HexGrid, PathGenerator, PathConstants, PathBalanceData

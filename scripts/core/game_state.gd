@@ -113,6 +113,10 @@ signal reckoning_started(rogue_count: int, severity: int, leak_cost: int, spawn_
 ## Collected at the next wave start; the count and per-leak cost named here are the FROZEN pack, so
 ## the HUD can announce exactly what is coming long before it arrives.
 signal settlement_called(rogue_count: int, severity: int, leak_cost: int)
+## Emitted at wave start when the locked roster carried Corporate Directive notices. The entries
+## mirror the Intel panel's list (id/display_name/description/counter_text/first_seen), so the
+## on-screen alert names exactly what the player already read during the build phase.
+signal wave_directives_served(entries: Array)
 signal loss_report_ready(report: LossReport)
 signal tower_placed_on_hex(tower: TowerInstance)
 signal tower_upgraded_on_hex(tower: TowerInstance, node_id: String)
@@ -623,6 +627,14 @@ func _enter_intermission() -> void:
 		"path_layout_summary": path_summary,
 		"event_budget_mult": _pending_event.budget_mult if _pending_event != null else 1.0,
 		"event_id": _pending_event.id if _pending_event != null else "",
+		# One danger beat per wave: a Corporate Directive stands down when the next wave start
+		# already collects a called settlement or THE LEDGER (boss waves are suppressed inside
+		# the director, which knows the schedule itself).
+		"suppress_directives": tower_system != null and (
+			tower_system.is_settlement_called()
+			or tower_system.is_at_reckoning_brink()
+			or tower_system.is_late_reckoning_wave(next_wave)
+		),
 	})
 	RunDiagnostics.end_crumb()
 	_log_event("roster_locked", {
@@ -634,6 +646,7 @@ func _enter_intermission() -> void:
 		"units": locked_roster.get_total_regular_unit_count(),
 		"is_boss": locked_roster.is_boss_wave,
 		"is_stars": locked_roster.is_stars_are_right,
+		"directives": locked_roster.directives.duplicate(),
 	})
 	if strategy_tracker != null:
 		strategy_tracker.on_intermission_started(next_wave, tower_system, locked_roster)
@@ -686,9 +699,20 @@ func start_wave() -> bool:
 		current_wave,
 		_combat_rng,
 		locked_roster.wave_time_window,
-		_pending_event.get_duration_modifiers() if _pending_event != null else {}
+		_pending_event.get_duration_modifiers() if _pending_event != null else {},
+		locked_roster.directive_mods
 	)
 	RunDiagnostics.end_crumb()
+
+	# Corporate Directive notices are announced here -- BEFORE the Run-Event banner below -- so
+	# that on the rare night where both land, the event (which was never advertised) is the one
+	# left on screen, exactly as the Reckoning alert already defers to the event.
+	if not locked_roster.directive_entries.is_empty():
+		_log_event("directives_served", {
+			"wave": current_wave,
+			"ids": locked_roster.directives.duplicate(),
+		})
+		wave_directives_served.emit(locked_roster.directive_entries.duplicate(true))
 
 	# Emit enemy_spawned for all Rogue Entities spawned at 100 Corruption, and gather
 	# the data for the RECKONING danger alert (emitted further below).
@@ -926,9 +950,9 @@ func _spawn_scheduled_item(item: Dictionary) -> CombatUnit:
 		unit.spawn_level = target_lvl
 		var hp_mult: float = _UnitLeveling.compute_health_multiplier(target_lvl, unit_leveling.balance)
 		var spd_mult: float = _UnitLeveling.compute_speed_multiplier(target_lvl, unit_leveling.balance)
-		unit.max_hp = unit.unit_data.base_hp * hp_mult * tower_system.event_enemy_hp_mult
+		unit.max_hp = unit.unit_data.base_hp * hp_mult * tower_system.get_wave_enemy_hp_mult()
 		unit.hp = unit.max_hp
-		unit.speed = unit.unit_data.speed * spd_mult * tower_system.event_enemy_speed_mult
+		unit.speed = unit.unit_data.speed * spd_mult * tower_system.get_wave_enemy_speed_mult()
 
 	prev_unit_positions[unit.unit_id] = unit.path_position
 	path_generator.on_enemy_spawned(is_boss)

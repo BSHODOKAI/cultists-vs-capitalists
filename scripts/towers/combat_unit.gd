@@ -79,6 +79,9 @@ var is_channeling_hack: bool = false
 
 # --- Ability & Boss Runtime State --------------------------------------------
 var slow_resist_pct: float = 0.0
+## Wave-scoped multiplier on the strength of slows applied to this unit (Corporate Directive
+## DEREGULATED: 0.5 = slows run at half strength). Snapshotted at spawn; neutral by default.
+var incoming_slow_strength_mult: float = 1.0
 var has_breakthrough: bool = false
 var converted_by_player: bool = false
 
@@ -480,9 +483,12 @@ func get_effective_speed_multiplier() -> float:
 		return 0.0
 	var boss_scale: float = _Balance.BOSS_SLOW_AND_DOT_STRENGTH if is_boss() else 1.0
 	var slow_res_scale: float = clampf(1.0 - slow_resist_pct, 0.0, 1.0)
-	var continuous_slow: float = maxf(drain_slow_strength, flood_slow_strength) * boss_scale * slow_res_scale
-	var strongest_slow: float = maxf(continuous_slow, timed_slow_strength)
-	var fear_slow: float = float(fear_stacks) * 0.06 * boss_scale * slow_res_scale
+	var notice_slow_scale: float = clampf(incoming_slow_strength_mult, 0.0, 1.0)
+	var continuous_slow: float = (
+		maxf(drain_slow_strength, flood_slow_strength) * boss_scale * slow_res_scale * notice_slow_scale
+	)
+	var strongest_slow: float = maxf(continuous_slow, timed_slow_strength * notice_slow_scale)
+	var fear_slow: float = float(fear_stacks) * 0.06 * boss_scale * slow_res_scale * notice_slow_scale
 	var total_slow: float = clampf(strongest_slow + fear_slow, 0.0, 0.90)
 	var speed_buff: float = aura_speed_bonus
 	if death_burst_timer > 0.0:

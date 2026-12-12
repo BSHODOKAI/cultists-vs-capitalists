@@ -69,6 +69,12 @@ static func fork_route_color(route_index: int) -> Color:
 static func fork_route_dim(color: Color, alpha: float = 0.62) -> Color:
 	return Color(color.r, color.g, color.b, alpha)
 
+
+## Corporate Directive notices (a wave's own rules, filed in advance and shown in the Intel panel
+## through the whole build phase). Cold steel rather than any threat colour: a notice is paperwork,
+## not an omen -- the register is the enemy's, and the enemy announces itself.
+const DIRECTIVE_NOTICE_COLOR: Color = Color(0.70, 0.84, 1.0)
+
 @export_group("Objective Colors")
 ## Site nobody holds yet: corporations can still take it. Kept bright, because an
 ## unclaimed site is the one a player most needs to FIND -- a faint version of this

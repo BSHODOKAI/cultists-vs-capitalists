@@ -232,6 +232,19 @@ alone — jagged/handmade vs sleek/branded.
 - **Do** keep debuffs *soft* — a squeeze, a tax, a rusting — never a cheap instant loss.
 - **Don't** advertise the next card. The point is dread, not planning around a known schedule.
 
+### Corporate Directives (the other register)
+- **Do** keep the two channels unmistakably distinct: **events are omens** — the universe deals
+  cards, never advertised; **directives are notices** — the corporation files its move at roster
+  lock, names the tool that answers it, and waits. The company announces what it will do *because
+  it can afford to*; the horror of a notice is how normal it is.
+- **Don't** let a notice stack with another danger beat. One beat per wave: no directive on a boss
+  wave, on the wave that collects a settlement, or on the Ledger — the rule that already keeps the
+  Ledger off boss waves, generalized.
+- **Don't** let a notice be a stat. A directive changes the **shape** of one wave — rules, economy,
+  tempo — never its HP or body count. The budget race is already spent; shape is the ramp.
+- **Do** let every notice name its answer in the player's own language (`counter_text`, shown in
+  the Intel panel). An unanswerable notice is a gotcha, and this game does not do gotchas.
+
 ### UI Copy & Presentation
 - **Do** write UI like a corporate system: ALL-CAPS alerts, terse intel, flat debriefs, a boss bar
   labeled *"Corporate Executive Threat."*

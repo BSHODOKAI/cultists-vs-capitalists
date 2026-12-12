@@ -278,7 +278,7 @@ harder. Ground-only. Its capstone choices (Revealed vs Rigged) raise the Shred c
 | Tier · Branch | Upgrade | Cost | Corruption / Jank | Effect |
 |---|---|---|---|---|
 | T2 Shared | Heavier Incense (`heavier_incense`) | 24 Scrap | — | DoT +30%; duration 4s → 6s. |
-| Revealed T3 | Plague Incense (`plague_incense`) | 40 Off | +4 Corruption | On death, the remaining DoT spreads to enemies within 1 hex. |
+| Revealed T3 | Plague Incense (`plague_incense`) | 40 Off | +4 Corruption | On death, the remaining DoT spreads to enemies within 1 hex (one stack per source tower per death; a unit never exceeds `TowerBalanceData.plague_spread_cap_per_unit`, default 3 — the shortest-remaining stack is refreshed at the cap). |
 | Revealed T4 | Rust Communion (`rust_communion`) | 72 Off | +8 Corruption | Shred cap 8; Shred counts double vs Cybernetic. |
 | Rigged T3 | Acid Sprayer (`acid_sprayer`) | 40 Scrap | Jank 10% | +1 range, +50% application rate. |
 | Rigged T4 | Solvent Tank (`solvent_tank`) | 72 Scrap | Jank 25% | Shred cap 10; +100% DoT vs Armored; consumes 4 Scrap per wave and is disabled at 0 Scrap. |

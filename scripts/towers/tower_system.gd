@@ -149,6 +149,30 @@ var event_scrap_income_mult: float = 1.0
 ## When true, the active event negates Corruption + Revealed damage bonuses.
 var event_suppress_revealed: bool = false
 
+# --- Active Corporate Directive modifiers (set at wave start, cleared at wave end) -----------
+## The directive notice ids in force this wave ([] = none). Baked into the LOCKED roster by
+## WaveDirector and applied here; every effect below is NEUTRAL unless a notice was served.
+var active_directive_ids: Array[String] = []
+## Multiplier on enemy movement speed from the wave's notices (1.0 = neutral).
+var directive_enemy_speed_mult: float = 1.0
+## Multiplier on spawned enemy max HP from the wave's notices (1.0 = neutral).
+var directive_enemy_hp_mult: float = 1.0
+## Multiplier on Offerings paid per kill (0.0 = kills pay no Offerings tonight).
+var directive_kill_offering_mult: float = 1.0
+## Multiplier on Scrap paid per kill (1.0 = neutral).
+var directive_kill_scrap_mult: float = 1.0
+## Corruption fed per kill this wave, on top of any Rite feed (0 = none). Routed through the
+## same per-wave kill-feed cap as Rite kills.
+var directive_corruption_per_kill: int = 0
+## Multiplier on the strength of slows applied to enemies (0.5 = slows run at half strength).
+var directive_slow_strength_mult: float = 1.0
+## Multiplier on continuous detector-aura radii (0.5 = detection ranges halved).
+var directive_detection_range_mult: float = 1.0
+## Multiplier on KINETIC damage taken (0.75 = Kinetic settles 25% lower).
+var directive_kinetic_resist_mult: float = 1.0
+## When > 0.0, no single hit an enemy takes may settle above this (0.0 = disabled).
+var directive_hit_damage_cap: float = 0.0
+
 # --- Objective contributions -------------------------------------------------
 ## The ObjectiveSystem backing the objective effects. When attached, objective
 ## effects are evaluated as REGION AURAS at the queried hex; when null, the
@@ -423,6 +447,47 @@ func clear_event_modifiers() -> void:
 	event_scrap_income_mult = 1.0
 	event_suppress_revealed = false
 	stars_are_right_active = false
+
+
+## Applies the wave's Corporate Directive notices (aggregated at roster lock by WaveDirector).
+## A notice is RULE pressure: every field below is neutral unless the locked roster carried one.
+func apply_directive_modifiers(mods: Dictionary) -> void:
+	active_directive_ids.clear()
+	for id_var: Variant in (mods.get("ids", []) as Array):
+		active_directive_ids.append(String(id_var))
+	directive_enemy_speed_mult = float(mods.get("enemy_speed_mult", 1.0))
+	directive_enemy_hp_mult = float(mods.get("enemy_hp_mult", 1.0))
+	directive_kill_offering_mult = float(mods.get("kill_offering_mult", 1.0))
+	directive_kill_scrap_mult = float(mods.get("kill_scrap_mult", 1.0))
+	directive_corruption_per_kill = int(mods.get("corruption_per_kill", 0))
+	directive_slow_strength_mult = float(mods.get("slow_strength_mult", 1.0))
+	directive_detection_range_mult = float(mods.get("detection_range_mult", 1.0))
+	directive_kinetic_resist_mult = float(mods.get("kinetic_resist_mult", 1.0))
+	directive_hit_damage_cap = float(mods.get("hit_damage_cap", 0.0))
+
+
+## Resets all Corporate Directive wave modifiers to neutral.
+func clear_directive_modifiers() -> void:
+	active_directive_ids.clear()
+	directive_enemy_speed_mult = 1.0
+	directive_enemy_hp_mult = 1.0
+	directive_kill_offering_mult = 1.0
+	directive_kill_scrap_mult = 1.0
+	directive_corruption_per_kill = 0
+	directive_slow_strength_mult = 1.0
+	directive_detection_range_mult = 1.0
+	directive_kinetic_resist_mult = 1.0
+	directive_hit_damage_cap = 0.0
+
+
+## Combined enemy HP multiplier for this wave (Run Event * Corporate Directives).
+func get_wave_enemy_hp_mult() -> float:
+	return event_enemy_hp_mult * directive_enemy_hp_mult
+
+
+## Combined enemy speed multiplier for this wave (Run Event * Corporate Directives).
+func get_wave_enemy_speed_mult() -> float:
+	return event_enemy_speed_mult * directive_enemy_speed_mult
 
 
 ## Applies the current Objective aggregate to the tower system. Called once per wave
@@ -758,19 +823,22 @@ func get_effective_jam_duration(tower: TowerInstance = null) -> float:
 	return maxf(0.0, balance.jank_disable_duration * mult)
 
 
-## Applies the active event's enemy HP/speed multipliers to a freshly spawned unit.
-## Captured-site penalties are deliberately NOT applied here: they are region auras
-## evaluated as the enemy moves, so per-unit stats stay snapshot at spawn time.
+## Applies the active event's AND the wave's Corporate Directive enemy HP/speed multipliers to a
+## freshly spawned unit. Captured-site penalties are deliberately NOT applied here: they are
+## region auras evaluated as the enemy moves, so per-unit stats stay snapshot at spawn time.
 func _apply_event_enemy_scaling(unit: CombatUnit) -> void:
 	if unit == null:
 		return
-	var hp_mult: float = event_enemy_hp_mult
-	var speed_mult: float = event_enemy_speed_mult
+	var hp_mult: float = get_wave_enemy_hp_mult()
+	var speed_mult: float = get_wave_enemy_speed_mult()
 	if not is_equal_approx(hp_mult, 1.0):
 		unit.max_hp *= hp_mult
 		unit.hp = unit.max_hp
 	if not is_equal_approx(speed_mult, 1.0):
 		unit.speed *= speed_mult
+	# DEREGULATED-style notices soften every slow this unit will take; snapshotted at spawn so
+	# the per-tick speed path stays pure and cheap.
+	unit.incoming_slow_strength_mult = clampf(directive_slow_strength_mult, 0.0, 1.0)
 
 
 # --- Placement, Cost Escalation & Selling ------------------------------------
@@ -1494,6 +1562,9 @@ func get_effective_resistance_multiplier(
 	if unit == null:
 		return 1.0
 	var res: float = unit.get_resistance_multiplier(damage_tag)
+	# Corporate Directive REINFORCED: tonight the corporations settle Kinetic claims lower.
+	if damage_tag == _C.DamageTag.KINETIC and directive_kinetic_resist_mult < 1.0:
+		res *= clampf(directive_kinetic_resist_mult, 0.0, 1.0)
 	# If unit is ARMORED and resistance reduces damage (< 1.0), gaze_of_unmaking ignores 50% of that reduction
 	if ignore_armor_fraction > 0.0 and unit.has_tag(_C.UnitTag.ARMORED) and res < 1.0:
 		res = lerpf(res, 1.0, clampf(ignore_armor_fraction, 0.0, 1.0))
@@ -1565,7 +1636,11 @@ func calculate_hit_damage(
 	# ELECTRIC damage -- the slow and the shock are the same bargain.
 	if damage_tag == _C.DamageTag.ELECTRIC and unit.grounded_by_dead_air:
 		debuff_mult *= 1.0 + unit.grounded_electric_bonus
-	return outgoing * res_mult * debuff_mult
+	var final_damage: float = outgoing * res_mult * debuff_mult
+	# Corporate Directive INSURED: no single hit against the corporation settles above the cap.
+	if directive_hit_damage_cap > 0.0:
+		final_damage = minf(final_damage, directive_hit_damage_cap)
+	return final_damage
 
 
 # --- Friendly Fever Shrine Auras ---------------------------------------------
@@ -1668,11 +1743,13 @@ func get_effective_tower_range_hexes(tower: TowerInstance) -> int:
 ##      is already at its ceiling), scales it by the debt signed this cycle, then resets Corruption
 ##      and Rite debt -- the cycle's ebb.
 ##   8. Rolls Jank jam for each Rigged tower (min(jank, 60)% chance to jam for 10 s).
+##   9. Applies the wave's Corporate Directive notices (neutral when none were served).
 func start_wave(
 	wave_number: int,
 	rng: RandomNumberGenerator,
 	wave_duration_window: float = 20.0,
-	event_modifiers: Dictionary = {}
+	event_modifiers: Dictionary = {},
+	directive_modifiers: Dictionary = {}
 ) -> Dictionary:
 	current_wave = wave_number
 	wave_elapsed_time = 0.0
@@ -1680,6 +1757,7 @@ func start_wave(
 	telegraph_events.clear()
 	wave_currency_ledger = _make_empty_currency_ledger()
 	apply_event_modifiers(event_modifiers)
+	apply_directive_modifiers(directive_modifiers)
 
 	# Reset per-wave disable flags
 	for t: TowerInstance in towers.values():
@@ -1885,6 +1963,7 @@ func start_wave(
 func end_wave(wave_number: int = -1) -> void:
 	var w: int = current_wave if wave_number < 0 else wave_number
 	clear_event_modifiers()
+	clear_directive_modifiers()
 	for t: TowerInstance in towers.values():
 		t.misfired_this_wave = false
 		t.disabled_for_wave_no_scrap = false
@@ -2198,7 +2277,16 @@ func update_detection_auras() -> void:
 	for t: TowerInstance in _detector_towers:
 		if not t.is_operational() or t.def == null or not t.def.detects_cloaked:
 			continue
-		var r: int = get_effective_tower_range_hexes(t)
+		# Corporate Directive BLACKOUT: continuous detection reaches half as far tonight.
+		# Reveal PULSES (Gutter Ritual Circle) are deliberately unaffected -- the notice names
+		# them as the answer, so they must remain one.
+		var r: int = maxi(
+			1,
+			floori(
+				float(get_effective_tower_range_hexes(t))
+				* clampf(directive_detection_range_mult, 0.0, 1.0)
+			)
+		)
 		for u: CombatUnit in cloaked_units:
 			if _HexGrid.hex_distance(t.hex, get_unit_hex(u)) <= r:
 				u.cloak_detected_by_aura = true
@@ -2452,9 +2540,15 @@ func _handle_unit_death(unit: CombatUnit, killer_tower: TowerInstance, from_gutt
 	dark_patron_boxes = mini(dark_patron_boxes, 3)
 	scrap_collector_boxes = mini(scrap_collector_boxes, 3)
 
-	var off_gain: int = roundi(float(unit.offerings_reward) * (1.0 + 0.10 * float(dark_patron_boxes)))
+	var off_gain: int = roundi(
+		float(unit.offerings_reward) * (1.0 + 0.10 * float(dark_patron_boxes))
+		* directive_kill_offering_mult
+	)
 	var base_scrap: int = unit.get_scrap_value()
-	var scrap_gain: int = roundi(float(base_scrap) * (1.0 + 0.25 * float(scrap_collector_boxes)) * event_scrap_income_mult)
+	var scrap_gain: int = roundi(
+		float(base_scrap) * (1.0 + 0.25 * float(scrap_collector_boxes))
+		* event_scrap_income_mult * directive_kill_scrap_mult
+	)
 	offerings += off_gain
 	scrap += scrap_gain
 	record_currency_flow(
@@ -2465,6 +2559,11 @@ func _handle_unit_death(unit: CombatUnit, killer_tower: TowerInstance, from_gutt
 		unit.unit_id,
 		killer_tower.tower_id if killer_tower != null else -1
 	)
+
+	# Corporate Directive CREDITOR feed (COMPOUND INTEREST, OVERTIME): the corporation privatizes
+	# the creditor -- tonight's kills pay the meter, through the same per-wave cap Rite kills use.
+	if directive_corruption_per_kill > 0:
+		add_corruption(_apply_kill_feed_cap(directive_corruption_per_kill))
 
 	# Lane Kill Bounty payout: killing enemies on a fork lane pays back 100% of any towers
 	# crushed when that fork opened.
@@ -2526,14 +2625,42 @@ func _handle_unit_death(unit: CombatUnit, killer_tower: TowerInstance, from_gutt
 						unit.total_spawned_count += 1
 						unit.active_spawned_unit_ids.append(child.unit_id)
 
-	# plague_incense: on death, remaining DoT spreads to enemies within 1 hex
+	# plague_incense: on death, remaining DoT spreads to enemies within 1 hex.
+	# BOUNDED, and it has to be: this block used to duplicate EVERY eligible stack onto EVERY
+	# neighbour, so a dense scrum multiplied stacks exponentially (each spread stack carried full
+	# duration, killed its host, and spread again). A real run paid for it -- wave 54, one 22 s
+	# tick, static memory 2 GB (run_diagnostics.log; reproduced headless: ROADMAP §14). The rules
+	# now match the direct application path above: ONE stack per distinct source tower spreads,
+	# and a neighbour never exceeds the source's own per-target cap (replace shortest-remaining
+	# when at the cap, exactly like a censer hit does).
 	if not unit.dot_stacks.is_empty():
+		var spread_by_source: Dictionary = {}
 		for dot: Dictionary in unit.dot_stacks:
-			if bool(dot.get("plague_spread", false)) and float(dot.get("remaining", 0.0)) > 0.0:
-				for nb: CombatUnit in units:
-					if nb.unit_id != unit.unit_id and nb.is_alive() and nb.is_ground():
-						if _HexGrid.hex_distance(death_hex, get_unit_hex(nb)) <= 1:
-							nb.dot_stacks.append(dot.duplicate())
+			if not bool(dot.get("plague_spread", false)) or float(dot.get("remaining", 0.0)) <= 0.0:
+				continue
+			var src_key: int = int(dot.get("tower_id", -1))
+			var prev: Dictionary = spread_by_source.get(src_key, {}) as Dictionary
+			if prev.is_empty() or float(prev.get("remaining", 0.0)) < float(dot.get("remaining", 0.0)):
+				spread_by_source[src_key] = dot
+		if not spread_by_source.is_empty():
+			for nb: CombatUnit in units:
+				if nb.unit_id == unit.unit_id or not nb.is_alive() or not nb.is_ground():
+					continue
+				if _HexGrid.hex_distance(death_hex, get_unit_hex(nb)) > 1:
+					continue
+				for dot: Dictionary in spread_by_source.values():
+					var spread_cap: int = maxi(
+						maxi(1, int(dot.get("max_stacks", 3))),
+						balance.plague_spread_cap_per_unit
+					)
+					if nb.dot_stacks.size() < spread_cap:
+						nb.dot_stacks.append(dot.duplicate())
+					else:
+						var min_idx: int = 0
+						for s_i in range(1, nb.dot_stacks.size()):
+							if float(nb.dot_stacks[s_i]["remaining"]) < float(nb.dot_stacks[min_idx]["remaining"]):
+								min_idx = s_i
+						nb.dot_stacks[min_idx] = dot.duplicate()
 
 	# chain_detonator: pulse kills explode for 40% of victim's max HP in radius 1; chains
 	if from_gutter_pulse and killer_tower != null and killer_tower.has_behavior("chain_detonator"):
@@ -3361,6 +3488,9 @@ func _step_rust_censer_tower(tower: TowerInstance, delta: float) -> void:
 		"tower_type": tower.get_type_id(),
 		"damage_tag": tower.def.damage_tag,
 		"plague_spread": tower.has_behavior("plague_incense"),
+		# Carried so the death-spread honours the SAME per-target cap this application path
+		# enforces (see _handle_unit_death's plague block). Without it the spread had no bound.
+		"max_stacks": max_stacks,
 	}
 	if target.dot_stacks.size() < max_stacks:
 		target.dot_stacks.append(entry)

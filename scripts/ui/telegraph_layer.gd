@@ -114,6 +114,26 @@ func _connect_signals() -> void:
 		var tag: String = "BUFF" if category == 0 else "DEBUFF"
 		show_banner("WAVE %d EVENT  [ %s ]\n%s" % [int(gs.get("current_wave")), tag, banner_text], 5.5, banner_color, true)
 	)
+	# Corporate Directives are the ONE warning served in advance (the Intel panel carries the
+	# whole notice through the build phase) -- this banner restates it at wave start so the
+	# rules of the night are said out loud, in the enemy's register rather than the dark's.
+	if gs.has_signal("wave_directives_served"):
+		gs.connect("wave_directives_served", func(entries: Array) -> void:
+			if entries.is_empty():
+				return
+			var names: PackedStringArray = []
+			for d_var: Variant in entries:
+				names.append(String((d_var as Dictionary).get("display_name", "DIRECTIVE")))
+			show_banner(
+				"NOTICE SERVED — %d CORPORATE DIRECTIVE%s IN FORCE\n%s" % [
+					entries.size(),
+					"" if entries.size() == 1 else "S",
+					", ".join(names)
+				],
+				5.0,
+				VisualThemeData.DIRECTIVE_NOTICE_COLOR
+			)
+		)
 	gs.connect("next_faction_announced", func(fac: String, _logo: String) -> void:
 		var pgen: PathGenerator = gs.get("path_generator") as PathGenerator
 		var lanes_cnt: int = pgen.get_lane_count() if pgen != null else 1
