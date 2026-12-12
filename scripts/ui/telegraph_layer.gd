@@ -124,17 +124,35 @@ func _connect_signals() -> void:
 	)
 	if gs.has_signal("fork_preview_ready"):
 		gs.connect("fork_preview_ready", func(cands: Array, _sel_idx: int) -> void:
-			show_banner("COMPANY DROP INBOUND! %d Drop Routes Detected — Choose Route in Intel Panel (Routes Commit After Boss)!" % cands.size(), 5.0, Color(1.0, 0.48, 0.18))
+			show_banner(
+				"COMPANY DROP — PICK A ROUTE [R]. %d on the map; the wave waits." % cands.size(),
+				4.5,
+				Color(1.0, 0.48, 0.18),
+				true
+			)
+		)
+	if gs.has_signal("fork_decision_attention_requested"):
+		gs.connect("fork_decision_attention_requested", func(_reason: String) -> void:
+			var pgen: PathGenerator = gs.get("path_generator") as PathGenerator
+			if pgen == null or not pgen.preview_is_fork:
+				return
+			show_banner("PICK A ROUTE [R] — the wave is held.", 3.0, Color(1.0, 0.58, 0.22))
 		)
 	if gs.has_signal("fork_candidate_selected"):
 		gs.connect("fork_candidate_selected", func(_sel_idx: int, cand: Dictionary) -> void:
+			# The banner names the route AND wears its colour -- the same hue as its ribbon on the map
+			# and its card in the decision panel -- so "ROUTE B HELD" points at a road the player can
+			# find without hunting for a legend.
 			var r_lbl: String = String(cand.get("label", "Route")).to_upper()
 			var c_hexes: int = (cand.get("new_hexes", []) as Array).size()
 			var c_crushed: int = (cand.get("condemned_hexes", []) as Array).size()
-			if c_crushed > 0:
-				show_banner("%s LOCKED (%d Hexes, %d Tower(s) Condemned -> 100%% Kill Bounty) — Start Wave When Ready!" % [r_lbl, c_hexes, c_crushed], 3.2, Color(1.0, 0.65, 0.25))
-			else:
-				show_banner("%s LOCKED (%d Hexes, 0 Towers Crushed) — Start Wave When Ready!" % [r_lbl, c_hexes], 3.2, Color(0.45, 0.95, 0.65))
+			var crushed_str: String = ", %d crushed" % c_crushed if c_crushed > 0 else ", nothing crushed"
+			var route_idx: int = int(cand.get("candidate_index", _sel_idx))
+			show_banner(
+				"%s HELD — %d hexes%s. Drop lands after the boss; wave ready." % [r_lbl, c_hexes, crushed_str],
+				4.0,
+				VisualThemeData.fork_route_color(route_idx)
+			)
 		)
 	if gs.has_signal("towers_crushed_by_fork"):
 		gs.connect("towers_crushed_by_fork", func(lane_id: int, crushed: Array, b_off: int, b_scr: int) -> void:

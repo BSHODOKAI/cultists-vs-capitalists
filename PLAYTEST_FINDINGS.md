@@ -94,14 +94,14 @@ The protocol produced the §1 table. What it asked, and what happened:
 
 ## 6. The W62 log (seed 7696744) — the pre-fix deep run, in the collector
 
-The full deterministic export that drove the 2026-12-10 report block in `ROADMAP.md` §14. In the
+The full deterministic export that drove the 2026-12-10 report block in [`COMPLETED.md` §14.3](COMPLETED.md#14-the-systems-week-and-the-dev-report-turn-shipped-record). In the
 collector it is the 02:44 run: reached **w62**, `lives_depleted` to a **`siege_walker`**, 61 waves
 logged, playtime 2,341 s, peak Rogue level 9, 15 Rogues killed.
 
 - Its own `StrategyTracker` flagged **`cap_dodging` on 20 waves (w42–61)** — the run spent the entire
   back half parked under the meter ceiling, drawing Rites to keep the call away. The event log's
   per-wave blocks show `rite_debt` reaching **336** with **6 draws per intermission** while leaking 0.
-- That is the exploit the settlement-accrual change closes (ROADMAP §14 report block).
+- That is the exploit the settlement-accrual change closes ([`COMPLETED.md` §14.3](COMPLETED.md#14-the-systems-week-and-the-dev-report-turn-shipped-record)).
 
 ## 7. The accrual build's first run (seed 7966094, w35) — the clock fires, verified live
 
@@ -125,8 +125,8 @@ behaviour that dodged forever on the old build — and the settlement fired anyw
 - Severity followed the debt as designed: 2 Rogues at severity 4 with leak 5 each means ~4 breaches
   end a 20-life run — the pack was correctly sized to the bargains the run had taken.
 - Human read: 35 waves / 82 min, and the run **lost to its own bill, not to boredom**. This is the
-  intended shape of a deep death on the accrual build, and the first live datapoint for the §14
-  "the reckoning has a clock" change.
+  intended shape of a deep death on the accrual build, and the first live datapoint for "the reckoning has a clock"
+  ([`COMPLETED.md` §14.3](COMPLETED.md#14-the-systems-week-and-the-dev-report-turn-shipped-record)).
 
 ---
 

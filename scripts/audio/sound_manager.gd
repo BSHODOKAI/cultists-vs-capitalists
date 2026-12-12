@@ -150,6 +150,7 @@ func bind_to_game_state(gs: Node) -> void:
 	_connect_once(gs, "path_extended", _on_path_extended)
 	_connect_once(gs, "fork_preview_ready", _on_fork_preview_ready)
 	_connect_once(gs, "fork_candidate_selected", _on_fork_candidate_selected)
+	_connect_once(gs, "fork_decision_attention_requested", _on_fork_decision_attention)
 	_connect_once(gs, "loss_report_ready", _on_loss_report_ready)
 	_connect_once(gs, "biome_changed", _on_biome_changed)
 
@@ -723,6 +724,13 @@ func _on_fork_preview_ready(_candidates: Array, _selected_idx: int) -> void:
 
 func _on_fork_candidate_selected(_selected_idx: int, _candidate: Dictionary) -> void:
 	play_ui_click()
+
+
+## The run needs the drop route answered before the next wave may start (the wave start was refused,
+## or the player asked for the decision). A refusal cue, not a click: it is the same class of sound as
+## a rejected placement -- a command the run would not accept.
+func _on_fork_decision_attention(_reason: String) -> void:
+	play_ui_error("drop_route_pending")
 
 
 func _on_loss_report_ready(_report: Variant) -> void:

@@ -30,6 +30,7 @@ const _TowerLibrary = preload("res://scripts/towers/tower_library.gd")
 @onready var build_palette: BuildPalette = $HUD/BuildPalette
 @onready var tower_panel: TowerPanel = $HUD/TowerPanel
 @onready var intel_panel: IntelPanel = $HUD/IntelPanel
+@onready var fork_decision_panel: ForkDecisionPanel = $HUD/ForkDecisionPanel
 @onready var wave_controls: WaveControls = $HUD/WaveControls
 @onready var boss_bar: BossBar = $HUD/BossBar
 @onready var telegraph_layer: TelegraphLayer = $HUD/TelegraphLayer
@@ -149,6 +150,10 @@ func _connect_signals() -> void:
 		gs.connect("fork_preview_ready", func(_c: Array, _idx: int) -> void: _rebuild_world_views())
 	if gs.has_signal("fork_candidate_selected"):
 		gs.connect("fork_candidate_selected", func(_idx: int, _cand: Dictionary) -> void: _rebuild_world_views())
+	# Holding or re-opening a route changes what the map DRAWS: while the question is open every
+	# surveyed route is shown, and once a route is held the alternatives go away with the question.
+	if gs.has_signal("fork_decision_changed"):
+		gs.connect("fork_decision_changed", func(_pending: bool, _idx: int) -> void: _rebuild_world_views())
 	if gs.has_signal("lane_bounty_claimed"):
 		gs.connect("lane_bounty_claimed", _on_lane_bounty_claimed)
 	# A landmark that spans its own hex owns that hex's FLOOR (see TerrainView.set_ground_suppressor):
@@ -331,7 +336,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			build_palette.confirm_build()
 			get_viewport().set_input_as_handled()
 		elif ke.keycode == KEY_SPACE:
-			gs.call("start_wave")
+			# A wave that will not start because the drop route is still open answers through
+			# GameState (request_start_wave -> fork_decision_attention_requested), which expands the
+			# decision panel and names the reason -- so Space can never look like a dead key.
+			gs.call("request_start_wave")
+			get_viewport().set_input_as_handled()
+		elif ke.keycode == KEY_R:
+			# The drop route decision, on demand: open it, or bring it back for a second look.
+			gs.call("request_fork_decision_attention", "hotkey")
 			get_viewport().set_input_as_handled()
 		elif ke.keycode == KEY_P and clock != null:
 			clock.call("toggle_pause")

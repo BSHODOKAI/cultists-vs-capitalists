@@ -31,6 +31,44 @@ const _C = preload("res://scripts/path/path_constants.gd")
 @export var preview_overlap_color: Color = Color(1.0, 0.85, 0.25, 0.85)
 @export var persistent_overlap_color: Color = Color(0.78, 0.68, 0.42, 0.38)
 @export var reserved_hex_color: Color = Color(0.90, 0.35, 0.20, 0.28)
+
+## --- THE DROP ROUTE PALETTE (one distinct hue per surveyed route) -------------------------------
+##
+## The survey used to draw every candidate in the same colour with a bare "Route A / Route B" label,
+## and nothing said which was which. A route now has a COLOUR and it keeps it everywhere it is named:
+## the ribbon on the map, its billboard label, its card in the decision panel, the Hold button that
+## commits to it, and the banner that announces it. "Route B" is the pink one, always.
+##
+## The hues are picked to be FREE OF THE MAP'S EXISTING VOCABULARY, because a route drawn in a colour
+## the map already uses reads as that thing instead of as a route. Measured against what the field
+## draws: the crossroads sigils and other preview furniture are GOLD (an amber Route B disappeared
+## into them), build-zone highlights are GREEN, condemned towers are RED, and the cult's own overlays
+## are CYAN. Azure and pink are the two hues nothing else on the field owns; violet and lime are the
+## fallbacks for a survey with more routes than a fork will realistically offer.
+##
+## Static (not an @export) because the map, the panel and the alert banner all need the same answer and
+## none of them should be able to disagree; index is the candidate index, wrapping past the last hue.
+const FORK_ROUTE_COLORS: Array[Color] = [
+	Color(0.34, 0.84, 1.00),  # Route A — azure
+	Color(1.00, 0.36, 0.70),  # Route B — pink
+	Color(0.74, 0.55, 1.00),  # Route C — violet
+	Color(0.60, 1.00, 0.35),  # Route D — lime
+]
+
+
+static func fork_route_color(route_index: int) -> Color:
+	if FORK_ROUTE_COLORS.is_empty():
+		return Color.WHITE
+	return FORK_ROUTE_COLORS[maxi(0, route_index) % FORK_ROUTE_COLORS.size()]
+
+
+## The same hue, dimmed for a route that is NOT the one the drop will cut. Same colour at lower
+## strength (never a different colour): "the road you are looking at" vs "the roads you are not". The
+## default is the alpha `OverlayView.FORK_DIM_ALPHA` uses -- measured in-game, anything much below it
+## stops reading as a road at all over the dark districts.
+static func fork_route_dim(color: Color, alpha: float = 0.62) -> Color:
+	return Color(color.r, color.g, color.b, alpha)
+
 @export_group("Objective Colors")
 ## Site nobody holds yet: corporations can still take it. Kept bright, because an
 ## unclaimed site is the one a player most needs to FIND -- a faint version of this

@@ -21,7 +21,7 @@ var _next_faction_banner: Label
 var _bounty_label: Label
 var _fork_choice_box: VBoxContainer
 var _fork_choice_header: Label
-var _fork_buttons_row: HBoxContainer
+var _fork_decide_button: Button
 var _view_preview_button: Button
 
 
@@ -110,21 +110,27 @@ func _build_ui() -> void:
 	_bounty_label.visible = false
 	vbox.add_child(_bounty_label)
 
+	# The drop-route decision belongs to the ForkDecisionPanel, which puts it in plain words and holds
+	# the wave until it is answered. What the intel panel keeps is the LINE and the WAY IN: whether a
+	# route is held, and a button that opens the decision (or re-opens it to change the pick). The row
+	# of bare "Route A / Route B" buttons that used to live here duplicated the decision in a place the
+	# player reads for something else, and made the choice look like a menu option rather than a turn.
 	_fork_choice_box = VBoxContainer.new()
 	_fork_choice_box.add_theme_constant_override("separation", 4)
 	_fork_choice_box.visible = false
 	vbox.add_child(_fork_choice_box)
 
 	_fork_choice_header = Label.new()
-	_fork_choice_header.text = "COMPANY DROP INBOUND — SELECT ROUTE:"
+	_fork_choice_header.text = "COMPANY DROP"
 	_fork_choice_header.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_fork_choice_header.add_theme_font_size_override("font_size", 12)
 	_fork_choice_header.add_theme_color_override("font_color", Color(1.0, 0.55, 0.22))
 	_fork_choice_box.add_child(_fork_choice_header)
 
-	_fork_buttons_row = HBoxContainer.new()
-	_fork_buttons_row.add_theme_constant_override("separation", 4)
-	_fork_choice_box.add_child(_fork_buttons_row)
+	_fork_decide_button = Button.new()
+	_fork_decide_button.focus_mode = Control.FOCUS_NONE
+	_fork_decide_button.pressed.connect(_on_fork_decide_pressed)
+	_fork_choice_box.add_child(_fork_decide_button)
 
 	_view_preview_button = Button.new()
 	_view_preview_button.text = "View Path Preview"
@@ -145,6 +151,8 @@ func _connect_signals() -> void:
 		gs.connect("fork_preview_ready", func(_c: Array, _idx: int) -> void: refresh())
 	if gs.has_signal("fork_candidate_selected"):
 		gs.connect("fork_candidate_selected", func(_idx: int, _cand: Dictionary) -> void: refresh())
+	if gs.has_signal("fork_decision_changed"):
+		gs.connect("fork_decision_changed", func(_pending: bool, _idx: int) -> void: refresh())
 	if gs.has_signal("towers_crushed_by_fork"):
 		gs.connect("towers_crushed_by_fork", func(_lid: int, _c: Array, _bo: int, _bs: int) -> void: _refresh_bounty_only())
 	if gs.has_signal("lane_bounty_claimed"):
@@ -342,61 +350,38 @@ func refresh() -> void:
 	if _stars_banner != null:
 		_stars_banner.visible = false
 
-	if _fork_choice_box != null and _fork_buttons_row != null:
-		for child: Node in _fork_buttons_row.get_children():
-			_fork_buttons_row.remove_child(child)
-			child.queue_free()
+	if _fork_choice_box != null:
 		if pgen != null and pgen.preview_is_fork and not pgen.fork_candidates.is_empty():
 			_fork_choice_box.visible = true
-			var sel_cand: Dictionary = pgen.fork_candidates[clampi(pgen.selected_fork_candidate_index, 0, pgen.fork_candidates.size() - 1)]
-			var sel_nh: Array[Vector2i] = sel_cand.get("new_hexes", []) as Array[Vector2i]
-			var bounty_info: Dictionary = tsys.compute_condemned_bounty_for_hexes(sel_nh) if tsys != null else {"tower_count": 0, "offerings": 0, "scrap": 0}
-			var cr_cnt: int = int(bounty_info.get("tower_count", 0))
-			if cr_cnt > 0:
-				_fork_choice_header.text = "COMPANY DROP — %s: Crushes %d Tower(s) -> +%d Off / +%d Scrap Bounty\n(Route commits automatically after Boss)" % [
-					String(sel_cand.get("label", "Route A")),
-					cr_cnt,
-					int(bounty_info.get("offerings", 0)),
-					int(bounty_info.get("scrap", 0))
-				]
+			var held: bool = bool(gs.call("is_fork_route_confirmed"))
+			var chosen: int = clampi(pgen.selected_fork_candidate_index, 0, pgen.fork_candidates.size() - 1)
+			var sel_lbl: String = String(pgen.fork_candidates[chosen].get("label", "Route A"))
+			if held:
+				# The held route's own colour, the same one its ribbon wears on the map.
+				_fork_choice_header.text = "COMPANY DROP — %s held" % sel_lbl
+				_fork_choice_header.add_theme_color_override("font_color", VisualThemeData.fork_route_color(chosen))
+				_fork_decide_button.text = "Change [R]"
 			else:
-				_fork_choice_header.text = "COMPANY DROP — %s: %d Hexes (0 Towers Crushed)\n(Route commits automatically after Boss)" % [
-					String(sel_cand.get("label", "Route A")),
-					sel_nh.size()
-				]
-			for c_idx in range(pgen.fork_candidates.size()):
-				var cand: Dictionary = pgen.fork_candidates[c_idx]
-				var c_lbl: String = String(cand.get("label", "Route %d" % (c_idx + 1)))
-				var c_crushed: int = (cand.get("condemned_hexes", []) as Array).size()
-				var is_sel: bool = (c_idx == pgen.selected_fork_candidate_index)
-				var btn := Button.new()
-				btn.focus_mode = Control.FOCUS_NONE
-				btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-				btn.text = "%s%s (%d!)" % ["[*] " if is_sel else "", c_lbl, c_crushed] if c_crushed > 0 else "%s%s" % ["[*] " if is_sel else "", c_lbl]
-				if is_sel:
-					btn.modulate = Color(1.0, 0.78, 0.42)
-				var bind_idx: int = c_idx
-				btn.pressed.connect(_on_fork_route_button_pressed.bind(bind_idx), CONNECT_DEFERRED)
-				_fork_buttons_row.add_child(btn)
+				_fork_choice_header.text = "COMPANY DROP — pick a route (wave held)"
+				_fork_choice_header.add_theme_color_override("font_color", Color(1.0, 0.42, 0.30))
+				_fork_decide_button.text = "Choose Route [R]"
 		else:
 			_fork_choice_box.visible = false
 
-	if pgen != null and not pgen.ghost_path_hexes.is_empty():
+	if pgen != null and not pgen.ghost_path_hexes.is_empty() and not pgen.preview_is_fork:
 		_view_preview_button.visible = true
-		if pgen.preview_is_fork:
-			_view_preview_button.text = "Focus Selected Drop Route (%d Hexes)" % pgen.ghost_path_hexes.size()
-		else:
-			_view_preview_button.text = "View Path Preview (%d Ghost Hexes)" % pgen.ghost_path_hexes.size()
+		_view_preview_button.text = "View Path Preview (%d Ghost Hexes)" % pgen.ghost_path_hexes.size()
 	else:
+		# A fork preview is viewed route by route (each card in the decision panel has its own
+		# "Show on Map"), so there is no single "the preview" to jump to here.
 		_view_preview_button.visible = false
 
 
-func _on_fork_route_button_pressed(candidate_idx: int) -> void:
+func _on_fork_decide_pressed() -> void:
 	var gs: Node = get_node_or_null("/root/GameState")
 	if gs == null:
 		return
-	gs.call("request_select_fork_candidate", candidate_idx)
-	_on_view_preview_pressed()
+	gs.call("request_fork_decision_attention", "button")
 
 
 func _on_view_preview_pressed() -> void:

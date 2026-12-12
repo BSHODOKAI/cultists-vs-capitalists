@@ -1,6 +1,10 @@
 ## WaveControls
 ##
 ## Controls for Start Wave (Space), Pause (P), and SimClock Speed 1x / 2x / 3x (Q / W / E).
+##
+## The Start Wave button also answers the drop-route decision: while a fork preview is open and no
+## route is held, the wave will NOT start (GameState refuses it), so the button says what is holding
+## it and opens the decision instead of looking like a dead key.
 class_name WaveControls
 extends PanelContainer
 
@@ -67,6 +71,8 @@ func _connect_signals() -> void:
 	var gs: Node = get_node_or_null("/root/GameState")
 	if gs != null:
 		gs.connect("state_changed", func(_o: int, _n: int) -> void: refresh())
+		if gs.has_signal("fork_decision_changed"):
+			gs.connect("fork_decision_changed", func(_p: bool, _i: int) -> void: refresh())
 	var clock: Node = get_node_or_null("/root/SimClock")
 	if clock != null:
 		clock.connect("speed_changed", func(_s: float) -> void: refresh())
@@ -75,8 +81,13 @@ func _connect_signals() -> void:
 
 func _on_start_pressed() -> void:
 	var gs: Node = get_node_or_null("/root/GameState")
-	if gs != null:
-		gs.call("start_wave")
+	if gs == null:
+		return
+	if _drop_route_pending(gs):
+		# The wave is held: send the player to the decision rather than to a refusal nobody sees.
+		gs.call("request_fork_decision_attention", "button")
+		return
+	gs.call("request_start_wave")
 
 
 func _on_pause_pressed() -> void:
@@ -92,7 +103,12 @@ func refresh() -> void:
 		var in_intermission: bool = (int(gs.get("current_state")) == 1)
 		_start_button.disabled = not in_intermission
 		var next_w: int = int(gs.get("current_wave")) + 1
-		_start_button.text = ("Start Wave %d [Space]" % next_w) if in_intermission else ("Wave %d Active" % int(gs.get("current_wave")))
+		if in_intermission and _drop_route_pending(gs):
+			_start_button.text = "Choose Drop Route [R]"
+			_start_button.tooltip_text = "The next wave is held until a drop route is picked."
+		else:
+			_start_button.text = ("Start Wave %d [Space]" % next_w) if in_intermission else ("Wave %d Active" % int(gs.get("current_wave")))
+			_start_button.tooltip_text = ""
 
 	if clock != null and _pause_button != null:
 		var is_p: bool = bool(clock.get("paused"))
@@ -101,3 +117,10 @@ func refresh() -> void:
 		_speed_1_button.modulate = Color(0.6, 1.0, 0.7) if is_equal_approx(spd, 1.0) else Color.WHITE
 		_speed_2_button.modulate = Color(0.6, 1.0, 0.7) if is_equal_approx(spd, 2.0) else Color.WHITE
 		_speed_3_button.modulate = Color(0.6, 1.0, 0.7) if is_equal_approx(spd, 3.0) else Color.WHITE
+
+
+## True while the run is holding the next wave on an unanswered drop-route decision.
+func _drop_route_pending(gs: Node) -> bool:
+	if gs == null or not gs.has_method("is_fork_decision_pending"):
+		return false
+	return bool(gs.call("is_fork_decision_pending"))

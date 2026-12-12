@@ -66,6 +66,13 @@ signal path_extended(growth_result: Dictionary)
 signal path_preview_ready(preview_result: Dictionary)
 signal fork_preview_ready(candidates: Array, selected_index: int)
 signal fork_candidate_selected(selected_index: int, candidate: Dictionary)
+## The COMPANY DROP route decision changed state. `pending` is true while a fork preview is live and
+## NO route has been picked yet -- and the next wave will not launch until one is (see start_wave).
+## `chosen_index` is the route currently held (-1 when no fork preview is active).
+signal fork_decision_changed(pending: bool, chosen_index: int)
+## The route decision needs the player's attention this instant: the wave start was refused
+## ("wave_blocked"), the Decide button was pressed ("button"), or the hotkey was used ("hotkey").
+signal fork_decision_attention_requested(reason: String)
 signal towers_crushed_by_fork(lane_id: int, crushed_towers: Array, bounty_offerings: int, bounty_scrap: int)
 ## Emitted when a MAIN-lane growth had to condemn (crush) towers that blocked it entirely
 ## (the spawn end was carpeted). `condemn_bounty_ratio` (default 70%) of their invested value
@@ -144,6 +151,12 @@ var run_event_system: RunEventSystem = null
 ## Event scheduled for the upcoming wave (resolved at intermission, revealed at
 ## wave start). Null when the wave has no event.
 var _pending_event: EventData = null
+
+## THE DROP ROUTE DECISION. While a fork preview is live the run stands at a fork in the road, so the
+## next wave is HELD until the player picks one (see [method is_fork_decision_pending]). This flag is
+## UI-facing only: the simulation always has a selected candidate (the generator previews index 0), so
+## a replay that never selects one still commits the same path and no run state depends on it.
+var _fork_route_confirmed: bool = false
 
 ## Objective sites on newly opened ground (claimable buffs / corporate threats).
 var objective_system: ObjectiveSystem = null
@@ -225,6 +238,14 @@ func _ready() -> void:
 	var clock: Node = _get_sim_clock_node()
 	if clock != null and not clock.is_connected("tick", Callable(self, "_on_sim_tick")):
 		clock.connect("tick", Callable(self, "_on_sim_tick"))
+	# The route decision opens and closes with the preview that creates and commits it, so it is
+	# wired to the preview signals themselves rather than to the one place that normally emits them:
+	# the debug panel's "Preview Fork" fakes a preview through the same signal, and would otherwise
+	# leave the wave ungated (or the panel pointing at a route that no longer exists).
+	if not path_preview_ready.is_connected(_on_path_preview_ready):
+		path_preview_ready.connect(_on_path_preview_ready)
+	if not path_extended.is_connected(_on_path_extended_clear_fork_decision):
+		path_extended.connect(_on_path_extended_clear_fork_decision)
 
 
 func ensure_playtest_recorder() -> PlaytestRecorder:
@@ -352,6 +373,7 @@ func start_new_run(seed_val: int = -1) -> void:
 	prev_unit_positions.clear()
 	selected_build_tower = null
 	selected_placed_tower = null
+	_fork_route_confirmed = false
 	if active_biome == null or active_biome.id != active_biome_id:
 		set_biome(active_biome_id)
 	locked_roster = null
@@ -1592,25 +1614,133 @@ func _on_tower_system_ability_telegraphed(ev: Dictionary) -> void:
 	ability_telegraphed.emit(ev)
 
 
-## Player command: select which fork candidate (0..count-1) will commit after the boss wave.
-func request_select_fork_candidate(candidate_index: int) -> bool:
+## ---- THE DROP ROUTE DECISION ---------------------------------------------------------------
+##
+## The fork preview is the one moment a run's ground changes shape, and the lane the next drop cuts
+## decides where the fighting will happen and which towers it crushes. It used to be a row of buttons
+## the player could simply never notice: the generator silently previewed route A, the wave started
+## anyway, and the route was committed from a pick nobody made.
+##
+## So the decision is BURNED IN: while a fork preview is live the next wave is held (see
+## [method start_wave]) until the player picks a route. The state is UI-facing only -- the simulation
+## always holds a selected candidate, so replays and headless harnesses are untouched -- and it is
+## reported through [signal fork_decision_changed] so every HUD surface can answer it.
+
+## True while a fork preview is live and no route has been picked: the wave is held.
+func is_fork_decision_pending() -> bool:
+	return (
+		not _fork_route_confirmed
+		and path_generator != null
+		and path_generator.preview_is_fork
+		and not path_generator.fork_candidates.is_empty()
+	)
+
+
+## True once the player has picked the route the next drop will cut.
+func is_fork_route_confirmed() -> bool:
+	return _fork_route_confirmed
+
+
+## The route the run is holding, or -1 when no fork preview is active.
+func get_chosen_fork_route_index() -> int:
+	if path_generator == null or not path_generator.preview_is_fork:
+		return -1
+	if path_generator.fork_candidates.is_empty():
+		return -1
+	return clampi(path_generator.selected_fork_candidate_index, 0, path_generator.fork_candidates.size() - 1)
+
+
+## Player command: PICK the route the next drop will cut (the decision panel's action, or a click on
+## the route on the map). Picking is what releases the wave; the route still commits after the boss.
+func request_confirm_fork_route(candidate_index: int) -> bool:
+	return _choose_fork_route(candidate_index, "confirm_fork_route")
+
+
+## Player command: re-open a settled decision, so the cult can look at the other routes again. The
+## wave is held again until a route is re-picked -- an open question is not a decision.
+func request_reopen_fork_decision() -> bool:
+	if path_generator == null or not path_generator.preview_is_fork or not _fork_route_confirmed:
+		return false
+	_fork_route_confirmed = false
+	_log_command("reopen_fork_decision", {})
+	_log_event("fork_decision_reopened", {"wave": current_wave})
+	_emit_fork_decision_state()
+	return true
+
+
+## Asks every HUD surface to point the player at the open route decision (expands the panel, sounds
+## the refusal, flashes the banner). A no-op when there is nothing to decide.
+func request_fork_decision_attention(reason: String = "button") -> void:
+	if not is_fork_decision_pending():
+		return
+	fork_decision_attention_requested.emit(reason)
+
+
+## Player command: start the locked wave (Space, or the Start Wave button).
+##
+## THIS is the seam the drop-route decision holds: while a fork is surveyed and no route is held, the
+## wave waits for the pick and asking is what raises the decision. `start_wave()` itself stays
+## unconditional on purpose -- it is what replays, the balance harnesses and the debug panel drive, and
+## holding those on a decision a bot cannot answer would silently stall every headless run at the first
+## fork (measured: the ablation presets all stopped at wave 18, the first wave a fork can hold).
+func request_start_wave() -> bool:
+	if is_fork_decision_pending():
+		_log_event("wave_start_held_by_fork_decision", {
+			"wave": get_upcoming_wave_number(),
+			"candidates": path_generator.fork_candidates.size(),
+		})
+		fork_decision_attention_requested.emit("wave_blocked")
+		return false
+	return start_wave()
+
+
+func _choose_fork_route(candidate_index: int, command_name: String) -> bool:
 	if path_generator == null or not path_generator.preview_is_fork:
 		return false
 	if not path_generator.select_fork_candidate(candidate_index):
 		return false
-	_log_command("select_fork_candidate", {"index": candidate_index})
+	_log_command(command_name, {"index": candidate_index})
 	var cand: Dictionary = path_generator.fork_candidates[path_generator.selected_fork_candidate_index]
-	_log_event("fork_candidate_selected", {
+	_log_event("fork_route_chosen", {
 		"index": path_generator.selected_fork_candidate_index,
 		"label": String(cand.get("label", "")),
+		"is_new_lane": bool(cand.get("is_new_lane", false)),
 		"condemned_count": (cand.get("condemned_hexes", []) as Array).size(),
 	})
+	# The pick IS the confirmation: the route now commits after the boss unless the player re-opens
+	# the decision, and the wave no longer waits on it.
+	_fork_route_confirmed = true
 	fork_candidate_selected.emit(path_generator.selected_fork_candidate_index, cand)
 	# Switching routes re-surveys: the newly selected candidate's band is now the ground the player is
 	# being shown. Reveal only ever ADDS, so the abandoned route's band stays mapped.
 	refresh_reveal()
-	path_preview_ready.emit(cand)
+	# NOTE: this deliberately does NOT re-emit `path_preview_ready`. That signal means "a preview was
+	# GENERATED", and it is what opens (and re-opens) the route decision -- emitting it on a pick would
+	# immediately un-pick the route the player just chose. `fork_candidate_selected` above is the
+	# change notification the world and the panel refresh from.
+	_emit_fork_decision_state()
 	return true
+
+
+## Player command: pick the route for the next drop (a click on a route on the map).
+func request_select_fork_candidate(candidate_index: int) -> bool:
+	return _choose_fork_route(candidate_index, "select_fork_candidate")
+
+
+func _on_path_preview_ready(_preview_result: Dictionary) -> void:
+	# A fresh survey re-opens the question: whatever route the previous cycle settled on is gone.
+	_fork_route_confirmed = false
+	_emit_fork_decision_state()
+
+
+func _on_path_extended_clear_fork_decision(_growth_result: Dictionary) -> void:
+	# The drop landed: the decision is answered by the ground itself.
+	_fork_route_confirmed = false
+	_emit_fork_decision_state()
+
+
+func _emit_fork_decision_state() -> void:
+	fork_decision_changed.emit(is_fork_decision_pending(), get_chosen_fork_route_index())
 
 
 ## Commits path growth (extension or fork), crushes any towers on the committed fork hexes
@@ -2044,6 +2174,10 @@ func _execute_replayed_command(cmd: Dictionary) -> void:
 			request_cleanse_tower(_parse_hex_variant(p.get("hex", Vector2i.ZERO)))
 		"select_fork_candidate":
 			request_select_fork_candidate(int(p.get("index", 0)))
+		"confirm_fork_route":
+			request_confirm_fork_route(int(p.get("index", 0)))
+		"reopen_fork_decision":
+			request_reopen_fork_decision()
 		"draw_rites":
 			request_draw_rites(int(p.get("count", 1)))
 

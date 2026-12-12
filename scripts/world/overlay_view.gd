@@ -18,6 +18,21 @@ const _PlaceholderIcons = preload("res://scripts/ui/placeholder_icons.gd")
 const _TowerLibrary = preload("res://scripts/towers/tower_library.gd")
 const _AuthoredObjectiveModels = preload("res://scripts/world/authored_objective_models.gd")
 
+## ---- THE DROP ROUTE DECISION, ON THE MAP ------------------------------------
+## Every surveyed route is drawn in its OWN HUE (VisualThemeData.fork_route_color) -- the same hue it
+## carries on its card in the decision panel, on its Hold button and in the banner that announces it,
+## so "Route B" is the pink road everywhere it appears. The hues are chosen to be free of the map's own
+## vocabulary (crossroads GOLD, build zone GREEN, condemned RED), because a route drawn in a colour the
+## field already uses reads as that thing. The route the drop will cut is drawn at full strength; the
+## others are the same colour at lower alpha, because they are the same KIND of thing (a road you could
+## take) and differ only in whether you took it.
+const FORK_LABEL_HELD: String = "· HELD"
+const FORK_LABEL_CURRENT: String = "· CURRENT"
+## Alternative routes are the same hue at this alpha. Measured in-game: at 0.34 the road nobody had
+## taken all but vanished over the dark districts, which put the player back to comparing one visible
+## road against nothing -- the exact "which one is Route B?" the colours exist to answer.
+const FORK_DIM_ALPHA: float = 0.62
+
 @export var theme_data: VisualThemeData
 
 var _hover_root: Node3D
@@ -486,7 +501,10 @@ func refresh_path_overlays(pgen: PathGenerator) -> void:
 			if dir.length_squared() > 0.001:
 				dash_basis = Basis.looking_at(dir.normalized(), Vector3.UP)
 			mm.set_instance_transform(i, Transform3D(dash_basis, wp))
-			var sel_col: Color = Color(1.0, 0.52, 0.18, 0.92) if pgen.preview_is_fork else theme_data.ghost_path_color
+			var sel_col: Color = (
+				fork_ribbon_color(pgen.selected_fork_candidate_index, pgen.selected_fork_candidate_index)
+				if pgen.preview_is_fork else theme_data.ghost_path_color
+			)
 			mm.set_instance_color(i, sel_col)
 		_ghost_path_multimesh.multimesh = mm
 
@@ -506,6 +524,12 @@ func _refresh_fork_candidate_overlays(pgen: PathGenerator) -> void:
 			_condemned_tower_multimesh.multimesh = null
 		return
 
+	# Once a route is HELD the question is answered and the alternatives are no longer options, so they
+	# stop being drawn: the field keeps the held route (where the drop lands) and its crushed-tower
+	# rings, and nothing else. While the question is open every surveyed route is drawn in ITS OWN
+	# colour -- the colour its card and its Hold button carry in the decision panel.
+	var route_held: bool = _fork_route_is_held()
+
 	# Condemned tower hazard rings on the currently selected candidate route
 	var condemned: Array[Vector2i] = pgen.get_condemned_tower_hexes()
 	_populate_ring_multimesh(
@@ -518,11 +542,6 @@ func _refresh_fork_candidate_overlays(pgen: PathGenerator) -> void:
 	# Unselected fork candidate ribbons
 	var unsel_transforms: Array[Transform3D] = []
 	var unsel_colors: Array[Color] = []
-	var alt_palette: Array[Color] = [
-		Color(0.25, 0.88, 1.0, 0.52),
-		Color(0.95, 0.82, 0.25, 0.52),
-		Color(0.65, 0.45, 1.0, 0.52),
-	]
 
 	for c_idx in range(pgen.fork_candidates.size()):
 		var cand: Dictionary = pgen.fork_candidates[c_idx]
@@ -530,28 +549,32 @@ func _refresh_fork_candidate_overlays(pgen: PathGenerator) -> void:
 		if nh.is_empty():
 			continue
 
+		var is_sel: bool = (c_idx == pgen.selected_fork_candidate_index)
+		if route_held and not is_sel:
+			continue
+
 		# Spawn/End label for each candidate
 		while _fork_candidate_labels.size() <= c_idx:
 			var nl := Label3D.new()
 			nl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			nl.font_size = 26
-			nl.pixel_size = 0.008
+			# Quieter than the old 26 px billboards: the routes run across the whole map, and a label
+			# that shouts is a label that covers the ground the player is trying to read.
+			nl.font_size = 20
+			nl.pixel_size = 0.0075
 			nl.no_depth_test = true
 			nl.render_priority = 6
 			add_child(nl)
 			_fork_candidate_labels.append(nl)
 
 		var lbl_node: Label3D = _fork_candidate_labels[c_idx]
+		# The route's name, in the route's own colour, is the whole label: a route is identified by its
+		# colour and its name, and the counts live on the card that also offers the actions.
 		var c_label: String = String(cand.get("label", "Route %d" % (c_idx + 1)))
-		var c_condemned: int = (cand.get("condemned_hexes", []) as Array).size()
-		var is_sel: bool = (c_idx == pgen.selected_fork_candidate_index)
-		lbl_node.text = "%s%s (%d hex, %d Crushed)" % [
-			"[SELECTED] " if is_sel else "",
-			c_label.to_upper(),
-			nh.size(),
-			c_condemned
-		]
-		lbl_node.modulate = Color(1.0, 0.62, 0.20, 1.0) if is_sel else alt_palette[c_idx % alt_palette.size()].lightened(0.35)
+		var state_str: String = ""
+		if is_sel:
+			state_str = "  %s" % (FORK_LABEL_HELD if route_held else FORK_LABEL_CURRENT)
+		lbl_node.text = "%s%s" % [c_label.to_upper(), state_str]
+		lbl_node.modulate = _fork_route_color(c_idx)
 		lbl_node.global_position = _HexMath.hex_to_world(nh[nh.size() - 1], 1.65)
 		lbl_node.visible = true
 
@@ -559,7 +582,7 @@ func _refresh_fork_candidate_overlays(pgen: PathGenerator) -> void:
 			continue
 
 		var j_idx: int = clampi(int(cand.get("join_index", 0)), 0, maxi(0, pgen.path_hexes.size() - 1))
-		var col: Color = alt_palette[c_idx % alt_palette.size()]
+		var col: Color = fork_ribbon_color(c_idx, pgen.selected_fork_candidate_index)
 		for i in range(nh.size()):
 			var gh: Vector2i = nh[i]
 			var wp: Vector3 = _HexMath.hex_to_world(gh, 0.068)
@@ -584,6 +607,36 @@ func _refresh_fork_candidate_overlays(pgen: PathGenerator) -> void:
 			u_mm.set_instance_transform(i, unsel_transforms[i])
 			u_mm.set_instance_color(i, unsel_colors[i])
 		_unselected_fork_multimesh.multimesh = u_mm
+
+
+## True when the run holds a drop route: the fork question is answered, so the map stops advertising
+## the routes nobody took. Read from the run state rather than passed in, so every refresh path (a
+## hover, a rebuild, a preview) agrees; a null GameState (headless geometry tests) means "not held".
+func _fork_route_is_held() -> bool:
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs == null:
+		return false
+	return bool(gs.call("is_fork_route_confirmed"))
+
+
+## The hue a surveyed route is drawn in, from the SHARED palette the decision panel and the alert
+## banner read too -- so the pink ribbon on the map is the pink "Route B" card and the pink "ROUTE B
+## HELD" banner. One source, no way for the three to disagree.
+func _fork_route_color(route_index: int) -> Color:
+	if theme_data != null:
+		return VisualThemeData.fork_route_color(route_index)
+	return _Theme.fork_route_color(route_index)
+
+
+## The colour a surveyed route's RIBBON is drawn in: the route's own hue at full strength when it is
+## the route the drop holds, the same hue dimmed when it is not. Never a different colour (the old
+## grey-everything-else made "Route A vs Route B" unreadable) and never a shared colour (then the two
+## roads looked like one). Used by the drawing code and by the tests, so the rule has one home.
+func fork_ribbon_color(route_index: int, selected_index: int) -> Color:
+	var hue: Color = _fork_route_color(route_index)
+	if route_index == selected_index:
+		return hue
+	return _Theme.fork_route_dim(hue, FORK_DIM_ALPHA)
 
 
 func _populate_ring_multimesh(target: MultiMeshInstance3D, hexes: Array[Vector2i], color: Color, y_offset: float, custom_mesh: ArrayMesh = null) -> void:

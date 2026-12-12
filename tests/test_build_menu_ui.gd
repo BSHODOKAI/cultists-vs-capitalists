@@ -97,17 +97,29 @@ func test_01_main_build_palette_menu_inspect_before_build_and_description_displa
 	gs.emit_signal("wave_started", 11)
 	assert(not intel_panel._next_faction_banner.visible, "Next faction / Boss Slain banner must be removed once the next round starts")
 
-	# 7. Verify IntelPanel fork route buttons use deferred signals so pressing Route B selects candidate 1 without freeing the button mid-signal
+	# 7. Verify the fork route DECISION is not a menu option. The preview opens it, the intel panel
+	#    points at it, and the wave is HELD until a route is held (the old intel row of bare
+	#    "Route A / Route B" buttons let a wave start with a route nobody had picked).
 	var p_fork: Dictionary = gs.path_generator.preview_fork(30, 2)
 	gs.emit_signal("path_preview_ready", p_fork)
 	gs.emit_signal("fork_preview_ready", gs.path_generator.fork_candidates, gs.path_generator.selected_fork_candidate_index)
-	assert(intel_panel._fork_choice_box.visible, "Fork choice box must be visible when fork preview is active")
-	assert(intel_panel._fork_buttons_row.get_child_count() >= 2, "Fork buttons row must contain at least Route A and Route B buttons")
-	var route_b_btn: Button = intel_panel._fork_buttons_row.get_child(1) as Button
-	assert(route_b_btn != null, "Route B button must exist")
-	route_b_btn.pressed.emit()
+	assert(intel_panel._fork_choice_box.visible, "Fork decision line must be visible when a fork preview is active")
+	assert(
+		intel_panel._fork_decide_button.text.contains("Choose"),
+		"The intel panel must offer the way into the decision (got '%s')" % intel_panel._fork_decide_button.text
+	)
+	var decision_panel: ForkDecisionPanel = main_inst.get_node("HUD/ForkDecisionPanel") as ForkDecisionPanel
+	assert(decision_panel != null and decision_panel.visible, "The decision panel must appear with the fork preview")
+	assert(gs.is_fork_decision_pending(), "A fork preview must open the route decision")
+	assert(not gs.request_start_wave(), "The player's Start Wave must be HELD while no route is held")
+	assert(gs.request_confirm_fork_route(1), "Holding route 1 must succeed")
 	await get_tree().process_frame
-	assert(gs.path_generator.selected_fork_candidate_index == 1, "Pressing Route B button must select candidate index 1")
+	assert(gs.path_generator.selected_fork_candidate_index == 1, "Holding Route B must select candidate index 1")
+	assert(not gs.is_fork_decision_pending(), "Holding a route must settle the decision")
+	assert(
+		intel_panel._fork_choice_header.text.contains("held"),
+		"The intel line must state the held route (got '%s')" % intel_panel._fork_choice_header.text
+	)
 
 	main_inst.queue_free()
 	clock.manual_mode = false
