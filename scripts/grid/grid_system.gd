@@ -15,14 +15,16 @@ extends RefCounted
 ## Pure logic (`RefCounted`), state passed in, no scene tree and no TowerSystem back-reference,
 ## so it is headless-testable and can never form a preload cycle with `tower_system.gd`.
 ##
-## Like the Corruption clock, overdraw never decays on its own: the way down is to stop feeding
-## it (cool rigs, sell rigs, build capacity). A called settlement is collected even if the draw
-## later falls under capacity mid-intermission -- the call is sealed.
+## The clock comes down two ways: a settlement clears it, and -- the player's own lever -- while
+## the draw FITS capacity, unsealed overdraw decays each wave. Cool the rigs, sell a rig or add
+## feed and the meter visibly retreats; stay over the line and it climbs. A settlement also buys
+## `grid_shed_cooldown_waves` of quiet before the block can trip again, so a build that cannot
+## catch up is still billed at a bounded rate instead of every other wave.
 
 const _T = preload("res://scripts/towers/tower_instance.gd")
 const _B = preload("res://scripts/towers/tower_balance_data.gd")
 
-## Accrued overdraw since the last settlement (gains only, never decays).
+## Accrued overdraw since the last settlement (gains while over, decays while under).
 var overdraw: int = 0
 ## True once accrued overdraw reached the line: the call is SEALED. The pack -- here, the shape
 ## of the outage -- is frozen at this moment and collected at the next eligible wave start.
@@ -31,6 +33,8 @@ var called: bool = false
 var shedding_active: bool = false
 ## Frozen at the call so every readout and the outage itself can never drift.
 var called_overage: int = 0
+## The wave of the last completed outage (settle). Gates when the next call may be sealed.
+var last_shed_wave: int = -999
 ## Last measured draw / capacity, for the HUD, the panels and telemetry.
 var last_draw: int = 0
 var last_capacity: int = 0
@@ -42,6 +46,7 @@ func reset() -> void:
 	called = false
 	shedding_active = false
 	called_overage = 0
+	last_shed_wave = -999
 	last_draw = 0
 	last_capacity = 0
 
@@ -85,23 +90,27 @@ func capacity_for(towers: Dictionary, balance: TowerBalanceData) -> int:
 
 
 ## Measures the wave just ended and moves the account:
-## - a wave that WAS the LOAD SHEDDING settles the grid (Jank -> baseline, account clears);
-## - otherwise, draw above capacity accrues overdraw, and reaching the line seals the call.
+## - a wave that WAS the LOAD SHEDDING settles the grid (Jank -> baseline, account clears, and
+##   the cooldown clock starts);
+## - otherwise, draw above capacity accrues overdraw, draw that FITS lets unsealed overdraw
+##   decay, and reaching the line -- once the cooldown has expired -- seals the call.
 ## Returns a summary dictionary for the caller's signals and telemetry.
-func evaluate_wave_end(towers: Dictionary, balance: TowerBalanceData, _wave: int) -> Dictionary:
+func evaluate_wave_end(towers: Dictionary, balance: TowerBalanceData, wave: int) -> Dictionary:
 	var res: Dictionary = {
 		"draw": 0,
 		"capacity": 0,
 		"overage": 0,
 		"settled": false,
 		"called_now": false,
+		"decayed": 0,
+		"cooldown_held": false,
 	}
 	# Dormant (no rigged towers at all): the Grid forgets everything, including a stale call.
 	if not has_any_rigs(towers):
 		reset()
 		return res
 	if shedding_active:
-		_settle(towers, balance)
+		_settle(towers, balance, wave)
 		res["settled"] = true
 		res["draw"] = last_draw
 		res["capacity"] = last_capacity
@@ -119,13 +128,26 @@ func evaluate_wave_end(towers: Dictionary, balance: TowerBalanceData, _wave: int
 	var overage: int = maxi(0, draw - capacity)
 	if overage > 0:
 		overdraw += overage
+	elif overdraw > 0:
+		# The missing lever: back under the line, the unsealed clock comes DOWN. A SEALED call
+		# is unaffected -- once called, only the outage clears it.
+		var decay: float = clampf(balance.grid_overdraw_decay_per_wave, 0.0, 1.0)
+		if decay > 0.0:
+			var before: int = overdraw
+			overdraw = int(floor(float(overdraw) * (1.0 - decay)))
+			res["decayed"] = before - overdraw
 	res["draw"] = draw
 	res["capacity"] = capacity
 	res["overage"] = overage
-	if not called and overdraw >= maxi(1, balance.grid_overdraw_threshold):
-		called = true
-		called_overage = overdraw
-		res["called_now"] = true
+	if not called:
+		var cooldown: int = maxi(0, balance.grid_shed_cooldown_waves)
+		var cooldown_ok: bool = cooldown <= 0 or last_shed_wave < 0 or wave >= last_shed_wave + cooldown
+		if overdraw >= maxi(1, balance.grid_overdraw_threshold) and cooldown_ok:
+			called = true
+			called_overage = overdraw
+			res["called_now"] = true
+		else:
+			res["cooldown_held"] = overdraw >= maxi(1, balance.grid_overdraw_threshold)
 	return res
 
 
@@ -162,7 +184,7 @@ func describe_state(balance: TowerBalanceData) -> Dictionary:
 
 ## The settlement: every rig's Jank drops to its built-in set value and the account clears.
 ## The outage cools the WEAR, never the design -- a T4's `jank_set` is where the rig lands.
-func _settle(towers: Dictionary, balance: TowerBalanceData) -> void:
+func _settle(towers: Dictionary, balance: TowerBalanceData, wave: int) -> void:
 	for t_var: Variant in towers.values():
 		var t: TowerInstance = t_var as TowerInstance
 		if t == null or not t.is_rigged():
@@ -172,3 +194,4 @@ func _settle(towers: Dictionary, balance: TowerBalanceData) -> void:
 	called = false
 	overdraw = 0
 	called_overage = 0
+	last_shed_wave = wave

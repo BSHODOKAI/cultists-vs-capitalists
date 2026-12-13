@@ -76,13 +76,14 @@ const LEDGER_COLOR = Color(1.0, 0.68, 0.24)
 const GRID_TOOLTIP := (
 	"THE GRID -- the Scrap path's collector, so a Rigged-heavy cult carries a bill of its own "
 	+ "(the Settlement watches the Revealed path; this watches this one).\n"
-	+ "DRAW: every Rigged tower pulls feed -- a connection cost plus its own Jank.\n"
-	+ "CAPACITY: the base feed plus every Substation Effigy you hold.\n"
-	+ "While draw fits capacity, nothing happens. Draw above capacity accrues OVERDRAW (it never "
-	+ "decays on its own). At the line the block is OVERDRAWN and the next eligible wave suffers "
-	+ "LOAD SHEDDING: every rig runs unreliable, then each settles back to its built-in Jank.\n"
-	+ "The bill is paid in downtime, never in lives. The fix is feed or fewer rigs -- and KEEP "
-	+ "cooling each rig before its Jank feeds the draw."
+	+ "DRAW: every Rigged tower pulls feed -- a connection cost plus a quarter of its Jank.\n"
+	+ "CAPACITY: the base feed plus every Substation Effigy you hold (one covers ~2-3 rigs).\n"
+	+ "While draw fits capacity, nothing happens -- and any OVERDRAW you carry comes back DOWN. "
+	+ "Draw above capacity builds overdraw instead. At the line the block is OVERDRAWN and the "
+	+ "next eligible wave suffers LOAD SHEDDING: every rig runs unreliable, then each settles "
+	+ "back to its built-in Jank. A settlement also buys a few quiet waves before the next call.\n"
+	+ "The bill is paid in downtime, never in lives. The answers: add feed (Substation Effigies), "
+	+ "cool the rigs (KEEP), or run fewer rigs."
 )
 const RITES_COLOR = Color(0.96, 0.80, 0.36)
 const GAIN_FLASH_COLOR = Color(0.92, 1.0, 0.72)

@@ -98,6 +98,8 @@ static func get_preset(name: String) -> Dictionary:
 				"jank_jam_duration_min_mult": 1.0,
 				"jank_jam_duration_max_mult": 1.0,
 				"grid_enabled": false,
+				"grid_overdraw_decay_per_wave": 0.0,
+				"grid_shed_cooldown_waves": 0,
 			}}
 		"weaker_rogues":
 			return {"tower": {

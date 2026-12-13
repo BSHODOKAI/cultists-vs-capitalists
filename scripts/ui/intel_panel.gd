@@ -319,9 +319,10 @@ func _refresh_grid_line(gs: Node, tsys: TowerSystem) -> void:
 		_grid_line_label.visible = true
 	elif draw_now > capacity:
 		_grid_line_label.text = (
-			"The grid is running hot: %d drawn against %d capacity -- overdraw never decays on its "
+			"The grid is running hot: %d drawn against %d capacity -- overdraw builds while over. "
 			% [draw_now, capacity]
-			+ "own. Add capacity (Substation Effigies) or cool/sell rigs."
+			+ "Add capacity (Substation Effigies), cool the rigs (KEEP), or sell one: back under "
+			+ "the line, the clock comes down on its own."
 		)
 		_grid_line_label.add_theme_color_override("font_color", VisualThemeData.GRID_NEAR_COLOR)
 		_grid_line_label.visible = true

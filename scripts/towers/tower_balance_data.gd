@@ -193,18 +193,35 @@ const JANK_JAM_DURATION_MAX_MULT: float = 1.5
 ## and the next wave suffers LOAD SHEDDING -- the rigs go unreliable -- after which Jank
 ## settles back to each rig's built-in set value and the account clears. The bill is paid in
 ## DOWNTIME, never in lives. Disable (`grid_enabled = false`) = legacy exactly.
+##
+## CALIBRATED 2026-12-13 from the first deep Rigged 2.0 playtest (seed 3570443, w51): the
+## original numbers (4 + FULL Jank per rig, 100 base, +30/substation, overdraw never decays,
+## no cooldown) called LOAD SHEDDING every 2-3 waves for the whole back half of the run and
+## capacity could never catch up (9 substations built; draw 1095 vs capacity 370), so the
+## "bill" was weather rather than a debt the player could answer. The draw now weighs the
+## CONNECTION more than the wear (cooling halves a rig's draw), one substation covers ~2-3
+## unmanaged rigs, the clock DECAYS while the draw fits (the missing lever -- cool rigs, sell
+## rigs or add feed and the meter visibly comes back down), and a settlement buys at least
+## `grid_shed_cooldown_waves` of quiet before the block can trip again.
 const GRID_ENABLED: bool = true
-## Feed capacity with no infrastructure at all: a modest rigged build fits.
-const GRID_BASE_CAPACITY: int = 100
-## Draw of one Rigged tower: a flat connection cost plus its own Jank (a hot rig pulls more).
-const GRID_DRAW_PER_RIG: int = 4
-const GRID_DRAW_PER_JANK_POINT: float = 1.0
+## Feed capacity with no infrastructure at all: a modest rigged build (~10 rigs) fits untouched.
+const GRID_BASE_CAPACITY: int = 150
+## Draw of one Rigged tower: a flat connection cost plus a quarter of its Jank (a hot rig pulls
+## more, a kept-cool rig barely adds). Cooling a rig is therefore also a grid fix.
+const GRID_DRAW_PER_RIG: int = 6
+const GRID_DRAW_PER_JANK_POINT: float = 0.25
 ## Capacity one operational `substation_effigy` contributes (its nodes' `grid_capacity`
-## behavior params add on top, data-driven, so an upgrade can route more current).
-const GRID_SUBSTATION_CAPACITY: int = 30
-## Accrued overdraw that seals the call. It never decays: like the Corruption clock, the
-## only way down is to stop feeding it (and the settlement itself).
+## behavior params add on top, data-driven, so an upgrade can route more current). Sized so a
+## substation covers roughly 2-3 unmanaged rigs: feed is an answer that can keep pace.
+const GRID_SUBSTATION_CAPACITY: int = 50
+## Accrued overdraw that seals the call.
 const GRID_OVERDRAW_THRESHOLD: int = 100
+## While the draw FITS capacity, unsealed overdraw decays by this fraction each wave (0 = the
+## legacy "never comes down"). This is the Grid's answer to Penance: the player's lever.
+const GRID_OVERDRAW_DECAY_PER_WAVE: float = 0.5
+## Minimum waves between an outage (the settle wave) and the next call being sealed, so a build
+## that cannot catch up is still billed at a bounded rate rather than every other wave. 0 = off.
+const GRID_SHED_COOLDOWN_WAVES: int = 3
 ## Jam chance every Rigged tower rolls on a LOAD SHEDDING wave, regardless of its own Jank.
 const GRID_SHED_JAM_CHANCE: float = 0.8
 
@@ -348,6 +365,8 @@ const CC_DR_STEP_3_MULT: float = 0.25
 @export var grid_draw_per_jank_point: float = GRID_DRAW_PER_JANK_POINT
 @export var grid_substation_capacity: int = GRID_SUBSTATION_CAPACITY
 @export var grid_overdraw_threshold: int = GRID_OVERDRAW_THRESHOLD
+@export var grid_overdraw_decay_per_wave: float = GRID_OVERDRAW_DECAY_PER_WAVE
+@export var grid_shed_cooldown_waves: int = GRID_SHED_COOLDOWN_WAVES
 @export var grid_shed_jam_chance: float = GRID_SHED_JAM_CHANCE
 
 @export var boss_wave_interval: int = BOSS_WAVE_INTERVAL

@@ -252,6 +252,13 @@ alone — jagged/handmade vs sleek/branded.
   with the trapdoor missing.
 - **Do** bill in the branch's own currency: the Grid collects **downtime** (rigs go dark for a wave),
   never lives. The Scrap engineer's punishment is her own machines failing, not the Sanctum burning.
+- **Do** give every ledger a lever. The Corruption clock has Penance; the Grid's is coming back under
+  the line (unsealed overdraw decays when the draw fits) plus the quiet an outage buys. A meter with no
+  lever is weather — the first deep Rigged 2.0 playtest (seed 3570443: 16 outages in 50 waves while
+  nine substations failed to catch up) is exactly what a leverless collector reads like.
+- **Do** size the answer to the problem: one substation covers ~2-3 unmanaged rigs and a modest rigged
+  build fits the base feed untouched. If the player's investment cannot ever catch the meter, the meter
+  is not a debt — it is a wall with a bill glued to it.
 - **Do** let heat be a bargain, not a bonus: a worn rig hits harder *and* draws more *and* jams
   longer. Power and price must move together or the "choice" is a formality.
 - **Do** keep upkeep a POLICY. KEEP is set once per rig and paid at the intermission; the player

@@ -169,14 +169,23 @@ func test_04_grid_draw_capacity_overdraw_call_and_settle() -> void:
 	var sys := _make_test_system()
 	var rig: TowerInstance = _rig_a_nail_gun(sys, Vector2i(3, 1))
 
-	# Draw = flat connection cost + the rig's own Jank (4 + 10).
-	assert(sys.power_grid.draw_for(sys.towers, sys.balance) == 14, "One 10-Jank rig must draw 4 + 10")
+	# Draw = flat connection cost + a quarter of the rig's Jank (shipped: 6 + 0.25 x 10 -> 6 + 3).
+	assert(
+		sys.power_grid.draw_for(sys.towers, sys.balance) == 9,
+		"One 10-Jank rig must draw 6 + ceil(0.25 x 10) = 9 (got %d)"
+			% sys.power_grid.draw_for(sys.towers, sys.balance)
+	)
 
-	# Cap a visualized test window: capacity 8, line 12, so one rig is over from the first wave.
+	# Pin the arithmetic window explicitly: draw 14, capacity 8, line 12, cooldown off, so the
+	# call/settle flow below is isolated from the shipped calibration knobs.
 	var bal: TowerBalanceData = sys.balance.duplicate()
 	sys.balance = bal
+	bal.grid_draw_per_rig = 14
+	bal.grid_draw_per_jank_point = 0.0
 	bal.grid_base_capacity = 8
 	bal.grid_overdraw_threshold = 12
+	bal.grid_shed_cooldown_waves = 0
+	assert(sys.power_grid.draw_for(sys.towers, bal) == 14, "The pinned draw must be 14")
 	assert(sys.power_grid.capacity_for(sys.towers, bal) == 8, "Base capacity with no infrastructure")
 
 	var first: Dictionary = sys.power_grid.evaluate_wave_end(sys.towers, bal, 1)
@@ -198,18 +207,20 @@ func test_04_grid_draw_capacity_overdraw_call_and_settle() -> void:
 	assert(bool(settle_res.get("settled", false)), "The outage wave end must settle the account")
 	assert(rig.jank == rig.jank_baseline, "The settle must drop Jank to the rig's built-in set value")
 	assert(sys.power_grid.overdraw == 0 and not sys.power_grid.called and not sys.power_grid.shedding_active, "The account must clear")
+	assert(sys.power_grid.last_shed_wave == 3, "The settle must book the outage wave for the cooldown")
 
-	# A substation carries capacity: +30 installed feed (its own system, so the call math above
-	# stays untouched by the extra feed).
+	# A substation carries capacity -- `grid_substation_capacity` installed feed (its own system,
+	# so the call math above stays untouched by the extra feed).
 	var sys2 := _make_test_system()
 	sys2.place_tower(Vector2i(3, 1), "substation_effigy")
+	var sub_cap: int = sys2.balance.grid_substation_capacity
 	assert(
-		sys2.power_grid.capacity_for(sys2.towers, sys2.balance) == sys2.balance.grid_base_capacity + 30,
+		sys2.power_grid.capacity_for(sys2.towers, sys2.balance) == sys2.balance.grid_base_capacity + sub_cap,
 		"One substation must add its grid capacity (got %d)" % sys2.power_grid.capacity_for(sys2.towers, sys2.balance)
 	)
 	var rig2: TowerInstance = _rig_a_nail_gun(sys2, Vector2i(5, 1))
 	assert(
-		sys2.power_grid.capacity_for(sys2.towers, sys2.balance) == sys2.balance.grid_base_capacity + 30,
+		sys2.power_grid.capacity_for(sys2.towers, sys2.balance) == sys2.balance.grid_base_capacity + sub_cap,
 		"A rigged tower that is NOT a substation must add no capacity"
 	)
 	assert(rig2.is_rigged(), "Substation-capacity system must still hold a rig for draw symmetry")
@@ -277,6 +288,8 @@ func test_07_ablation_restores_legacy_jank_exactly() -> void:
 	bal.jank_jam_duration_min_mult = 1.0
 	bal.jank_jam_duration_max_mult = 1.0
 	bal.grid_enabled = false
+	bal.grid_overdraw_decay_per_wave = 0.0
+	bal.grid_shed_cooldown_waves = 0
 
 	var rig: TowerInstance = _rig_a_nail_gun(sys, Vector2i(3, 1))
 	assert(rig.jank == 10, "Legacy: set value only")
@@ -546,3 +559,110 @@ func test_10_shedding_wave_suppresses_corporate_notices() -> void:
 	gs.call("_enter_intermission")
 	assert(gs.locked_roster.wave_number == serving_wave, "The intermission must lock the probed wave")
 	assert(gs.locked_roster.directives.is_empty(), "A LOAD SHEDDING night must serve no Corporate Directives (one beat per wave)")
+
+
+# --- Test 13: the two levers -- decay under the line, cooldown after an outage ------------------
+
+func test_13_overdraw_decays_under_the_line_and_calls_respect_the_cooldown() -> void:
+	var sys := _make_test_system()
+	var rig: TowerInstance = _rig_a_nail_gun(sys, Vector2i(3, 1))
+	assert(rig.is_rigged(), "Fixture must hold a rig")
+	var bal: TowerBalanceData = sys.balance.duplicate()
+	sys.balance = bal
+	bal.grid_draw_per_rig = 14
+	bal.grid_draw_per_jank_point = 0.0
+	bal.grid_base_capacity = 8
+	bal.grid_overdraw_threshold = 100
+
+	# Build unsealed overdraw: 6/wave, well under the line.
+	sys.power_grid.evaluate_wave_end(sys.towers, bal, 1)
+	sys.power_grid.evaluate_wave_end(sys.towers, bal, 2)
+	assert(sys.power_grid.overdraw == 12, "Two waves over must accrue 12")
+
+	# THE LEVER: add feed so the draw fits, and the clock comes DOWN by half each wave.
+	bal.grid_base_capacity = 40
+	var d3: Dictionary = sys.power_grid.evaluate_wave_end(sys.towers, bal, 3)
+	assert(int(d3.get("decayed", 0)) == 6 and sys.power_grid.overdraw == 6, "Back under the line the clock must halve (12 -> 6)")
+	sys.power_grid.evaluate_wave_end(sys.towers, bal, 4)
+	assert(sys.power_grid.overdraw == 3, "The decay must keep working (6 -> 3)")
+	sys.power_grid.evaluate_wave_end(sys.towers, bal, 5)
+	assert(sys.power_grid.overdraw == 1, "The decay must floor (3 -> 1)")
+	sys.power_grid.evaluate_wave_end(sys.towers, bal, 6)
+	assert(sys.power_grid.overdraw == 0, "The decay must reach zero (1 -> 0)")
+	assert(not sys.power_grid.called, "A decayed clock must never have called")
+
+	# THE COOLDOWN: a build that cannot catch up is still billed at a bounded rate.
+	bal.grid_base_capacity = 8
+	bal.grid_overdraw_threshold = 12
+	bal.grid_shed_cooldown_waves = 3
+	sys.power_grid.evaluate_wave_end(sys.towers, bal, 7)
+	var c8: Dictionary = sys.power_grid.evaluate_wave_end(sys.towers, bal, 8)
+	assert(bool(c8.get("called_now", false)), "First crossing of the line must call")
+	assert(sys.power_grid.begin_collection(), "The call must collect")
+	sys.power_grid.evaluate_wave_end(sys.towers, bal, 9)
+	assert(sys.power_grid.last_shed_wave == 9, "The outage wave must be booked")
+	assert(not sys.power_grid.called and sys.power_grid.overdraw == 0, "The settle must clear the account")
+
+	# Immediately over again: 6, then 12 >= 12, but the cooldown holds the call until wave 12.
+	sys.power_grid.evaluate_wave_end(sys.towers, bal, 10)
+	var c11: Dictionary = sys.power_grid.evaluate_wave_end(sys.towers, bal, 11)
+	assert(sys.power_grid.overdraw == 12, "The clock must still accrue during the cooldown")
+	assert(not bool(c11.get("called_now", false)), "No call within `grid_shed_cooldown_waves` of the last outage")
+	assert(bool(c11.get("cooldown_held", false)), "The held call must be visible to the caller")
+	assert(not sys.power_grid.called, "A held call is not sealed")
+	var c12: Dictionary = sys.power_grid.evaluate_wave_end(sys.towers, bal, 12)
+	assert(bool(c12.get("called_now", false)), "Once the cooldown expires the call must seal again")
+	assert(sys.power_grid.get_pending_overage() == 18, "The frozen promise carries the accrued clock")
+
+
+# --- Test 14: the shipped calibration (the 2026-12-13 playtest retune) --------------------------
+
+func test_14_shipped_calibration_makes_a_modest_build_fit() -> void:
+	var sys := _make_test_system()
+	var bal: TowerBalanceData = sys.balance
+
+	# The knobs as shipped (calibrated from the first deep Rigged 2.0 run, seed 3570443): the draw
+	# weighs the CONNECTION more than the wear, one substation covers ~2-3 unmanaged rigs, the
+	# clock decays under the line, and an outage buys quiet waves.
+	assert(bal.grid_base_capacity == 150, "Shipped base capacity must be 150")
+	assert(bal.grid_draw_per_rig == 6, "Shipped draw per rig must be 6")
+	assert(is_equal_approx(bal.grid_draw_per_jank_point, 0.25), "Shipped draw per Jank point must be 0.25")
+	assert(bal.grid_substation_capacity == 50, "Shipped substation capacity must be 50")
+	assert(bal.grid_overdraw_threshold == 100, "Shipped overdraw threshold must be 100")
+	assert(is_equal_approx(bal.grid_overdraw_decay_per_wave, 0.5), "Shipped overdraw decay must be 0.5/wave")
+	assert(bal.grid_shed_cooldown_waves == 3, "Shipped shed cooldown must be 3 waves")
+
+	# A modest build fits the base feed untouched: 10 rigs at the T3 baseline (Jank 10) draw
+	# 10 x (6 + 3) = 90 against 150 -- the early/mid game never meets the Grid by accident.
+	var placed: int = _place_rigs(sys, 10)
+	assert(placed == 10, "Fixture must place ten rigs (got %d)" % placed)
+	var draw: int = sys.power_grid.draw_for(sys.towers, bal)
+	var capacity: int = sys.power_grid.capacity_for(sys.towers, bal)
+	assert(draw == placed * 9, "Ten 10-Jank rigs must draw 9 each (got %d for %d rigs)" % [draw, placed])
+	assert(draw < capacity, "A modest rigged build must fit the base feed (draw %d < capacity %d)" % [draw, capacity])
+
+	# ...and the same build crossed by a bigger fleet DOES trip, so the Grid still collects.
+	placed += _place_rigs(sys, 18)
+	var draw_big: int = sys.power_grid.draw_for(sys.towers, bal)
+	assert(placed == 28, "Fixture must place twenty-eight rigs (got %d)" % placed)
+	assert(draw_big > capacity, "A big uncooled fleet must go over capacity (draw %d vs %d)" % [draw_big, capacity])
+	var res: Dictionary = sys.power_grid.evaluate_wave_end(sys.towers, bal, 1)
+	assert(int(res.get("overage", 0)) > 0, "Over the line the clock must accrue")
+
+
+## Places up to [param count] more rigged nail guns on any legal hex the test system has room
+## for, and returns how many were placed. Scanning rather than hardcoding hexes keeps the test
+## honest about which hexes the build rules actually accept.
+static func _place_rigs(sys: TowerSystem, count: int) -> int:
+	var placed: int = 0
+	for r: int in range(-2, 3):
+		for q: int in range(0, 15):
+			if placed >= count:
+				return placed
+			var h := Vector2i(q, r)
+			if not sys.can_place_tower(h, "hexed_nail_gun"):
+				continue
+			var rig: TowerInstance = _rig_a_nail_gun(sys, h)
+			if rig != null and rig.is_rigged():
+				placed += 1
+	return placed

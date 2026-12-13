@@ -140,11 +140,15 @@ Rigged towers now carry their branch's own small ledger (see AGENTS §5 "Rigged 
 - **KEEP (policy, not procedure):** a KEPT rig is serviced every intermission — −10 Jank for 15 Scrap,
   all-or-nothing, paid through `GameState.spend`. Per-rig toggle in `TowerPanel`, plus a "keep new rigs"
   policy. **Maintenance** (15 Scrap → −10 Jank) remains as a spot fix.
-- **THE GRID:** every rig draws `4 + its Jank` feed against `100` base capacity + `30` per
+- **THE GRID:** every rig draws `6 + 0.25 x its Jank` feed against `150` base capacity + `50` per
   `substation_effigy` (`grid_capacity` behavior params add on top → the substation is the infrastructure
-  that lets a rigged build grow). Over capacity accrues OVERDRAW; at the line the block is OVERDRAWN and
-  the next clean wave suffers LOAD SHEDDING (every rig jams unreliably), then every rig settles back to
-  its built-in set Jank. Watch the TopBar `GRID d/c` chip; the IntelPanel names the fix.
+  that lets a rigged build grow; one covers ~2-3 unmanaged rigs). Over capacity accrues OVERDRAW; at
+  the line the block is OVERDRAWN and the next clean wave suffers LOAD SHEDDING (every rig jams
+  unreliably), then every rig settles back to its built-in set Jank. **Back under the line, unsealed
+  overdraw decays by half each wave** — cooling rigs, selling one, or adding feed is a real answer —
+  and an outage buys 3 quiet waves before the next call can seal. Watch the TopBar `GRID d/c` chip;
+  the IntelPanel names the fix. (Calibrated 2026-12-13 from the first deep playtest, which showed the
+  first-draft numbers could never be caught up with.)
 
 ### 2.4 Cross-tower synergies
 
