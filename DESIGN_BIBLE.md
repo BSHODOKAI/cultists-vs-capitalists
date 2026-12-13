@@ -272,6 +272,19 @@ alone — jagged/handmade vs sleek/branded.
 - **Don't** let it wake early: with no rigged towers the Grid is dormant and invisible. A player who
   never took the Scrap path never learns it existed, and that is correct.
 
+### Doctrines — progression is bought with debt
+- **Do** make survival buy power at a RISING price: a policy sworn after a survived reckoning, paid for
+  with debt that outlives the cycle that provoked it. The bill is the mechanic, not a penalty bolted
+  onto a reward.
+- **Do** put the bill where the choice and the collection are: printed on the card that asks for the
+  pick, listed in the chip that counts what you carry, and itemized in the settlement pre-warning
+  ("Doctrines add +N settlement debt."). A price that is not stated is a hidden bill.
+- **Don't** let a settlement write off a doctrine's debt. The cycle's write-off exists for CYCLE debt —
+  that is what keeps one spending spree from spiraling — while a sworn policy is a different kind of
+  debt: chosen, standing, and carried to the end of the run.
+- **Don't** hold a wave for a draft. A fork holds because the ground is about to change under the
+  player's feet; a doctrine waits until the player is ready to sign.
+
 ### UI Copy & Presentation
 - **Do** write UI like a corporate system: ALL-CAPS alerts, terse intel, flat debriefs, a boss bar
   labeled *"Corporate Executive Threat."*

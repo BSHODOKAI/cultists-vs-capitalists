@@ -38,6 +38,9 @@ var _penance_button: Button
 var _rites_label: Label
 var _attention_label: Label
 var _grid_label: Label
+## DOCTRINES: the run's sworn policies, as a chip beside the two ledgers. Visible once the cult
+## carries one (or a draft is waiting); its hover lists EVERY policy and what it bills.
+var _doctrines_label: Label
 var _draw_rite_button: Button
 
 var _hbox: HBoxContainer
@@ -271,6 +274,19 @@ func _build_ui() -> void:
 	_hbox.add_child(_grid_label)
 	_track_font(_grid_label)
 
+	# DOCTRINES: the run-long policies sworn after survived reckonings, sitting after the two
+	# ledgers because they are what the cult owes BOTH cycles. Hidden until the first policy is
+	# sworn or the first draft waits, and the hover is the whole ledger: every policy, its effect,
+	# and the bill it carries -- a price that is not stated is a price that was hidden.
+	_doctrines_label = Label.new()
+	_doctrines_label.text = "DOCTRINES (0)"
+	_doctrines_label.add_theme_font_size_override("font_size", 13)
+	_doctrines_label.add_theme_color_override("font_color", VisualThemeData.DOCTRINE_COLOR)
+	_doctrines_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	_doctrines_label.visible = false
+	_hbox.add_child(_doctrines_label)
+	_track_font(_doctrines_label)
+
 	# The button spells out its price in its own label, because "Draw Rite" alone never told
 	# the player what it costs. The exact Corruption cost is filled in by refresh(), which
 	# reads it from balance so the two can never drift apart.
@@ -490,11 +506,12 @@ static func _invalidate_tooltip_sources_cache() -> void:
 
 
 func _compute_fit_sig() -> String:
-	return "%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d" % [
+	return "%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d" % [
 		roundi(_available_width()),
 		1 if (_penance_button != null and _penance_button.visible) else 0,
 		1 if (_draw_rite_button != null and _draw_rite_button.visible) else 0,
 		1 if (_grid_label != null and _grid_label.visible) else 0,
+		1 if (_doctrines_label != null and _doctrines_label.visible) else 0,
 		_lives_label.text.length() if _lives_label != null else 0,
 		_wave_label.text.length() if _wave_label != null else 0,
 		_faction_label.text.length() if _faction_label != null else 0,
@@ -503,6 +520,7 @@ func _compute_fit_sig() -> String:
 		_rites_label.text.length() if _rites_label != null else 0,
 		_corruption_label.text.length() if _corruption_label != null else 0,
 		_grid_label.text.length() if _grid_label != null else 0,
+		_doctrines_label.text.length() if _doctrines_label != null else 0,
 	]
 
 
@@ -547,6 +565,32 @@ func _refresh_grid_readout(gs: Node, tsys: TowerSystem) -> void:
 		_grid_label.add_theme_color_override(
 			"font_color", VisualThemeData.GRID_NEAR_COLOR if near else VisualThemeData.GRID_COLOR
 		)
+
+
+## DOCTRINES: one chip, one tooltip. Quiet while nothing is sworn, marked while a draft waits, and
+## the tooltip is the whole ledger -- every policy in the order it was sworn, what it does, and the
+## bill it carries -- followed by the aggregated bill the settlement will collect.
+func _refresh_doctrines_readout(gs: Node) -> void:
+	var book: DoctrineSystem = gs.get("doctrine_system") as DoctrineSystem if gs != null else null
+	if book == null or (book.owned.is_empty() and not book.pending):
+		_doctrines_label.visible = false
+		return
+	_doctrines_label.visible = true
+	_doctrines_label.text = (
+		"DOCTRINES (%d) · DRAFT" % book.owned.size() if book.pending
+		else "DOCTRINES (%d)" % book.owned.size()
+	)
+	var lines: PackedStringArray = []
+	lines.append("Doctrines — run-long policies sworn after survived reckonings.")
+	if book.pending:
+		lines.append("A DRAFT IS WAITING in the left rail — swear one card. It does not hold the wave.")
+	for d: DoctrineData in book.get_owned_data():
+		lines.append("")
+		lines.append("%s — %s" % [d.display_name, d.description])
+		lines.append("   Bill: %s" % d.get_bill_line())
+	lines.append("")
+	lines.append(book.get_bill_summary() + ".")
+	_doctrines_label.tooltip_text = "\n".join(lines)
 
 
 func refresh() -> void:
@@ -645,6 +689,9 @@ func refresh() -> void:
 
 	if _grid_label != null:
 		_refresh_grid_readout(gs, tsys_row)
+
+	if _doctrines_label != null:
+		_refresh_doctrines_readout(gs)
 
 	# The visible set of readouts (e.g. the Draw Rite button appears once a Rite is held) can
 	# change the row's width. _apply_fit is a cheap no-op when the (width, content) signature is

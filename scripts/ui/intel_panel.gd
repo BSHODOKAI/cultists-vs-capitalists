@@ -232,6 +232,18 @@ func _on_state_changed(_old_state: int, new_state: int) -> void:
 ## constantly mid-wave), so it must not rebuild the unit-icon row the way refresh() does.
 ## Deliberately compact: this is the one detailed channel (a docked panel, not a screen banner),
 ## so it stays terse rather than shouting.
+## Doctrine debt is debt the cult CHOSE, so the settlement pre-warning itemizes it instead of
+## folding it into the total: "+N from doctrines". Empty when nothing is sworn (or the tower system
+## is absent), so the standard lines read exactly as they did before doctrines existed.
+func _doctrine_debt_suffix(tsys: TowerSystem) -> String:
+	if tsys == null:
+		return ""
+	var debt: int = tsys.get_doctrine_debt()
+	if debt <= 0:
+		return ""
+	return "\nDoctrines add +%d settlement debt." % debt
+
+
 func _refresh_brink_only() -> void:
 	if _brink_label == null:
 		return
@@ -250,6 +262,7 @@ func _refresh_brink_only() -> void:
 			"THE DEBT IS CALLED: %d %s collected when the next wave starts - %d lives a breach.\n"
 			% [c_count, c_noun, c_leak]
 			+ "The pack is sealed; no spend can un-call it now."
+			+ _doctrine_debt_suffix(tsys)
 		)
 		_brink_label.visible = true
 	elif tsys.is_at_reckoning_brink():
@@ -260,6 +273,7 @@ func _refresh_brink_only() -> void:
 			"At the ceiling: starting this wave collects %d %s - %d lives a breach.\n"
 			% [count, noun, leak]
 			+ "Push the call later: Penance (%d Off) -- spending Rites does not." % penance
+			+ _doctrine_debt_suffix(tsys)
 		)
 		_brink_label.visible = true
 	elif tsys.is_late_reckoning_wave(int(gs.call("get_upcoming_wave_number"))):

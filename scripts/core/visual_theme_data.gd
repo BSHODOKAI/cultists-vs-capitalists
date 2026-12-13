@@ -83,6 +83,14 @@ const GRID_COLOR: Color = Color(0.95, 0.78, 0.42)
 const GRID_NEAR_COLOR: Color = Color(1.0, 0.62, 0.22)
 const GRID_OVER_COLOR: Color = Color(1.0, 0.38, 0.30)
 
+## DOCTRINES -- the run-long policies sworn after a survived reckoning. Bone-white for the vow
+## itself: uncrowded on the field (gold is crossroads, green is the build zone, red is condemned,
+## amber belongs to the two meters), and cold enough to read as an oath rather than a threat.
+## The BILL is printed in the condemned red -- a bill is what the policy crushes, and it is never
+## hidden (see the draft cards, the TopBar tooltip and the settlement pre-warning).
+const DOCTRINE_COLOR: Color = Color(0.90, 0.93, 1.0)
+const DOCTRINE_BILL_COLOR: Color = Color(1.0, 0.50, 0.42)
+
 @export_group("Objective Colors")
 ## Site nobody holds yet: corporations can still take it. Kept bright, because an
 ## unclaimed site is the one a player most needs to FIND -- a faint version of this

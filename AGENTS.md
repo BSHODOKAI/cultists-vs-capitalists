@@ -185,6 +185,18 @@ All eleven towers carry it. Each scales **the stat it actually has** — damage 
 | `tithe_box` | `the_plate_never_empties` (+40% income, +0.4%/Corruption income, +1 Corruption/kill) | `the_till_audits_itself` (+75% income, +0.7%/Corruption income, +2 Corruption and +1 Offering/kill) |
 | `dead_air_altar` | `tithe_of_stillness` (+0.4%/Corruption slow aura, +1 Corruption/kill) | `the_ledger_holds_its_breath` (+0.7%/Corruption slow aura, +1 hex, +2 Corruption/kill) |
 
+### Doctrines (run-long policies; the bill outlives the cycle)
+
+Progression is bought with debt. A reckoning that is collected at a wave start and then **survived** (the wave clears) opens a **DOCTRINE DRAFT** at the intermission that follows: three cards from `data/doctrines/*.tres` (12 total), **one forced pick** — the debt *is* the progression; standing still is not on offer. The draft **never holds the wave** (unlike the fork decision: a doctrine is a reward moment, and a reward that gates the next wave would be a chore), the cards **never re-roll under the player's hand** (a second survived reckoning while a draft is open leaves the same three cards face-up), and the take is a logged `take_doctrine` command, so a replay reads the same deck and swears the same policy.
+
+Every card carries a **BILL**, printed on its own face:
+- **`settlement_debt_add`** (every card): **permanent** debt folded into the settlement's severity — `TowerSystem.get_rite_debt_severity` reads `rite_debt + doctrine_debt` — and deliberately NOT written off when a settlement clears the account, because that write-off is what the cycle does to *cycle* debt (`settlement_resets_corruption` clears `rite_debt`, never the book). Sized at ~a quarter of a Rogue level per card: surviving buys power at a rising price, never a cliff. The Intel pre-warning itemizes it: `Doctrines add +N settlement debt.`
+- **Two narrow surcharge keys:** `rite_cost_add` (COLD LEDGER: every Rite drawn costs +1 Corruption — the surcharge lands after the Reservoir discount, so a site never silently cancels a bill) and `shed_jam_chance_add` (FUSED OUT: +10% jam chance on the LOAD SHEDDING roll).
+
+Effects aggregate neutral and are read at exactly one call site each (`DoctrineSystem.get_effects` → `TowerSystem.apply_doctrine_state`, pushed by `GameState._sync_doctrine_effects`): `+40` grid capacity (HEAVY FEED), KEEP servicing −25% (NIGHT SHIFT), the outage lands every rig at **0 Jank** (FUSED OUT), jam durations −20% (LONG HOURS), kill Scrap +15% (SALVAGE RIGHTS), Offering income +15% (ROLLING TITHE), build costs −8% (BULK RATE), sell refunds +15% (WIDOW'S SHARE), all-tower damage +8% (STANDING ORDER), detection +1 hex (SLEEPLESS WATCH), the settlement clock gains 15% less (COLD LEDGER; floor 1 per landing feed, so a policy can slow the clock but never round a feed to nothing), the settlement line +15 (PATIENT DEBT).
+
+Deck: shuffled from `run_seed ^ DoctrineSystem.DOCTRINE_SEED_SALT` (its own stream — a doctrine never perturbs events, directives or rosters), drawn without replacement; a draft skips owned ids and a fully-read book stops drafting. UI: left-rail `DOCTRINE` draft panel (`ForkDecisionPanel` pattern; docks below the fork when both are open; each card shows its effect and its **bill line**), a `DOCTRINES (n)` TopBar chip whose hover lists every policy with the bill it carries, the Intel itemization above, and a TelegraphLayer banner at draft open. Signals: `doctrine_draft_opened(options)` / `doctrine_taken(doctrine_id, owned_count)`; event-log telemetry `doctrine_draft_opened` / `doctrine_taken`. Guarded by `tests/test_doctrine_system.gd` (12 tests).
+
 ## 6. Factions, Enemy Units, Bosses & Leveling
 
 All 16 regular units live in `res://data/units/*.tres` and all 5 bosses live in `res://data/units/bosses/*.tres`, loaded via `UnitLibrary` (`res://scripts/units/unit_library.gd`). A full human-readable accounting — including the Rogue Entity and the ability-component reference — lives in [`UNITS.md`](UNITS.md).
@@ -463,6 +475,7 @@ Full reference and future `WaveDirector` integration recipes live in `res://PLAY
 - `tower_jammed(tower_id, hex)` — a Rigged tower actually went dark this moment (a scheduled jam or a LOAD SHEDDING roll at wave start), not merely a jam roll.
 - `grid_overdrawn_called(overage, next_wave)` / `load_shedding_started(wave_number)` / `load_shedding_settled(wave_number)` — THE GRID: the block tripped (sealed), the outage itself, and the settle (Jank back to each rig's baseline, account cleared).
 - `tower_keep_changed(tower)` — a rig joined or left the KEEP contract (per-rig toggle or the auto-keep policy).
+- `doctrine_draft_opened(options)` / `doctrine_taken(doctrine_id, owned_count)` — the DOCTRINE DRAFT opened (the intermission after a survived reckoning; `options` are card ids) and a policy was sworn. From that moment its bill is standing settlement debt.
 - `reckoning_started(rogue_count, severity, leak_cost, spawn_world_pos, kind)` — `kind` is `"corruption"` (the meter's settlement was collected) or `"ledger"` (THE LEDGER came due, Corruption-independent). The HUD names the two differently, so the alert must carry the distinction rather than infer it.
 
 ### Directory Structure
@@ -482,6 +495,7 @@ res://
 │   ├── visual_theme.tres
 │   ├── biomes/         # BiomeData resources (urban_center.tres)
 │   ├── directives/     # 8 Corporate Directive notices (DirectiveData)
+│   ├── doctrines/      # 12 DoctrineData resources (run-long policies, each with its bill)
 │   ├── towers/         # 11 TowerData resources
 │   ├── upgrades/       # 77 UpgradeNode resources
 │   └── units/          # 16 regular UnitData + rogue_entity.tres + bosses/ (5 Boss UnitData)
@@ -493,6 +507,7 @@ res://
 │   ├── audio/          # AudioBalanceData, AudioCueSystem, AudioSettings, SoundManager
 │   ├── core/           # SimClock, GameState, HexMath, HexSpatialIndex, DisplaySettings, VisualThemeData
 │   ├── director/       # WaveDirector, WaveRoster, CoverageTracker, DirectorBalanceData, DirectorSimulator, DirectiveData, DirectiveLibrary
+│   ├── doctrines/      # DoctrineData, DoctrineLibrary, DoctrineSystem (run-long policies drafted after survived reckonings)
 │   ├── events/         # RunEventSystem, EventData, EventBalanceData, EventLibrary
 │   ├── objectives/     # ObjectiveSystem, ObjectiveInstance, ObjectiveData, ObjectiveBalanceData, ObjectiveLibrary
 │   ├── path/           # HexGrid, PathGenerator, PathConstants, PathBalanceData

@@ -20,6 +20,10 @@ const _HexGrid = preload("res://scripts/path/hex_grid.gd")
 const _TowerSystem = preload("res://scripts/towers/tower_system.gd")
 const _GameState = preload("res://scripts/core/game_state.gd")
 const _SimClock = preload("res://scripts/core/sim_clock.gd")
+const _TopBar = preload("res://scripts/ui/top_bar.gd")
+const _IntelPanel = preload("res://scripts/ui/intel_panel.gd")
+const _DoctrinePanel = preload("res://scripts/ui/doctrine_panel.gd")
+const _Telegraph = preload("res://scripts/ui/telegraph_layer.gd")
 
 
 func _get_game_state() -> GameStateNode:
@@ -64,6 +68,16 @@ func _event_logged(gs: GameStateNode, kind: String) -> bool:
 		if String(e.get("event", "")) == kind:
 			return true
 	return false
+
+
+## Starts a run and parks it in the intermission that opens a doctrine draft (a reckoning was
+## collected on the wave that just ended). Mirrors the GameState integration test's mechanism.
+func _park_with_draft(gs: GameStateNode, seed_val: int) -> void:
+	gs.start_new_run(seed_val)
+	gs.set("_reckoning_collected_this_wave", true)
+	gs.set("current_wave", 3)
+	gs.call("_enter_intermission")
+	assert(gs.doctrine_system.pending, "Setup must leave a draft open")
 
 
 func test_01_catalog_is_complete_and_legible() -> void:
@@ -343,3 +357,115 @@ func test_08_tower_system_reads_doctrine_effects_and_bills() -> void:
 		"Clearing must restore the base line"
 	)
 	assert(int(sys.get_grid_state()["capacity"]) == sys.balance.grid_base_capacity, "Clearing must drop the feed")
+
+
+# --- Test 9: the draft panel -- three cards, each with its bill, and the take path ------------
+
+func test_09_doctrine_panel_offers_three_cards_with_their_bills() -> void:
+	_get_sim_clock()
+	var gs: GameStateNode = _get_game_state()
+	_park_with_draft(gs, 777201)
+	var panel: DoctrinePanel = _DoctrinePanel.new()
+	add_child(panel)
+	assert(panel.visible, "An open draft must show the panel")
+	var cards: Array[Dictionary] = panel.get_card_summaries()
+	assert(cards.size() == 3, "Three cards must be offered, got %d" % cards.size())
+	for c: Dictionary in cards:
+		assert(String(c.get("name", "")).length() > 0, "Every card must be named")
+		assert(String(c.get("description", "")).length() > 0, "Every card must say what it does")
+		assert(
+			String(c.get("bill", "")).length() > 0,
+			"Every card must print its bill on its face: %s" % String(c.get("name", "?"))
+		)
+	# Each card carries exactly one Swear button, and it names the policy it swears.
+	var swear_buttons: int = 0
+	for n: Node in panel.find_children("*", "Button", true, false):
+		if (n as Button).text.begins_with("Swear "):
+			swear_buttons += 1
+	assert(swear_buttons == 3, "The draft must offer three Swear buttons, got %d" % swear_buttons)
+	# The panel's own handler takes through the shared, logged command and closes the draft.
+	var expected_id: String = gs.doctrine_system.current_draft[1]
+	panel.call("_on_swear_pressed", 1)
+	assert(gs.doctrine_system.has(expected_id), "The sworn card must join the book")
+	assert(not panel.visible, "The panel must fall away once the draft is closed")
+	panel.queue_free()
+
+
+# --- Test 10: the TopBar chip -- counts the book, names every policy and its bill -------------
+
+func test_10_top_bar_chip_counts_and_explains_the_doctrines() -> void:
+	_get_sim_clock()
+	var gs: GameStateNode = _get_game_state()
+	var tb: TopBar = _TopBar.new()
+	add_child(tb)
+	gs.start_new_run(777202)
+	tb.call("refresh")
+	var label: Label = tb.get("_doctrines_label") as Label
+	assert(label != null, "The bar must own a doctrines chip")
+	assert(not label.visible, "No chip while nothing is sworn")
+	# A waiting draft shows the chip, marked, and its hover says the wave is not held.
+	_park_with_draft(gs, 777202)
+	tb.call("refresh")
+	assert(label.visible, "A waiting draft must show the chip")
+	assert(label.text.contains("DRAFT"), "The chip must mark the waiting draft: %s" % label.text)
+	assert(
+		label.tooltip_text.contains("It does not hold the wave"),
+		"The hover must say the draft is not a wave hold"
+	)
+	# Take the first card: the chip counts it, and the hover names it with its bill.
+	var taken_id: String = gs.doctrine_system.current_draft[0]
+	assert(gs.request_take_doctrine(0), "Setup take must succeed")
+	tb.call("refresh")
+	assert(label.text == "DOCTRINES (1)", "The chip must count the book: %s" % label.text)
+	var d: DoctrineData = _DoctrineLibrary.get_doctrine(taken_id)
+	assert(label.tooltip_text.contains(d.display_name), "The hover must name the policy")
+	assert(label.tooltip_text.contains(d.get_bill_line()), "The hover must state the bill it carries")
+	assert(label.tooltip_text.contains("1 doctrine"), "The hover must summarize the carried bill")
+	tb.queue_free()
+
+
+# --- Test 11: the Intel panel itemizes doctrine debt in the settlement pre-warning -----------
+
+func test_11_intel_itemizes_doctrine_debt_at_the_brink() -> void:
+	_get_sim_clock()
+	var gs: GameStateNode = _get_game_state()
+	gs.start_new_run(777203)
+	var ts: TowerSystem = gs.tower_system
+	var ip: IntelPanel = _IntelPanel.new()
+	add_child(ip)
+	var brink: Label = ip.get("_brink_label") as Label
+	assert(brink != null, "The intel panel must own the brink line")
+	# Nothing sworn, nothing at the line: the line stays quiet.
+	assert(not brink.visible, "The pre-warning must be silent well under the line")
+	# Swear a bill, then reach the line: the pre-warning itemizes the doctrine share.
+	ts.apply_doctrine_state({}, {"settlement_debt_add": 12, "rite_cost_add": 0, "shed_jam_chance_add": 0.0})
+	ts.add_corruption(ts.get_rogue_entity_threshold())
+	ip.call("_refresh_brink_only")
+	assert(brink.visible, "The pre-warning must show at the line")
+	assert(
+		brink.text.contains("Doctrines add +12 settlement debt."),
+		"The debt must be itemized, not folded in: %s" % brink.text
+	)
+	# Clearing the book drops the sentence -- the standard lines read as they did before doctrines.
+	ts.clear_doctrine_state()
+	ip.call("_refresh_brink_only")
+	assert(
+		not brink.text.contains("Doctrines add"),
+		"Without doctrines the line must read as before: %s" % brink.text
+	)
+	ip.queue_free()
+
+
+# --- Test 12: the telegraph announces the draft ----------------------------------------------
+
+func test_12_telegraph_announces_the_draft() -> void:
+	_get_sim_clock()
+	var gs: GameStateNode = _get_game_state()
+	gs.start_new_run(777204)
+	var tg: TelegraphLayer = _Telegraph.new()
+	add_child(tg)
+	_park_with_draft(gs, 777204)
+	var banner: Label = tg.get("_banner_label") as Label
+	assert(banner != null, "The telegraph must own its banner label")
+	assert(banner.text.contains("DOCTRINE"), "The draft must be announced on screen: %s" % banner.text)
+	tg.queue_free()

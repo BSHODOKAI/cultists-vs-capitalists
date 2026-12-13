@@ -110,6 +110,17 @@ func _connect_signals() -> void:
 	var gs: Node = get_node_or_null("/root/GameState")
 	if gs == null:
 		return
+	# A DOCTRINE DRAFT opens in the left rail the intermission after a SURVIVED reckoning: the
+	# banner names the moment once, in the bone-white of the cult's own vows (never an enemy hue).
+	if gs.has_signal("doctrine_draft_opened"):
+		gs.connect("doctrine_draft_opened", func(_options: Array) -> void:
+			show_banner(
+				"A DOCTRINE IS OFFERED\nSwear one policy in the left rail — each card carries its bill.",
+				4.5,
+				VisualThemeData.DOCTRINE_COLOR,
+				true
+			)
+		)
 	gs.connect("event_triggered", func(_event_id: String, _display_name: String, category: int, banner_text: String, banner_color: Color) -> void:
 		var tag: String = "BUFF" if category == 0 else "DEBUFF"
 		show_banner("WAVE %d EVENT  [ %s ]\n%s" % [int(gs.get("current_wave")), tag, banner_text], 5.5, banner_color, true)
