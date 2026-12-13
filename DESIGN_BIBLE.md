@@ -284,6 +284,10 @@ alone — jagged/handmade vs sleek/branded.
   debt: chosen, standing, and carried to the end of the run.
 - **Don't** hold a wave for a draft. A fork holds because the ground is about to change under the
   player's feet; a doctrine waits until the player is ready to sign.
+- **Don't** let a waiting draft be lost to inattention either. No hold, but a reminder: the draft
+  re-announces itself every intermission until it is sworn. The first playtest of the doctrine loop
+  proved the failure mode — a draft sat face-up, unpicked, from wave 25 until the run's death at
+  wave 47, and the progression never happened.
 
 ### UI Copy & Presentation
 - **Do** write UI like a corporate system: ALL-CAPS alerts, terse intel, flat debriefs, a boss bar

@@ -149,6 +149,7 @@ func _connect_signals() -> void:
 	if gs == null:
 		return
 	gs.connect("doctrine_draft_opened", func(_options: Array) -> void: refresh())
+	gs.connect("doctrine_draft_reminder", func(_wave: int) -> void: refresh())
 	gs.connect("doctrine_taken", func(_id: String, _count: int) -> void: refresh())
 	# A new run clears the book; the panel must fall away with it.
 	gs.connect("state_changed", func(_old: int, _new: int) -> void: refresh())

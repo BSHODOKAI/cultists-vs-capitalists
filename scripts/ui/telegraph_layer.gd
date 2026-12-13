@@ -121,6 +121,17 @@ func _connect_signals() -> void:
 				true
 			)
 		)
+	# The draft does not hold the wave, so a busy intermission can swallow the one announcement.
+	# While it waits it speaks up once per intermission -- quieter than the offer, impossible to
+	# miss forever (the first Phase C run left a draft face-up for 22 waves).
+	if gs.has_signal("doctrine_draft_reminder"):
+		gs.connect("doctrine_draft_reminder", func(_wave: int) -> void:
+			show_banner(
+				"A DOCTRINE STILL WAITS\nSwear one card in the left rail. The bill stands until you do.",
+				3.5,
+				VisualThemeData.DOCTRINE_COLOR
+			)
+		)
 	gs.connect("event_triggered", func(_event_id: String, _display_name: String, category: int, banner_text: String, banner_color: Color) -> void:
 		var tag: String = "BUFF" if category == 0 else "DEBUFF"
 		show_banner("WAVE %d EVENT  [ %s ]\n%s" % [int(gs.get("current_wave")), tag, banner_text], 5.5, banner_color, true)

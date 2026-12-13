@@ -136,6 +136,9 @@ signal keep_contract_applied(rigs: int, cost: int)
 signal doctrine_draft_opened(options: Array)
 ## A doctrine was sworn: its id, and how many the book now carries.
 signal doctrine_taken(doctrine_id: String, owned_count: int)
+## A draft is STILL face-up (one reminder per intermission while it waits). The pick never holds the
+## wave -- but it must not be possible to lose it to inattention either.
+signal doctrine_draft_reminder(wave_number: int)
 ## A Rigged tower actually went dark this moment (scheduled jam or a shed roll at wave start).
 signal tower_jammed(tower_id: int, hex: Vector2i)
 signal tower_cooldown_used(tower_id: int, tower_type: String, ability_id: String, hex: Vector2i)
@@ -698,7 +701,15 @@ func _enter_intermission() -> void:
 	# DOCTRINE DRAFT: the intermission after a SURVIVED reckoning is the one moment the cult
 	# swears a new run-long policy. The draft does not hold the wave -- it is a reward moment,
 	# and the cards (each with its bill line) wait until the player picks.
+	var draft_was_waiting: bool = doctrine_system != null and doctrine_system.pending
 	_open_doctrine_draft_if_earned()
+	# A draft that is STILL waiting re-announces itself once per intermission. The pick never holds
+	# the wave (nobody is rushed into a signature), but it must never be possible to LOSE the draft
+	# to inattention either: on the first shipped Phase C run a draft opened at wave 25 and was
+	# still face-up, unpicked, when the run died at wave 47 -- seven reckonings went unpaid-forward.
+	if draft_was_waiting:
+		_log_event("doctrine_draft_reminder", {"wave": get_upcoming_wave_number()})
+		doctrine_draft_reminder.emit(get_upcoming_wave_number())
 
 
 ## THE GRID helpers ---------------------------------------------------------------

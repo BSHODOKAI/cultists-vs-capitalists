@@ -80,6 +80,15 @@ func _park_with_draft(gs: GameStateNode, seed_val: int) -> void:
 	assert(gs.doctrine_system.pending, "Setup must leave a draft open")
 
 
+func _count_events(gs: GameStateNode, kind: String) -> int:
+	var n: int = 0
+	for e_var: Variant in gs.event_log:
+		var e: Dictionary = e_var as Dictionary
+		if String(e.get("event", "")) == kind:
+			n += 1
+	return n
+
+
 func test_01_catalog_is_complete_and_legible() -> void:
 	var doctrines: Array[DoctrineData] = _DoctrineLibrary.load_doctrines()
 	assert(doctrines.size() == 12, "Expected 12 doctrines, found %d" % doctrines.size())
@@ -469,3 +478,35 @@ func test_12_telegraph_announces_the_draft() -> void:
 	assert(banner != null, "The telegraph must own its banner label")
 	assert(banner.text.contains("DOCTRINE"), "The draft must be announced on screen: %s" % banner.text)
 	tg.queue_free()
+
+
+# --- Test 13: a waiting draft re-announces itself every intermission -------------------------
+
+func test_13_a_waiting_draft_re_announces_itself_every_intermission() -> void:
+	_get_sim_clock()
+	var gs: GameStateNode = _get_game_state()
+	# A NEW draft does not remind on the intermission that opens it -- the offer IS the announcement.
+	_park_with_draft(gs, 777205)
+	assert(
+		_count_events(gs, "doctrine_draft_reminder") == 0,
+		"The opening intermission must not remind about itself"
+	)
+	var reminders: Array = []
+	gs.doctrine_draft_reminder.connect(func(wave: int) -> void: reminders.append(wave))
+	# A quiet intermission with the draft still face-up: it speaks up again.
+	gs.set("current_wave", 4)
+	gs.call("_enter_intermission")
+	assert(
+		_count_events(gs, "doctrine_draft_reminder") == 1,
+		"A waiting draft must remind exactly once per intermission"
+	)
+	assert(reminders.size() == 1, "The reminder must reach the HUD (signal emitted)")
+	assert(gs.doctrine_system.pending, "A reminder must never take the pick for the player")
+	# Take it; the reminders stop.
+	assert(gs.request_take_doctrine(0), "Taking the card must succeed")
+	gs.set("current_wave", 5)
+	gs.call("_enter_intermission")
+	assert(
+		_count_events(gs, "doctrine_draft_reminder") == 1,
+		"A sworn book must stop reminding"
+	)
