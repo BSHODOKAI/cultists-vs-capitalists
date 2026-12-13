@@ -75,6 +75,14 @@ static func fork_route_dim(color: Color, alpha: float = 0.62) -> Color:
 ## not an omen -- the register is the enemy's, and the enemy announces itself.
 const DIRECTIVE_NOTICE_COLOR: Color = Color(0.70, 0.84, 1.0)
 
+## THE GRID -- the Scrap path's collector (draw / capacity / OVERDRAWN / LOAD SHEDDING). Read in
+## the register of utility infrastructure: an amber plant meter, hotting up as the draw approaches
+## capacity and going red when the block trips. It is deliberately NOT a mystical colour -- the
+## cult wired itself into the corporation's kind of meter, and the meter reads like one.
+const GRID_COLOR: Color = Color(0.95, 0.78, 0.42)
+const GRID_NEAR_COLOR: Color = Color(1.0, 0.62, 0.22)
+const GRID_OVER_COLOR: Color = Color(1.0, 0.38, 0.30)
+
 @export_group("Objective Colors")
 ## Site nobody holds yet: corporations can still take it. Kept bright, because an
 ## unclaimed site is the one a player most needs to FIND -- a faint version of this

@@ -17,6 +17,10 @@ var _categories_label: Label
 var _directives_label: Label
 var _boss_label: Label
 var _brink_label: Label
+## THE GRID's own line: the Scrap path's collector. A content row (so a minimised panel hides it --
+## the TopBar chip still carries the sealed OVERDRAWN state), shown only when the feed is actually
+## in trouble, with the one fix.
+var _grid_line_label: Label
 var _stars_banner: Label
 var _next_faction_banner: Label
 var _bounty_label: Label
@@ -117,6 +121,13 @@ func _build_ui() -> void:
 	_brink_label.visible = false
 	vbox.add_child(_brink_label)
 
+	_grid_line_label = Label.new()
+	_grid_line_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_grid_line_label.add_theme_font_size_override("font_size", 12)
+	_grid_line_label.add_theme_color_override("font_color", VisualThemeData.GRID_NEAR_COLOR)
+	_grid_line_label.visible = false
+	vbox.add_child(_grid_line_label)
+
 	_stars_banner = Label.new()
 	_stars_banner.text = "* THE STARS ARE RIGHT (+20% Revealed Tower Damage) *"
 	_stars_banner.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -201,6 +212,10 @@ func _connect_signals() -> void:
 		gs.connect("penance_performed", func(_c: int) -> void: _refresh_brink_only())
 	if gs.has_signal("settlement_called"):
 		gs.connect("settlement_called", func(_c: int, _s: int, _l: int) -> void: _refresh_brink_only())
+	if gs.has_signal("load_shedding_called"):
+		gs.connect("load_shedding_called", func(_o: int, _w: int) -> void: _refresh_brink_only())
+		gs.connect("load_shedding_started", func(_w: int) -> void: _refresh_brink_only())
+		gs.connect("load_shedding_settled", func(_w: int) -> void: _refresh_brink_only())
 
 
 func _on_wave_started(_wave_num: int) -> void:
@@ -265,6 +280,53 @@ func _refresh_brink_only() -> void:
 		_brink_label.visible = true
 	else:
 		_brink_label.visible = false
+	_refresh_grid_line(gs, tsys)
+
+
+## THE GRID's compact line: quiet while the feed fits, specific the moment it does not. It reads
+## the same state the outage is collected from, so the numbers cannot drift from what happens.
+func _refresh_grid_line(gs: Node, tsys: TowerSystem) -> void:
+	if _grid_line_label == null:
+		return
+	var state: Dictionary = tsys.get_grid_state() if tsys != null else {}
+	var any_rigs: bool = (
+		tsys != null and tsys.power_grid != null and tsys.power_grid.has_any_rigs(tsys.towers)
+	)
+	if not any_rigs:
+		_grid_line_label.visible = false
+		return
+	var draw_now: int = int(state.get("draw", 0))
+	var capacity: int = int(state.get("capacity", 0))
+	if bool(state.get("shedding", false)):
+		_grid_line_label.text = (
+			"LOAD SHEDDING this wave: every rig is unreliable. The account settles when the wave ends."
+		)
+		_grid_line_label.add_theme_color_override("font_color", VisualThemeData.GRID_OVER_COLOR)
+		_grid_line_label.visible = true
+	elif bool(state.get("called", false)):
+		var queued: bool = not bool(gs.call("will_grid_shed_next_wave"))
+		var defer_note: String = (
+			" Deferred behind this wave's danger beat; it collects on the next clean wave."
+			if queued else ""
+		)
+		_grid_line_label.text = (
+			"THE GRID IS OVERDRAWN (%d over the line): LOAD SHEDDING hits the next eligible wave, "
+			% int(state.get("overage", 0))
+			+ "then every rig settles back to its built-in Jank."
+			+ defer_note
+		)
+		_grid_line_label.add_theme_color_override("font_color", VisualThemeData.GRID_OVER_COLOR)
+		_grid_line_label.visible = true
+	elif draw_now > capacity:
+		_grid_line_label.text = (
+			"The grid is running hot: %d drawn against %d capacity -- overdraw never decays on its "
+			% [draw_now, capacity]
+			+ "own. Add capacity (Substation Effigies) or cool/sell rigs."
+		)
+		_grid_line_label.add_theme_color_override("font_color", VisualThemeData.GRID_NEAR_COLOR)
+		_grid_line_label.visible = true
+	else:
+		_grid_line_label.visible = false
 
 
 func clear_boss_and_next_faction_banner() -> void:

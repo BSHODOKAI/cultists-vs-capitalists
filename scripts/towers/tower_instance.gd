@@ -29,6 +29,13 @@ var total_scrap_spent: int = 0
 
 ## Current Jank percentage (0..60) for Rigged towers.
 var jank: int = 0
+## The built-in Jank level of this tower's current branch state (its `jank_set` node value).
+## A LOAD SHEDDING settles every rig back to THIS, and only this -- the outage cools the
+## wear, never the design.
+var jank_baseline: int = 0
+## Player policy: this rig is auto-serviced at each intermission (KEEP contract, paid in
+## Scrap) instead of being micro-managed wave by wave.
+var keep_enabled: bool = false
 
 # --- Disable / Jam / Suppression state ---------------------------------------
 var misfired_this_wave: bool = false

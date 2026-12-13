@@ -88,6 +88,17 @@ static func get_preset(name: String) -> Dictionary:
 			}}
 		"no_rogues":
 			return {"tower": {"corruption_rogue_entity_threshold": 9999}}
+		# RIGGED 2.0 ablation: restore the pre-Phase-B Rigged branch EXACTLY -- set-value Jank only,
+		# no wear, no heat, the legacy flat 10 s jam, and no Grid collector. Pair it with "baseline"
+		# to measure what Heat & The Grid actually changed on a given seed.
+		"legacy_jank":
+			return {"tower": {
+				"jank_accrual_per_wave": 0,
+				"jank_heat_per_point": 0.0,
+				"jank_jam_duration_min_mult": 1.0,
+				"jank_jam_duration_max_mult": 1.0,
+				"grid_enabled": false,
+			}}
 		"weaker_rogues":
 			return {"tower": {
 				"rogue_entity_hp_scale_per_kill": 1.25,

@@ -55,6 +55,12 @@ const CUE_ENEMY_LEAKED: String = "enemy_leaked"
 const CUE_GAME_OVER: String = "game_over"
 const CUE_TOWER_SOLD: String = "tower_sold"
 const CUE_TOWER_MAINTAINED: String = "tower_maintained"
+## RIGGED 2.0. A rig cutting out (the dark' stall never had a sound, so a jam was invisible to the
+## ear). THE GRID's two beats: the block TRIPPING (a breaker slamming shut) and the LOAD SHEDDING
+## wave itself (the block logging itself off) -- the utility register, matching the Grid's UI colour.
+const CUE_TOWER_JAMMED: String = "tower_jammed"
+const CUE_GRID_OVERDRAWN: String = "grid_overdrawn"
+const CUE_LOAD_SHEDDING: String = "load_shedding"
 const CUE_PENANCE: String = "penance"
 const CUE_ENEMY_ABILITY: String = "enemy_ability"
 ## THE RECKONING danger stinger: a bespoke, otherworldly laugh (the cosmic creditor
@@ -760,6 +766,36 @@ static func build_default_cues() -> Dictionary:
 			"pitch_min": 0.97,
 			"pitch_max": 1.03,
 			"active_duration": 1.05,
+			"loop": false,
+		},
+		CUE_TOWER_JAMMED: {
+			"path": "res://Sound FX Starter Pack Vol. 1/Sci-Fi/Analog Shield Gen Loop.wav",
+			"volume_db": -7.5,
+			"min_interval": 0.5,
+			"max_voices": 2,
+			"pitch_min": 0.90,
+			"pitch_max": 1.06,
+			"active_duration": 0.5,
+			"loop": false,
+		},
+		CUE_GRID_OVERDRAWN: {
+			"path": "res://Sound FX Starter Pack Vol. 1/Motions and Impacts/Impact Metal Hatch.wav",
+			"volume_db": -4.5,
+			"min_interval": 3.0,
+			"max_voices": 1,
+			"pitch_min": 0.88,
+			"pitch_max": 0.98,
+			"active_duration": 1.2,
+			"loop": false,
+		},
+		CUE_LOAD_SHEDDING: {
+			"path": "res://Sound FX Starter Pack Vol. 1/Jingles & Stingers/Log Off.wav",
+			"volume_db": -5.0,
+			"min_interval": 3.0,
+			"max_voices": 1,
+			"pitch_min": 0.85,
+			"pitch_max": 0.95,
+			"active_duration": 1.1,
 			"loop": false,
 		},
 		CUE_PENANCE: {

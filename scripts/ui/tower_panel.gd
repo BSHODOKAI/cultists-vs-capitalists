@@ -45,6 +45,10 @@ var _stats_label: Label
 var _tier_container: VBoxContainer
 var _scroll: ScrollContainer
 var _detail_vbox: VBoxContainer
+var _rig_box: VBoxContainer
+var _rig_line_label: Label
+var _keep_check: CheckBox
+var _auto_keep_check: CheckBox
 var _maintenance_button: Button
 var _cleanse_button: Button
 var _sell_button: Button
@@ -182,6 +186,46 @@ func _build_ui() -> void:
 	_stats_label.add_theme_font_size_override("font_size", 11)
 	_detail_vbox.add_child(_stats_label)
 
+	# RIGGED 2.0 -- the rig row: what this rig's Jank buys (HEAT) and costs (jam), plus the KEEP
+	# policy. It lives inside the scrollable detail (rule R4: variable content scrolls) because
+	# only a Rigged tower has it; the pinned actions stay the same for every tower.
+	_rig_box = VBoxContainer.new()
+	_rig_box.name = "RigRow"
+	_rig_box.visible = false
+	_rig_box.add_theme_constant_override("separation", 2)
+	_detail_vbox.add_child(_rig_box)
+
+	_rig_line_label = Label.new()
+	_rig_line_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_rig_line_label.add_theme_font_size_override("font_size", 11)
+	_rig_line_label.add_theme_color_override("font_color", VisualThemeData.GRID_COLOR)
+	_rig_box.add_child(_rig_line_label)
+
+	# KEEP is a POLICY, not a chore: set it once per rig and the intermission services it
+	# (-10 Jank for 15 Scrap, paid through GameState.spend), so staying cool stops being a
+	# per-wave click. All-or-nothing -- an unaffordable contract services nothing.
+	_keep_check = CheckBox.new()
+	_keep_check.text = "KEEP: service every wave"
+	_keep_check.focus_mode = Control.FOCUS_NONE
+	_keep_check.tooltip_text = (
+		"KEEP -- this rig is serviced at every intermission: -10 Jank for 15 Scrap per wave.\n"
+		+ "All-or-nothing: if the run cannot afford the whole contract, nothing is serviced.\n"
+		+ "A cooler rig runs cooler in every sense: less HEAT on its own stat, a shorter jam, "
+		+ "and less DRAWN feed on THE GRID (see the top bar)."
+	)
+	_keep_check.toggled.connect(_on_keep_toggled)
+	_rig_box.add_child(_keep_check)
+
+	_auto_keep_check = CheckBox.new()
+	_auto_keep_check.text = "Keep new rigs by default"
+	_auto_keep_check.focus_mode = Control.FOCUS_NONE
+	_auto_keep_check.tooltip_text = (
+		"Policy: a rig that comes online later joins the KEEP contract by itself.\n"
+		+ "Set once, never ride each new rig's Jank by hand."
+	)
+	_auto_keep_check.toggled.connect(_on_auto_keep_toggled)
+	_rig_box.add_child(_auto_keep_check)
+
 	_tier_container = VBoxContainer.new()
 	_tier_container.add_theme_constant_override("separation", 6)
 	_detail_vbox.add_child(_tier_container)
@@ -232,6 +276,7 @@ func _connect_signals() -> void:
 	gs.connect("build_mode_changed", func(_td: Variant) -> void: refresh())
 	gs.connect("tower_upgraded_on_hex", func(_t: Variant, _n: String) -> void: refresh())
 	gs.connect("tower_maintained", func(_t: Variant) -> void: refresh())
+	gs.connect("tower_keep_changed", func(_t: Variant) -> void: refresh())
 	gs.connect("currencies_changed", func(_o: int, _s: int) -> void:
 		if visible:
 			refresh()
@@ -303,6 +348,8 @@ func refresh() -> void:
 		_maintenance_button.visible = false
 		_cleanse_button.visible = false
 		_sell_button.visible = false
+		if _rig_box != null:
+			_rig_box.visible = false
 		_sync_right_aligned_rect()
 		return
 
@@ -383,6 +430,18 @@ func refresh() -> void:
 		_stats_label.text += "\n[CONDEMNED BY FORK ROUTE]\nCrushed after boss -> 100%% Kill Bounty (%s)" % ", ".join(b_parts)
 
 	_build_upgrade_ladder(inst, tsys)
+
+	# The rig row: what Jank is worth and costs right now, and the KEEP policy controls.
+	_rig_box.visible = inst.is_rigged()
+	if inst.is_rigged():
+		var heat_pct: int = roundi((tsys.get_jank_stat_multiplier(inst, "damage") - 1.0) * 100.0)
+		var jam_pct: int = roundi(tsys.get_tower_jam_probability(inst) * 100.0)
+		var jam_secs: float = tsys.get_effective_jam_duration(inst)
+		_rig_line_label.text = "Jank %d%% -> HEAT +%d%% | jam %d%% for %.1fs" % [
+			inst.jank, heat_pct, jam_pct, jam_secs
+		]
+		_keep_check.set_pressed_no_signal(inst.keep_enabled)
+		_auto_keep_check.set_pressed_no_signal(bool(gs.get("auto_keep_new_rigs")))
 
 	_maintenance_button.visible = inst.is_rigged()
 	_maintenance_button.disabled = not tsys.can_perform_maintenance(inst)
@@ -715,6 +774,28 @@ func _on_maintenance_pressed() -> void:
 	var gs: Node = get_node_or_null("/root/GameState")
 	if gs != null and gs.get("selected_placed_tower") != null:
 		gs.call("request_maintenance", gs.get("selected_placed_tower"))
+
+
+## The KEEP checkbox writes through the logged `toggle_keep` command, so a replay reproduces the
+## policy. Explicit `forced` because a checkbox always knows the state it wants, and a toggle
+## would invert on a double-fire from a stale refresh.
+func _on_keep_toggled(pressed: bool) -> void:
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs == null:
+		return
+	var inst: TowerInstance = gs.get("selected_placed_tower") as TowerInstance
+	if inst == null:
+		return
+	gs.call("request_toggle_keep", inst.hex, 1 if pressed else 0)
+
+
+func _on_auto_keep_toggled(pressed: bool) -> void:
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs == null:
+		return
+	if bool(gs.get("auto_keep_new_rigs")) == pressed:
+		return
+	gs.call("request_toggle_auto_keep")
 
 
 func _on_cleanse_pressed() -> void:

@@ -133,6 +133,9 @@ func bind_to_game_state(gs: Node) -> void:
 	_connect_once(gs, "tower_upgraded_on_hex", _on_tower_upgraded_on_hex)
 	_connect_once(gs, "tower_sold_from_hex", _on_tower_sold_from_hex)
 	_connect_once(gs, "tower_maintained", _on_tower_maintained)
+	_connect_once(gs, "tower_jammed", _on_tower_jammed)
+	_connect_once(gs, "load_shedding_called", _on_grid_overdrawn_called)
+	_connect_once(gs, "load_shedding_started", _on_load_shedding_started)
 	_connect_once(gs, "tower_cooldown_used", _on_tower_cooldown_used)
 	_connect_once(gs, "penance_performed", _on_penance_performed)
 	_connect_once(gs, "tower_damaged_enemy", _on_tower_damaged_enemy)
@@ -605,6 +608,21 @@ func play_tower_maintained(tower_id: int) -> Dictionary:
 	return _play_approved_cue(cue_system.on_tower_maintained(tower_id))
 
 
+func play_tower_jammed(tower_id: int, hex: Vector2i = Vector2i.ZERO) -> Dictionary:
+	_ensure_initialized()
+	return _play_approved_cue(cue_system.on_tower_jammed(tower_id, hex))
+
+
+func play_grid_overdrawn(overage: int) -> Dictionary:
+	_ensure_initialized()
+	return _play_approved_cue(cue_system.on_grid_overdrawn(overage))
+
+
+func play_load_shedding(wave_number: int) -> Dictionary:
+	_ensure_initialized()
+	return _play_approved_cue(cue_system.on_load_shedding(wave_number))
+
+
 func play_penance() -> Dictionary:
 	_ensure_initialized()
 	return _play_approved_cue(cue_system.on_penance())
@@ -645,6 +663,18 @@ func _on_tower_sold_from_hex(tower_id: int, hex: Vector2i, _refund: Dictionary) 
 
 func _on_tower_maintained(inst: TowerInstance) -> void:
 	play_tower_maintained(inst.tower_id if inst != null else 0)
+
+
+func _on_tower_jammed(tower_id: int, hex: Vector2i) -> void:
+	play_tower_jammed(tower_id, hex)
+
+
+func _on_grid_overdrawn_called(overage: int, _next_wave: int) -> void:
+	play_grid_overdrawn(overage)
+
+
+func _on_load_shedding_started(wave_number: int) -> void:
+	play_load_shedding(wave_number)
 
 
 func _on_tower_cooldown_used(tower_id: int, tower_type: String, ability_id: String, hex: Vector2i) -> void:

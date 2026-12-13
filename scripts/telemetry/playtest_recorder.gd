@@ -24,6 +24,10 @@ var started_msec: int = 0
 var peak_corruption: int = 0
 var reckonings_triggered: int = 0
 var rites_drawn_count: int = 0
+## THE GRID (Rigged 2.0): how many LOAD SHEDDING outages the run actually suffered, and the
+## biggest overage a sealed call carried -- how hard the Scrap path's own collector bit.
+var load_sheddings: int = 0
+var peak_grid_overage: int = 0
 ## Highest Rogue Entity level seen this run (at a settlement call or a pack's spawn). The level is
 ## written down per settlement, so the run's PEAK is the number that says how steep the packs got.
 var peak_rogue_level: int = 0
@@ -66,6 +70,10 @@ func bind_to_game_state(gs: Node) -> void:
 		_gs.connect("corruption_changed", _on_corruption_changed)
 	if not _gs.is_connected("settlement_called", _on_settlement_called):
 		_gs.connect("settlement_called", _on_settlement_called)
+	if _gs.has_signal("load_shedding_called") and not _gs.is_connected("load_shedding_called", _on_grid_overdrawn_called):
+		_gs.connect("load_shedding_called", _on_grid_overdrawn_called)
+	if _gs.has_signal("load_shedding_started") and not _gs.is_connected("load_shedding_started", _on_load_shedding_started):
+		_gs.connect("load_shedding_started", _on_load_shedding_started)
 	if not _gs.is_connected("rites_changed", _on_rites_changed):
 		_gs.connect("rites_changed", _on_rites_changed)
 	if not _gs.is_connected("loss_report_ready", _on_loss_report_ready):
@@ -128,6 +136,8 @@ func on_new_run_initialized() -> void:
 	peak_corruption = int(_gs.get("corruption"))
 	reckonings_triggered = 0
 	rites_drawn_count = 0
+	load_sheddings = 0
+	peak_grid_overage = 0
 	_run_finalized = false
 	_boss_spawn_time_s = 0.0
 
@@ -245,6 +255,40 @@ func _on_reckoning_started(rogue_count: int, severity: int, leak_cost: int, _spa
 		"severity": severity,
 		"leak_cost": leak_cost,
 		"corruption": int(_gs.get("corruption")),
+	})
+
+
+## OVERDRAWN: THE GRID's block tripped and the call is sealed (collected on the next clean wave).
+func _on_grid_overdrawn_called(overage: int, next_wave: int) -> void:
+	if _gs == null:
+		return
+	peak_grid_overage = maxi(peak_grid_overage, overage)
+	var tsys: TowerSystem = _gs.get("tower_system") as TowerSystem
+	_track_event("grid_overdrawn_called", {
+		"run_id": current_run_id,
+		"wave": int(_gs.get("current_wave")),
+		"overage": overage,
+		"next_wave": next_wave,
+		"draw": int(tsys.power_grid.last_draw) if tsys != null and tsys.power_grid != null else 0,
+		"capacity": int(tsys.power_grid.last_capacity) if tsys != null and tsys.power_grid != null else 0,
+	})
+
+
+## LOAD SHEDDING: the outage itself -- how many rigs went dark.
+func _on_load_shedding_started(wave_number: int) -> void:
+	load_sheddings += 1
+	if _gs == null:
+		return
+	var rigs: int = 0
+	var tsys: TowerSystem = _gs.get("tower_system") as TowerSystem
+	if tsys != null:
+		for t: TowerInstance in tsys.towers.values():
+			if t.is_rigged():
+				rigs += 1
+	_track_event("load_shedding_started", {
+		"run_id": current_run_id,
+		"wave": wave_number,
+		"rigs": rigs,
 	})
 
 
@@ -409,6 +453,8 @@ func finalize_active_run(outcome: String, report: LossReport = null) -> String:
 		"rogues_killed": _rogues_killed(),
 		"peak_rogue_level": peak_rogue_level,
 		"reckonings": reckonings_triggered,
+		"load_sheddings": load_sheddings,
+		"peak_grid_overage": peak_grid_overage,
 		"debug_tainted": bool(_gs.get("debug_tainted")),
 		"tower_counts_by_type": counts_by_type,
 		# Which places the run actually reached, and how much of the map each one was. `district` on each

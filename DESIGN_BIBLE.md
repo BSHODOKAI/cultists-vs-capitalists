@@ -245,6 +245,26 @@ alone — jagged/handmade vs sleek/branded.
 - **Do** let every notice name its answer in the player's own language (`counter_text`, shown in
   the Intel panel). An unanswerable notice is a gotcha, and this game does not do gotchas.
 
+### The Scrap Ledger — Rigged 2.0 / THE GRID
+- **Do** give every branch its own consequence. The Revealed path answers to Corruption and the
+  Settlement; the Scrap path now answers to **THE GRID** — draw, capacity, OVERDRAWN, LOAD SHEDDING.
+  A branch that is safe to pick because its price is paid elsewhere is not a branch, it is a trap
+  with the trapdoor missing.
+- **Do** bill in the branch's own currency: the Grid collects **downtime** (rigs go dark for a wave),
+  never lives. The Scrap engineer's punishment is her own machines failing, not the Sanctum burning.
+- **Do** let heat be a bargain, not a bonus: a worn rig hits harder *and* draws more *and* jams
+  longer. Power and price must move together or the "choice" is a formality.
+- **Do** keep upkeep a POLICY. KEEP is set once per rig and paid at the intermission; the player
+  manages a policy, never a recurring chore. Per-click maintenance is the *exception* a player
+  reaches for, not the loop they live in.
+- **Do** keep the register straight: OVERDRAWN / LOAD SHEDDING / GRID DRAW is the corporation's
+  vocabulary for its own machinery, read off a meter the cult wired itself into. The grid is
+  mundane; the cult is the intrusion.
+- **Don't** stack it with another danger beat — the Grid defers like the Ledger does. One beat per
+  wave, always.
+- **Don't** let it wake early: with no rigged towers the Grid is dormant and invisible. A player who
+  never took the Scrap path never learns it existed, and that is correct.
+
 ### UI Copy & Presentation
 - **Do** write UI like a corporate system: ALL-CAPS alerts, terse intel, flat debriefs, a boss bar
   labeled *"Corporate Executive Threat."*

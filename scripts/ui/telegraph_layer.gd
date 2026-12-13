@@ -196,6 +196,12 @@ func _connect_signals() -> void:
 	gs.connect("reckoning_started", _on_reckoning_started)
 	if gs.has_signal("settlement_called"):
 		gs.connect("settlement_called", _on_settlement_called)
+	# THE GRID's two loud beats: the moment the block trips (OVERDRAWN -- sealed, announced at wave
+	# end so the whole build phase can answer it) and the wave where the rigs actually go dark.
+	if gs.has_signal("load_shedding_called"):
+		gs.connect("load_shedding_called", _on_grid_overdrawn_called)
+		gs.connect("load_shedding_started", _on_load_shedding_started)
+		gs.connect("load_shedding_settled", _on_load_shedding_settled)
 	if gs.has_signal("corruption_stage_changed"):
 		gs.connect("corruption_stage_changed", _on_corruption_stage_changed)
 	gs.connect("objective_state_changed", _on_objective_state_changed)
@@ -311,6 +317,43 @@ func _on_settlement_called(rogue_count: int, severity: int, leak_cost: int) -> v
 		lines.append("The debt is +%d - these ones are stronger." % severity)
 	show_banner("\n".join(lines), 6.5, Color(0.90, 0.16, 0.78), true)
 	_flash_danger()
+
+
+## OVERDRAWN: the Scrap path's block tripped. Nothing is dying yet -- what is coming is an OUTAGE,
+## not a pack -- so the banner stays in the utility register (amber, no danger vignette) and names
+## the one fix. It fires at wave end, giving the whole build phase to answer it.
+func _on_grid_overdrawn_called(overage: int, _next_wave: int) -> void:
+	var gs: Node = get_node_or_null("/root/GameState")
+	var queued: bool = gs != null and not bool(gs.call("will_grid_shed_next_wave"))
+	var lines: Array[String] = [
+		"!! THE GRID IS OVERDRAWN !!",
+		"%d OVER FEED -- LOAD SHEDDING IS CALLED AND SEALED." % overage,
+	]
+	if queued:
+		lines.append("It queues behind the next wave's danger beat, then hits the first clean wave.")
+	else:
+		lines.append("Every rig runs unreliable on the next wave, then settles back to its built-in Jank.")
+	lines.append("The bill is paid in downtime, never in lives: add capacity or cool the rigs.")
+	show_banner("\n".join(lines), 6.0, VisualThemeData.GRID_OVER_COLOR, true)
+
+
+## LOAD SHEDDING: the outage itself. Stated at wave start, in one line -- the player has already
+## read the warning in the build phase; this is the reckoning of it, not a fresh alarm.
+func _on_load_shedding_started(_wave_number: int) -> void:
+	show_banner(
+		"LOAD SHEDDING\nEvery rig is unreliable tonight. The account settles when the wave ends.",
+		4.5,
+		VisualThemeData.GRID_OVER_COLOR
+	)
+
+
+## The EBB, made visible: the account cleared and every rig dropped back to its built-in Jank.
+func _on_load_shedding_settled(_wave_number: int) -> void:
+	show_banner(
+		"GRID SETTLED\nRigs are back to their built-in Jank -- the account is clear.",
+		3.5,
+		VisualThemeData.GRID_COLOR
+	)
 
 
 func _on_reckoning_started(

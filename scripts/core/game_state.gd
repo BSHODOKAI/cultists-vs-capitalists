@@ -122,6 +122,17 @@ signal tower_placed_on_hex(tower: TowerInstance)
 signal tower_upgraded_on_hex(tower: TowerInstance, node_id: String)
 signal tower_sold_from_hex(tower_id: int, hex: Vector2i, refund: Dictionary)
 signal tower_maintained(tower: TowerInstance)
+## A rig's KEEP flag changed (auto-serviced at each intermission) or the auto-keep policy did.
+signal tower_keep_changed(tower: TowerInstance)
+## THE GRID (the Scrap path's collector -- see scripts/grid/grid_system.gd): the overdraw
+## reached the line and the block is OVERDRAWN (sealed); the outage itself; and the settle.
+signal load_shedding_called(overage: int, next_wave: int)
+signal load_shedding_started(wave_number: int)
+signal load_shedding_settled(wave_number: int)
+## The KEEP contract was serviced this intermission: `rigs` rigs cooled for `cost` Scrap.
+signal keep_contract_applied(rigs: int, cost: int)
+## A Rigged tower actually went dark this moment (scheduled jam or a shed roll at wave start).
+signal tower_jammed(tower_id: int, hex: Vector2i)
 signal tower_cooldown_used(tower_id: int, tower_type: String, ability_id: String, hex: Vector2i)
 signal penance_performed(corruption: int)
 signal selected_tower_changed(tower: TowerInstance)
@@ -161,6 +172,10 @@ var _pending_event: EventData = null
 ## UI-facing only: the simulation always has a selected candidate (the generator previews index 0), so
 ## a replay that never selects one still commits the same path and no run state depends on it.
 var _fork_route_confirmed: bool = false
+
+## KEEP contract policy: newly unlocked rigs join the KEEP contract automatically. Player-set
+## (a logged command, so replays reproduce it), reset with the run.
+var auto_keep_new_rigs: bool = false
 
 ## Objective sites on newly opened ground (claimable buffs / corporate threats).
 var objective_system: ObjectiveSystem = null
@@ -378,6 +393,7 @@ func start_new_run(seed_val: int = -1) -> void:
 	selected_build_tower = null
 	selected_placed_tower = null
 	_fork_route_confirmed = false
+	auto_keep_new_rigs = false
 	if active_biome == null or active_biome.id != active_biome_id:
 		set_biome(active_biome_id)
 	locked_roster = null
@@ -493,6 +509,10 @@ func _wire_system_signals() -> void:
 	tower_system.currency_flow_recorded.connect(_on_tower_system_currency_flow_recorded)
 	tower_system.corruption_stage_changed.connect(_on_corruption_stage_changed)
 	tower_system.settlement_called.connect(_on_settlement_called)
+	tower_system.tower_jammed.connect(_on_tower_system_tower_jammed)
+	tower_system.grid_overdrawn_called.connect(_on_grid_overdrawn_called)
+	tower_system.load_shedding_started.connect(_on_load_shedding_started)
+	tower_system.load_shedding_settled.connect(_on_load_shedding_settled)
 
 
 ## The meter reached its ceiling mid-wave: the settlement is CALLED and sealed until it is collected
@@ -629,11 +649,13 @@ func _enter_intermission() -> void:
 		"event_id": _pending_event.id if _pending_event != null else "",
 		# One danger beat per wave: a Corporate Directive stands down when the next wave start
 		# already collects a called settlement or THE LEDGER (boss waves are suppressed inside
-		# the director, which knows the schedule itself).
+		# the director, which knows the schedule itself). A LOAD SHEDDING night is a danger beat
+		# like any other, so a notice never stacks on top of the rigs going dark either.
 		"suppress_directives": tower_system != null and (
 			tower_system.is_settlement_called()
 			or tower_system.is_at_reckoning_brink()
 			or tower_system.is_late_reckoning_wave(next_wave)
+			or _grid_shed_would_collect(next_wave)
 		),
 	})
 	RunDiagnostics.end_crumb()
@@ -651,6 +673,71 @@ func _enter_intermission() -> void:
 	if strategy_tracker != null:
 		strategy_tracker.on_intermission_started(next_wave, tower_system, locked_roster)
 	intel_updated.emit(locked_roster.intel, locked_roster)
+
+	# THE KEEP CONTRACT ("policy, not procedure"): KEPT rigs are auto-serviced here, at the top
+	# of the build phase, so the player SEES the cooled Jank while they can still act on it.
+	_apply_keep_contract()
+
+
+## THE GRID helpers ---------------------------------------------------------------
+
+## True when the wave with this number would collect a sealed GRID call -- i.e. the call is
+## sealed AND the wave is not already carrying another danger beat (boss / settlement / LEDGER).
+func _grid_shed_would_collect(wave_number: int) -> bool:
+	if tower_system == null or tower_system.power_grid == null:
+		return false
+	if not tower_system.balance.grid_enabled:
+		return false
+	if not tower_system.power_grid.called:
+		return false
+	return not _is_danger_beat_wave(wave_number)
+
+
+## One danger beat per wave, checked across systems: a boss wave, a wave that collects a called
+## settlement (or reaches the brink in the same night), or a due LEDGER. LOAD SHEDDING defers on
+## these rather than stacking, exactly the way the Ledger defers to a settlement.
+func _is_danger_beat_wave(wave_number: int, roster: WaveRoster = null) -> bool:
+	if roster != null and roster.is_boss_wave:
+		return true
+	if director != null and director.is_boss_wave(wave_number):
+		return true
+	if tower_system == null:
+		return false
+	if tower_system.is_settlement_called() or tower_system.is_at_reckoning_brink():
+		return true
+	return tower_system.is_late_reckoning_wave(wave_number)
+
+
+## HUD query: does the run stand an outage on the next wave? (False while it defers on a beat.)
+func will_grid_shed_next_wave() -> bool:
+	if locked_roster != null and current_state == RunState.INTERMISSION:
+		return _grid_shed_would_collect(locked_roster.wave_number)
+	return _grid_shed_would_collect(current_wave + 1)
+
+
+## Services every KEPT rig at this intermission: -cool Jank each for `cost` x rigs, paid through
+## the single spend() choke point. ALL-OR-NOTHING: if the run cannot afford the whole bill nothing
+## is serviced (and the attempt is logged), because a partial service would silently reward
+## skipping the contract on the cheap.
+func _apply_keep_contract() -> bool:
+	if tower_system == null or tower_system.power_grid == null:
+		return false
+	var contract: Dictionary = tower_system.get_keep_contract()
+	var rigs: int = int(contract.get("rigs", 0))
+	if rigs <= 0:
+		return false
+	var cost: int = int(contract.get("cost", 0))
+	if not spend(Currency.SCRAP, cost, "keep_contract:%d_rigs" % rigs):
+		_log_event("keep_contract_unaffordable", {
+			"rigs": rigs,
+			"cost": cost,
+			"scrap": tower_system.scrap,
+		})
+		return false
+	var cooled: int = tower_system.apply_keep_cooling()
+	_log_event("keep_contract_applied", {"rigs": rigs, "cost": cost, "cooled": cooled})
+	keep_contract_applied.emit(rigs, cost)
+	return true
 
 
 ## The wave number the NEXT `start_wave()` will actually run. During INTERMISSION that is the wave
@@ -691,6 +778,12 @@ func start_wave() -> bool:
 	if objective_system != null:
 		objective_system.begin_wave(current_wave)
 		_refresh_objective_claims()
+
+	# THE GRID: a sealed call is collected on the next wave that is NOT already a danger beat
+	# (boss / settlement / LEDGER). On a beat night the outage DEFERS, like the Ledger defers to
+	# a settlement -- a standing outage is not cancelled, just queued behind the louder moment.
+	if _grid_shed_would_collect(current_wave):
+		tower_system.power_grid.begin_collection()
 
 	# Breadcrumb: wave start is where the settlement is collected (Rogue pack spawn), Jank is
 	# rolled and the roster's spawn schedule is armed -- the heaviest single call in a wave.
@@ -1402,6 +1495,12 @@ func request_upgrade_tower(tower_or_hex: Variant, node_id: String) -> bool:
 			"tier": inst.tier,
 			"branch": inst.branch,
 		})
+		# Auto-keep policy: a rig that just came online joins the KEEP contract by itself, so a
+		# player who set the policy once never has to ride each new rig's Jank manually.
+		if ok and auto_keep_new_rigs and inst.is_rigged() and not inst.keep_enabled:
+			tower_system.set_tower_keep(inst, true)
+			_log_event("tower_keep_changed", {"tower_id": inst.tower_id, "enabled": true, "auto": true})
+			tower_keep_changed.emit(inst)
 		tower_upgraded_on_hex.emit(inst, node_id)
 	return ok
 
@@ -1500,6 +1599,54 @@ func request_maintenance(tower_or_hex: Variant) -> bool:
 	_log_event("maintenance_performed", {"tower_id": inst.tower_id, "jank": inst.jank})
 	tower_maintained.emit(inst)
 	return true
+
+
+## Player command: toggle one Rigged tower's KEEP flag -- KEPT rigs are auto-serviced at every
+## intermission (-10 Jank for 15 Scrap each, paid through spend()), so staying cool is a POLICY
+## the player sets once rather than a chore they repeat. [param forced] >= 0 sets the flag
+## explicitly (used by replay, so the same logged command always lands the same way).
+func request_toggle_keep(tower_or_hex: Variant, forced: int = -1) -> bool:
+	var inst: TowerInstance = tower_system._resolve_placed_tower(tower_or_hex)
+	if inst == null or not inst.is_rigged():
+		return false
+	var enabled: bool = (not inst.keep_enabled) if forced < 0 else (forced != 0)
+	tower_system.set_tower_keep(inst, enabled)
+	_log_command("toggle_keep", {"hex": inst.hex, "tower_id": inst.tower_id, "enabled": enabled})
+	_log_event("tower_keep_changed", {"tower_id": inst.tower_id, "enabled": enabled})
+	tower_keep_changed.emit(inst)
+	return true
+
+
+## Player command: policy toggle -- a newly unlocked rig joins the KEEP contract automatically.
+func request_toggle_auto_keep() -> bool:
+	auto_keep_new_rigs = not auto_keep_new_rigs
+	_log_command("toggle_auto_keep", {"enabled": auto_keep_new_rigs})
+	_log_event("auto_keep_changed", {"enabled": auto_keep_new_rigs})
+	return auto_keep_new_rigs
+
+
+func _on_tower_system_tower_jammed(tower_id: int, hex: Vector2i) -> void:
+	tower_jammed.emit(tower_id, hex)
+
+
+func _on_grid_overdrawn_called(overage: int, next_wave: int) -> void:
+	_log_event("grid_overdrawn", {"wave": current_wave, "overage": overage})
+	load_shedding_called.emit(overage, next_wave)
+
+
+func _on_load_shedding_started(wave_number: int) -> void:
+	var rigs: int = 0
+	if tower_system != null:
+		for t: TowerInstance in tower_system.towers.values():
+			if t.is_rigged():
+				rigs += 1
+	_log_event("load_shedding_started", {"wave": wave_number, "rigs": rigs})
+	load_shedding_started.emit(wave_number)
+
+
+func _on_load_shedding_settled(wave_number: int) -> void:
+	_log_event("load_shedding_settled", {"wave": wave_number})
+	load_shedding_settled.emit(wave_number)
 
 
 ## Player command: pay 50% of tower base cost in Offerings to cleanse enemy conversion/channel early.
@@ -2194,6 +2341,13 @@ func _execute_replayed_command(cmd: Dictionary) -> void:
 			request_penance()
 		"maintenance":
 			request_maintenance(_parse_hex_variant(p.get("hex", Vector2i.ZERO)))
+		"toggle_keep":
+			request_toggle_keep(
+				_parse_hex_variant(p.get("hex", Vector2i.ZERO)),
+				1 if bool(p.get("enabled", true)) else 0
+			)
+		"toggle_auto_keep":
+			request_toggle_auto_keep()
 		"cleanse_tower":
 			request_cleanse_tower(_parse_hex_variant(p.get("hex", Vector2i.ZERO)))
 		"select_fork_candidate":

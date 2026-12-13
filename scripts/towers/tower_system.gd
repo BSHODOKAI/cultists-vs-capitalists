@@ -36,6 +36,7 @@ const _UnitBalance = preload("res://scripts/units/unit_balance_data.gd")
 const _UnitLibrary = preload("res://scripts/units/unit_library.gd")
 const _UnitLeveling = preload("res://scripts/units/unit_leveling.gd")
 const _LossReport = preload("res://scripts/units/loss_report.gd")
+const _GridSystem = preload("res://scripts/grid/grid_system.gd")
 
 # --- Cross-system signals (per engineering conventions) ----------------------
 signal wave_started(wave_number: int)
@@ -60,10 +61,22 @@ signal corruption_stage_changed(stage_index: int, stage_name: String, omen: bool
 ## SEALED -- the pack (count, severity, per-leak cost) is frozen here and collected at the next
 ## wave start, so the HUD's promise can never drift from what spawns.
 signal settlement_called(rogue_count: int, severity: int, leak_cost: int)
+## THE GRID (see `scripts/grid/grid_system.gd`): the Scrap path's own collector. `grid_overdrawn_called`
+## fires at the end of the wave whose overdraw reached the line (the block is sealed; LOAD SHEDDING
+## collects at the next eligible wave start); `load_shedding_started` fires on the outage wave itself;
+## `load_shedding_settled` when the account clears and every rig's Jank drops back to its built-in
+## set value. `tower_jammed` fires the moment a Rigged tower actually goes dark (scheduled or at
+## wave start), so the HUD and audio can react to a rig failing *now* rather than to the roll.
+signal tower_jammed(tower_id: int, hex: Vector2i)
+signal grid_overdrawn_called(overage: int, next_wave: int)
+signal load_shedding_started(wave_number: int)
+signal load_shedding_settled(wave_number: int)
 
 # --- Configuration & Grid state ----------------------------------------------
 var balance: TowerBalanceData
 var unit_balance: UnitBalanceData
+## THE GRID: the Scrap path's collector (draw / capacity / overdraw / LOAD SHEDDING).
+var power_grid: GridSystem = null
 var grid: HexGrid
 var path_hexes: Array[Vector2i] = []
 ## Each element is an Array[Vector2i] representing one lane from index 0 (base) to spawn.
@@ -345,6 +358,7 @@ func _init(
 	unit_balance = _UnitLibrary.load_balance()
 	leveling = _UnitLeveling.new()
 	grid = p_grid if p_grid != null else _HexGrid.new(1)
+	power_grid = _GridSystem.new()
 	tower_defs = _Library.load_tower_map()
 	upgrade_defs = _Library.load_upgrade_map()
 	unit_defs = _UnitLibrary.load_unit_map()
@@ -818,9 +832,11 @@ func spend_rites(count: int = 1) -> bool:
 ## null (or having no Data Center nearby) yields the unmodified duration.
 func get_effective_jam_duration(tower: TowerInstance = null) -> float:
 	var mult: float = jank_jam_duration_mult
+	var jank_mult: float = 1.0
 	if tower != null:
 		mult = get_objective_jam_mult_at(tower.hex)
-	return maxf(0.0, balance.jank_disable_duration * mult)
+		jank_mult = get_jank_jam_duration_mult(tower)
+	return maxf(0.0, balance.jank_disable_duration * mult * jank_mult)
 
 
 ## Applies the active event's AND the wave's Corporate Directive enemy HP/speed multipliers to a
@@ -1284,9 +1300,12 @@ func upgrade_tower(tower: TowerInstance, node_id: String, ignore_cost: bool = fa
 	if node.corruption_delta != 0:
 		add_corruption(node.corruption_delta)
 
-	# Rigged upgrades set that tower's Jank (T3 -> 10, T4 -> 25), clamped to JANK_CAP (60)
+	# Rigged upgrades set that tower's Jank (T3 -> 10, T4 -> 25), clamped to JANK_CAP (60).
+	# The set value is also the rig's BASELINE: a LOAD SHEDDING settles back to it, so the
+	# outage cools the wear your keep contract and maintenance produced, never the design.
 	if node.jank_set > 0:
 		tower.jank = clampi(node.jank_set, balance.jank_min, balance.jank_cap)
+		tower.jank_baseline = tower.jank
 
 	_invalidate_all_tower_caches()
 	_sync_congregation_blockers(tower)
@@ -1458,6 +1477,81 @@ func perform_maintenance(tower: TowerInstance) -> bool:
 	return true
 
 
+## Rigged 2.0 -- HEAT: a Rigged tower's own stat scaled by its Jank, exactly the way the Rite
+## branch scales stats by Corruption (read at every call site the Rite multiplier is read at).
+## `jank` only ever moves on a Rigged tower, so plain towers and the legacy ablation both get a
+## clean 1.0. [param key] names the stat for future per-key tuning; every key scales alike today.
+func get_jank_stat_multiplier(tower: TowerInstance, _key: String = "damage") -> float:
+	if tower == null or tower.jank <= balance.jank_min:
+		return 1.0
+	var per_point: float = balance.jank_heat_per_point
+	if not (per_point > 0.0):
+		return 1.0
+	return 1.0 + float(tower.jank) * per_point
+
+
+## Jank accrual the run's rigs took this wave (0 when the knob is off).
+func get_jank_accrual_per_wave() -> int:
+	return maxi(0, balance.jank_accrual_per_wave)
+
+
+## Jam DURATION curve: a stone-cold rig cuts out briefly, a red-lined one is dark for a long
+## stretch. Both knobs at 1.0 = the legacy flat duration.
+func get_jank_jam_duration_mult(tower: TowerInstance) -> float:
+	if tower == null:
+		return 1.0
+	var lo: float = balance.jank_jam_duration_min_mult
+	var hi: float = balance.jank_jam_duration_max_mult
+	if is_equal_approx(lo, hi):
+		return lo
+	var span: float = float(maxi(1, balance.jank_cap - balance.jank_min))
+	var frac: float = clampf(
+		float(clampi(tower.jank, balance.jank_min, balance.jank_cap) - balance.jank_min) / span, 0.0, 1.0
+	)
+	return lerpf(lo, hi, frac)
+
+
+## The KEEP contract ("policy, not procedure"): the rigs the intermission would auto-service
+## right now -- KEPT, Rigged and actually worn. Pure read; GameState prices and pays it.
+func get_keep_contract() -> Dictionary:
+	var rigs: Array[int] = []
+	for t: TowerInstance in towers.values():
+		if t.is_rigged() and t.keep_enabled and t.jank > balance.jank_min:
+			rigs.append(t.tower_id)
+	return {
+		"rigs": rigs.size(),
+		"cost": rigs.size() * maxi(0, balance.jank_keep_scrap_cost),
+		"cool_amount": maxi(0, balance.jank_keep_cool_amount),
+	}
+
+
+## Applies the KEEP contract's servicing to every eligible kept rig. Called by GameState only
+## after the Scrap has been paid through the single spend() choke point.
+func apply_keep_cooling() -> int:
+	var cooled: int = 0
+	for t: TowerInstance in towers.values():
+		if not (t.is_rigged() and t.keep_enabled and t.jank > balance.jank_min):
+			continue
+		t.jank = clampi(t.jank - maxi(0, balance.jank_keep_cool_amount), balance.jank_min, balance.jank_cap)
+		cooled += 1
+	return cooled
+
+
+## Player-facing toggle for one rig's KEEP flag (logged as a command by GameState).
+func set_tower_keep(tower: TowerInstance, enabled: bool) -> bool:
+	if tower == null or not tower.is_rigged():
+		return false
+	tower.keep_enabled = enabled
+	return true
+
+
+## Compact GRID state for the HUD / panels (they never re-derive the cycle themselves).
+func get_grid_state() -> Dictionary:
+	if power_grid == null:
+		return {}
+	return power_grid.describe_state(balance)
+
+
 # --- Anti-All-In & Bonus Math ------------------------------------------------
 
 ## Variety bonus: +3% damage per distinct OTHER tower type within 3 hexes (max +12%).
@@ -1627,6 +1721,7 @@ func calculate_hit_damage(
 		* revealed_mult
 		* event_tower_damage_mult
 		* get_rite_corruption_multiplier(tower)
+		* get_jank_stat_multiplier(tower, "damage")
 	)
 	var res_mult: float = get_effective_resistance_multiplier(
 		unit, damage_tag, ignore_resistance_fraction, ignore_armor_fraction
@@ -1673,7 +1768,7 @@ func get_shrine_buffs_for_tower(tower: TowerInstance) -> Dictionary:
 		# Rite: a support tower scales the stat it actually has. The shrine's aura is its whole
 		# contribution, so this is where Corruption turns into power for it.
 		var shrine_rate: float = (
-			shrine.get_aura_fire_rate_bonus() * get_rite_stat_multiplier(shrine, "aura_fire_rate")
+			shrine.get_aura_fire_rate_bonus() * get_rite_stat_multiplier(shrine, "aura_fire_rate") * get_jank_stat_multiplier(shrine, "aura_fire_rate")
 		)
 		if shrine.has_behavior("mesh_network"):
 			if shrine.cached_mesh_network_rate < 0.0:
@@ -1930,21 +2025,37 @@ func start_wave(
 		# the Ledger comes due one wave later instead.
 		_ledger_deferred = true
 
-	# 7. Jank jam roll for each Rigged tower
+	# 6c. JANK ACCRUAL (Rigged 2.0): a held rig wears in every wave. It feeds both the Heat bonus
+	#     (jank x heat = its own stat) and the GRID's draw, so running hot is a bargain with a
+	#     meter of its own rather than a one-off upgrade set value.
+	var jank_accrued: int = get_jank_accrual_per_wave()
+	if jank_accrued > 0:
+		for t: TowerInstance in towers.values():
+			if t.is_rigged():
+				t.jank = clampi(t.jank + jank_accrued, balance.jank_min, balance.jank_cap)
+
+	# 7. Jank jam roll for each Rigged tower. On a LOAD SHEDDING wave every rig runs UNRELIABLE:
+	#    the roll floors at the shed chance regardless of its own Jank -- that is the bill.
+	var shedding: bool = balance.grid_enabled and power_grid != null and power_grid.shedding_active
 	var jammed_tower_ids: Array[int] = []
 	for t: TowerInstance in towers.values():
 		if not t.is_rigged():
 			continue
 		var jam_prob: float = get_tower_jam_probability(t)
+		if shedding:
+			jam_prob = maxf(jam_prob, clampf(balance.grid_shed_jam_chance, 0.0, 1.0))
 		if jam_prob > 0.0 and rng.randf() < jam_prob:
 			var trigger_t: float = rng.randf_range(0.0, maxf(0.0, wave_duration_window))
 			t.pending_jam_at_wave_time = trigger_t
 			if trigger_t <= 0.0:
 				t.jam_timer = get_effective_jam_duration(t)
 				t.pending_jam_at_wave_time = -1.0
+				tower_jammed.emit(t.tower_id, t.hex)
 			jammed_tower_ids.append(t.tower_id)
 
 	wave_started.emit(wave_number)
+	if shedding:
+		load_shedding_started.emit(wave_number)
 	return {
 		"wave_number": wave_number,
 		"stars_are_right": stars_are_right_active,
@@ -1957,6 +2068,8 @@ func start_wave(
 		"ledger_reckonings": ledger_reckonings,
 		"jammed_tower_ids": jammed_tower_ids,
 		"chop_shop_reductions": chop_shop_reductions,
+		"jank_accrued": jank_accrued,
+		"load_shedding": shedding,
 	}
 
 
@@ -1969,6 +2082,15 @@ func end_wave(wave_number: int = -1) -> void:
 		t.disabled_for_wave_no_scrap = false
 		t.jam_timer = 0.0
 		t.pending_jam_at_wave_time = -1.0
+	# THE GRID books the wave: a shedding wave SETTLES (Jank -> baseline, account clears), any
+	# other wave accrues overdraw and may SEAL the call -- announced here, at the end of the wave,
+	# so the player hears it while they can still build against it.
+	if power_grid != null:
+		var grid_res: Dictionary = power_grid.evaluate_wave_end(towers, balance, w)
+		if bool(grid_res.get("settled", false)):
+			load_shedding_settled.emit(w)
+		elif bool(grid_res.get("called_now", false)):
+			grid_overdrawn_called.emit(power_grid.get_pending_overage(), w + 1)
 	wave_ended.emit(w)
 
 
@@ -2714,7 +2836,7 @@ func _sync_congregation_blockers(tower: TowerInstance) -> void:
 	var max_b: int = tower.get_summon_max_count()
 	# Rite: a congregation blocker's whole value is its HP pool, so its Corruption scaling lands
 	# here -- "paid in flesh" means more flesh the deeper the meter runs.
-	var max_hp: float = tower.get_summon_max_hp() * get_rite_stat_multiplier(tower, "summon_hp")
+	var max_hp: float = tower.get_summon_max_hp() * get_rite_stat_multiplier(tower, "summon_hp") * get_jank_stat_multiplier(tower, "summon_hp")
 	var dps: float = (tower.def.summon_dps if tower.def != null else 2.0) * tower.get_upgrade_damage_multiplier()
 	var dmg_red: float = 0.30 if tower.has_behavior("picket_line") else 0.0
 
@@ -2835,6 +2957,7 @@ func step(delta: float, rng: RandomNumberGenerator) -> void:
 		if t.pending_jam_at_wave_time >= 0.0 and wave_elapsed_time >= t.pending_jam_at_wave_time:
 			t.pending_jam_at_wave_time = -1.0
 			t.jam_timer = get_effective_jam_duration(t)
+			tower_jammed.emit(t.tower_id, t.hex)
 		if t.jam_timer > 0.0:
 			t.jam_timer = maxf(0.0, t.jam_timer - delta)
 		if t.enemy_disable_timer > 0.0:
@@ -2964,7 +3087,7 @@ func _step_tower(tower: TowerInstance, delta: float, rng: RandomNumberGenerator)
 ## adds a periodic Electric discharge, and the Rite branch scales the slow with Corruption.
 func _step_dead_air_tower(tower: TowerInstance, delta: float) -> void:
 	var r: int = get_effective_tower_range_hexes(tower)
-	var slow_str: float = tower.get_slow_aura_strength() * get_rite_stat_multiplier(tower, "slow_aura")
+	var slow_str: float = tower.get_slow_aura_strength() * get_rite_stat_multiplier(tower, "slow_aura") * get_jank_stat_multiplier(tower, "slow_aura")
 	var grounding: float = tower.get_grounding_bonus()
 
 	# Continuous slow aura & Grounded mark on Air units in range only.
@@ -3509,7 +3632,7 @@ func _step_congregation_tower(tower: TowerInstance, delta: float) -> void:
 		_sync_congregation_blockers(tower)
 
 	# Tick resummon timers (10 s after death)
-	var max_hp: float = tower.get_summon_max_hp() * get_rite_stat_multiplier(tower, "summon_hp")
+	var max_hp: float = tower.get_summon_max_hp() * get_rite_stat_multiplier(tower, "summon_hp") * get_jank_stat_multiplier(tower, "summon_hp")
 	var dps: float = (tower.def.summon_dps if tower.def != null else 2.0) * tower.get_upgrade_damage_multiplier()
 	var dmg_red: float = 0.30 if tower.has_behavior("picket_line") else 0.0
 	var station: Dictionary = _get_congregation_station_for_tower(tower)
@@ -3704,7 +3827,7 @@ func _step_tithe_box_tower(tower: TowerInstance, delta: float) -> void:
 		# Rite: Corruption-scaled income. For the tithe box the branch's power IS the yield, so
 		# this is where its Corruption scaling lands.
 		var inc_off: int = roundi(
-			float(tower.get_income_offerings()) * get_rite_stat_multiplier(tower, "income")
+			float(tower.get_income_offerings()) * get_rite_stat_multiplier(tower, "income") * get_jank_stat_multiplier(tower, "income")
 		)
 		offerings += inc_off
 		if inc_off > 0:

@@ -168,6 +168,46 @@ const JANK_DISABLE_DURATION: float = 10.0
 const MAINTENANCE_SCRAP_COST: int = 15
 const MAINTENANCE_JANK_REDUCTION: int = 10
 
+# --- Rigged 2.0: heat, the keep contract & THE GRID --------------------------
+## Jank a Rigged tower accrues per wave while the run holds it: the rig wears in. 0 = legacy
+## (Jank then only ever moves on a `jank_set` node or a player Maintenance).
+const JANK_ACCRUAL_PER_WAVE: int = 6
+## HEAT: bonus to the rig's OWN stat per point of Jank, read through
+## `TowerSystem.get_jank_stat_multiplier()` exactly like the Rite branch reads Corruption.
+## 0.004 = +10% at 25 Jank, +24% at the 60 cap. 0.0 = no heat (legacy).
+const JANK_HEAT_PER_POINT: float = 0.004
+## The KEEP contract ("policy, not procedure"): a KEPT rig is auto-serviced at each
+## intermission -- Jank -= cool amount, paid from the run's Scrap. The Maintenance button
+## survives as a spot fix only.
+const JANK_KEEP_COOL_AMOUNT: int = 10
+const JANK_KEEP_SCRAP_COST: int = 15
+## Jam DURATION scales between these multipliers across 0..jank_cap (a stone-cold rig cuts
+## out briefly; a red-lined one is dark for a long time). 1.0/1.0 = legacy flat duration.
+const JANK_JAM_DURATION_MIN_MULT: float = 0.6
+const JANK_JAM_DURATION_MAX_MULT: float = 1.5
+
+## THE GRID -- the Scrap path's own collector, so a rigged-heavy run carries a bill of its
+## own (the Corruption Settlement watches the Revealed path; the Grid watches this one).
+## Every Rigged tower draws feed; capacity is what the cult's substations carry. Draw above
+## capacity accrues as OVERDRAW; at the threshold the block is OVERDRAWN (sealed, announced)
+## and the next wave suffers LOAD SHEDDING -- the rigs go unreliable -- after which Jank
+## settles back to each rig's built-in set value and the account clears. The bill is paid in
+## DOWNTIME, never in lives. Disable (`grid_enabled = false`) = legacy exactly.
+const GRID_ENABLED: bool = true
+## Feed capacity with no infrastructure at all: a modest rigged build fits.
+const GRID_BASE_CAPACITY: int = 100
+## Draw of one Rigged tower: a flat connection cost plus its own Jank (a hot rig pulls more).
+const GRID_DRAW_PER_RIG: int = 4
+const GRID_DRAW_PER_JANK_POINT: float = 1.0
+## Capacity one operational `substation_effigy` contributes (its nodes' `grid_capacity`
+## behavior params add on top, data-driven, so an upgrade can route more current).
+const GRID_SUBSTATION_CAPACITY: int = 30
+## Accrued overdraw that seals the call. It never decays: like the Corruption clock, the
+## only way down is to stop feeding it (and the settlement itself).
+const GRID_OVERDRAW_THRESHOLD: int = 100
+## Jam chance every Rigged tower rolls on a LOAD SHEDDING wave, regardless of its own Jank.
+const GRID_SHED_JAM_CHANCE: float = 0.8
+
 # --- DoT / plague constants ---------------------------------------------------
 ## Hard bound on the TOTAL DoT stacks one unit may carry from plague spread (rust_censer's
 ## Revealed branch, `plague_incense`). A corpse spreads ONE stack per distinct source tower to
@@ -296,6 +336,19 @@ const CC_DR_STEP_3_MULT: float = 0.25
 @export var jank_disable_duration: float = JANK_DISABLE_DURATION
 @export var maintenance_scrap_cost: int = MAINTENANCE_SCRAP_COST
 @export var maintenance_jank_reduction: int = MAINTENANCE_JANK_REDUCTION
+@export var jank_accrual_per_wave: int = JANK_ACCRUAL_PER_WAVE
+@export var jank_heat_per_point: float = JANK_HEAT_PER_POINT
+@export var jank_keep_cool_amount: int = JANK_KEEP_COOL_AMOUNT
+@export var jank_keep_scrap_cost: int = JANK_KEEP_SCRAP_COST
+@export var jank_jam_duration_min_mult: float = JANK_JAM_DURATION_MIN_MULT
+@export var jank_jam_duration_max_mult: float = JANK_JAM_DURATION_MAX_MULT
+@export var grid_enabled: bool = GRID_ENABLED
+@export var grid_base_capacity: int = GRID_BASE_CAPACITY
+@export var grid_draw_per_rig: int = GRID_DRAW_PER_RIG
+@export var grid_draw_per_jank_point: float = GRID_DRAW_PER_JANK_POINT
+@export var grid_substation_capacity: int = GRID_SUBSTATION_CAPACITY
+@export var grid_overdraw_threshold: int = GRID_OVERDRAW_THRESHOLD
+@export var grid_shed_jam_chance: float = GRID_SHED_JAM_CHANCE
 
 @export var boss_wave_interval: int = BOSS_WAVE_INTERVAL
 @export var first_boss_wave: int = FIRST_BOSS_WAVE
