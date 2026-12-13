@@ -842,18 +842,32 @@ func test_03_corruption_and_jank_accounting_and_thresholds() -> void:
 
 	var jam_rng := RandomNumberGenerator.new()
 	jam_rng.seed = 12345
+	# Rigged 2.0: the jam DURATION follows the Jank curve (0.6x on a cold rig, 1.5x red-lined),
+	# so a 60-Jank rig is dark for 15 s -- and the ablation knobs at 1.0/1.0 restore the
+	# legacy flat 10 s exactly.
+	assert(is_equal_approx(sys.get_jank_jam_duration_mult(rig_tower), 1.5), "A red-lined rig (60 Jank) must take 1.5x jam duration")
+	var flat_lo: float = sys.balance.jank_jam_duration_min_mult
+	var flat_hi: float = sys.balance.jank_jam_duration_max_mult
+	sys.balance.jank_jam_duration_min_mult = 1.0
+	sys.balance.jank_jam_duration_max_mult = 1.0
+	var legacy_jam: float = sys.get_effective_jam_duration(rig_tower)
+	sys.balance.jank_jam_duration_min_mult = flat_lo
+	sys.balance.jank_jam_duration_max_mult = flat_hi
+	assert(is_equal_approx(legacy_jam, 10.0), "Ablation: a 1.0/1.0 duration curve must restore the legacy flat 10 s jam")
 	var jammed_once: bool = false
 	for w in range(1, 30):
 		var res_w: Dictionary = sys.start_wave(w, jam_rng, 0.0) # 0.0 window triggers jam immediately at t=0
 		var jammed_ids: Array = res_w["jammed_tower_ids"]
 		if jammed_ids.has(rig_tower.tower_id):
 			jammed_once = true
-			assert(is_equal_approx(rig_tower.jam_timer, 10.0), "Jammed tower must be disabled for 10 s")
+			var expected_jam: float = sys.get_effective_jam_duration(rig_tower)
+			assert(expected_jam > 10.0, "A red-lined rig must jam for longer than the legacy duration")
+			assert(is_equal_approx(rig_tower.jam_timer, expected_jam), "Jammed tower must be disabled for its effective jam duration (%.1f s)" % expected_jam)
 			assert(not rig_tower.is_operational(), "Jammed tower must not be operational")
 			sys.step(5.0, jam_rng)
 			assert(not rig_tower.is_operational(), "Jammed tower must still be disabled after 5 s")
-			sys.step(5.1, jam_rng)
-			assert(rig_tower.is_operational(), "Jammed tower must recover after 10 s")
+			sys.step(expected_jam - 5.0 + 0.2, jam_rng)
+			assert(rig_tower.is_operational(), "Jammed tower must recover after its jam duration")
 			break
 	assert(jammed_once, "Rigged tower at 60% Jank must jam during wave start trials")
 

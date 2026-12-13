@@ -37,6 +37,10 @@ var _corruption_label: Label
 var _penance_button: Button
 var _rites_label: Label
 var _attention_label: Label
+var _grid_label: Label
+## DOCTRINES: the run's sworn policies, as a chip beside the two ledgers. Visible once the cult
+## carries one (or a draft is waiting); its hover lists EVERY policy and what it bills.
+var _doctrines_label: Label
 var _draw_rite_button: Button
 
 var _hbox: HBoxContainer
@@ -69,6 +73,21 @@ const ATTENTION_HOT_COLOR = Color(1.0, 0.34, 0.28)
 ## THE LEDGER reads in a warm amber, distinct from the Corruption red: it is the same kind of
 ## danger, but it comes from debt rather than from the meter, and the two must not look alike.
 const LEDGER_COLOR = Color(1.0, 0.68, 0.24)
+
+## Hover explanation for THE GRID readout -- the Scrap path's own collector. Explain the whole
+## cycle in one place: what draw is, what capacity is, what overdraw does, and the one fix.
+const GRID_TOOLTIP := (
+	"THE GRID -- the Scrap path's collector, so a Rigged-heavy cult carries a bill of its own "
+	+ "(the Settlement watches the Revealed path; this watches this one).\n"
+	+ "DRAW: every Rigged tower pulls feed -- a connection cost plus a quarter of its Jank.\n"
+	+ "CAPACITY: the base feed plus every Substation Effigy you hold (one covers ~2-3 rigs).\n"
+	+ "While draw fits capacity, nothing happens -- and any OVERDRAW you carry comes back DOWN. "
+	+ "Draw above capacity builds overdraw instead. At the line the block is OVERDRAWN and the "
+	+ "next eligible wave suffers LOAD SHEDDING: every rig runs unreliable, then each settles "
+	+ "back to its built-in Jank. A settlement also buys a few quiet waves before the next call.\n"
+	+ "The bill is paid in downtime, never in lives. The answers: add feed (Substation Effigies), "
+	+ "cool the rigs (KEEP), or run fewer rigs."
+)
 const RITES_COLOR = Color(0.96, 0.80, 0.36)
 const GAIN_FLASH_COLOR = Color(0.92, 1.0, 0.72)
 const LOSS_FLASH_COLOR = Color(1.0, 0.38, 0.34)
@@ -88,10 +107,12 @@ const CORRUPTION_TOOLTIP := (
 	+ "(negated near a Compliance Officer).\n"
 	+ "The meter is a LADDER: Taint (safe) -> Omens (25) -> Whispers (50, a tower may misfire) -> "
 	+ "Withering (75, worse misfires).\n"
-	+ "At the ceiling the Rogues are CALLED -- sealed there -- and collected when the next wave "
+	+ "At the line the Rogues are CALLED -- sealed there -- and collected when the next wave "
 	+ "starts, scaled by the Rites drawn this cycle.\n"
-	+ "Push the call later: DRAW RITES (Corruption -> a Rite) or pay Penance. A held Corruption "
-	+ "Reservoir raises the ceiling (+25) -- a longer cycle -- as well as cheapening each draw."
+	+ "What CALLS the settlement is Corruption ACCRUED, not the meter you can see: spending Corruption "
+	+ "(Rites) lowers the meter but never un-feeds the clock, so the Rogues cannot be dodged by "
+	+ "spending. PENANCE is the one lever that pushes the call later; a held Corruption Reservoir "
+	+ "raises the line itself (+25) -- a longer cycle -- as well as cheapening each draw."
 )
 
 ## One label color per Corruption stage (Taint -> Withering), so the meter's COLOR telegraphs
@@ -103,14 +124,18 @@ const CORRUPTION_STAGE_COLORS: Array[Color] = [
 	Color(1.00, 0.32, 0.34),  # Withering
 ]
 
-## Hover explanation for the Settlement readout -- the number standing between "spend Corruption
-## now" and "get collected next wave", which is meaningless without its own explanation.
+## Hover explanation for the Settlement readout -- the cycle's clock and its bill, standing between
+## "keep spending" and "get collected next wave", which is meaningless without its own explanation.
 const SETTLEMENT_TOOLTIP := (
-	"Settlement -- the debt the NEXT collection will carry, drawn up since the last one.\n"
-	+ "Each Rite drawn costs Corruption and adds debt equal to what it PAID: more Rogues, tougher, "
-	+ "with a higher leak cost.\nWhen the meter reaches its ceiling the call is SEALED and the pack "
-	+ "is collected at the next wave start -- then the account SETTLES: Corruption, Rite debt and "
-	+ "the Rogues' level all reset to 0, and a new cycle begins."
+	"Settlement -- the cycle's clock and its bill: ACCRUED/line (+severity).\n"
+	+ "The first number is Corruption ACCRUED since the last settlement. When it reaches the line the "
+	+ "call is SEALED and the pack is collected at the next wave start -- no last-second undo.\n"
+	+ "Spending Corruption (a Rite draw) lowers the meter but NOT the clock, so it cannot defer the "
+	+ "call. Penance pays the clock down; that is what buys time.\n"
+	+ "The (+N) is the debt the NEXT collection will carry: each Rite drawn adds debt equal to what it "
+	+ "paid -- more Rogues, tougher, with a higher leak cost.\n"
+	+ "When collected, the account SETTLES: Corruption, the clock, Rite debt and the Rogues' level all "
+	+ "reset to 0, and a new cycle begins."
 )
 
 ## Hover explanation for the Ledger readout. The Ledger is a DIFFERENT debt from the Corruption
@@ -234,6 +259,33 @@ func _build_ui() -> void:
 	_attention_label.tooltip_text = SETTLEMENT_TOOLTIP
 	_hbox.add_child(_attention_label)
 	_track_font(_attention_label)
+
+	# THE GRID: the Scrap path's collector, sitting beside the Settlement because the two are the
+	# run's two ledgers. Quiet while the draw fits ("GRID 14/100"), it shows the accrued clock while
+	# over, and states the consequence outright once the call is sealed. Visible only once the run
+	# actually holds a rig, so a pure-Revealed build never sees a meter it cannot feed.
+	_grid_label = Label.new()
+	_grid_label.text = "GRID 0/100"
+	_grid_label.add_theme_font_size_override("font_size", 13)
+	_grid_label.add_theme_color_override("font_color", VisualThemeData.GRID_COLOR)
+	_grid_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	_grid_label.tooltip_text = GRID_TOOLTIP
+	_grid_label.visible = false
+	_hbox.add_child(_grid_label)
+	_track_font(_grid_label)
+
+	# DOCTRINES: the run-long policies sworn after survived reckonings, sitting after the two
+	# ledgers because they are what the cult owes BOTH cycles. Hidden until the first policy is
+	# sworn or the first draft waits, and the hover is the whole ledger: every policy, its effect,
+	# and the bill it carries -- a price that is not stated is a price that was hidden.
+	_doctrines_label = Label.new()
+	_doctrines_label.text = "DOCTRINES (0)"
+	_doctrines_label.add_theme_font_size_override("font_size", 13)
+	_doctrines_label.add_theme_color_override("font_color", VisualThemeData.DOCTRINE_COLOR)
+	_doctrines_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	_doctrines_label.visible = false
+	_hbox.add_child(_doctrines_label)
+	_track_font(_doctrines_label)
 
 	# The button spells out its price in its own label, because "Draw Rite" alone never told
 	# the player what it costs. The exact Corruption cost is filled in by refresh(), which
@@ -443,6 +495,10 @@ func _connect_signals() -> void:
 		_invalidate_tooltip_sources_cache()
 		refresh()
 	)
+	gs.connect("load_shedding_called", func(_o: int, _w: int) -> void: refresh())
+	gs.connect("load_shedding_started", func(_w: int) -> void: refresh())
+	gs.connect("load_shedding_settled", func(_w: int) -> void: refresh())
+	gs.connect("tower_keep_changed", func(_t: Variant) -> void: refresh())
 
 
 static func _invalidate_tooltip_sources_cache() -> void:
@@ -450,10 +506,12 @@ static func _invalidate_tooltip_sources_cache() -> void:
 
 
 func _compute_fit_sig() -> String:
-	return "%d|%d|%d|%d|%d|%d|%d|%d|%d|%d" % [
+	return "%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d" % [
 		roundi(_available_width()),
 		1 if (_penance_button != null and _penance_button.visible) else 0,
 		1 if (_draw_rite_button != null and _draw_rite_button.visible) else 0,
+		1 if (_grid_label != null and _grid_label.visible) else 0,
+		1 if (_doctrines_label != null and _doctrines_label.visible) else 0,
 		_lives_label.text.length() if _lives_label != null else 0,
 		_wave_label.text.length() if _wave_label != null else 0,
 		_faction_label.text.length() if _faction_label != null else 0,
@@ -461,6 +519,8 @@ func _compute_fit_sig() -> String:
 		_scrap_label.text.length() if _scrap_label != null else 0,
 		_rites_label.text.length() if _rites_label != null else 0,
 		_corruption_label.text.length() if _corruption_label != null else 0,
+		_grid_label.text.length() if _grid_label != null else 0,
+		_doctrines_label.text.length() if _doctrines_label != null else 0,
 	]
 
 
@@ -468,6 +528,69 @@ func _compute_fit_sig() -> String:
 ## length still gets a sensible color).
 func _corruption_stage_color(stage_index: int) -> Color:
 	return CORRUPTION_STAGE_COLORS[clampi(stage_index, 0, CORRUPTION_STAGE_COLORS.size() - 1)]
+
+
+## THE GRID readout: installed draw against capacity while it fits, the accrued OVERDRAW clock as
+## it runs hot, and the block's own words once the call is sealed (queued when it is deferring on
+## another danger beat). Reads the SAME state the outage is collected from, so it cannot drift.
+func _refresh_grid_readout(gs: Node, tsys: TowerSystem) -> void:
+	var grid_state: Dictionary = tsys.get_grid_state() if tsys != null else {}
+	var any_rigs: bool = (
+		tsys != null and tsys.power_grid != null and tsys.power_grid.has_any_rigs(tsys.towers)
+	)
+	_grid_label.visible = any_rigs
+	if not any_rigs:
+		return
+	var draw_now: int = int(grid_state.get("draw", 0))
+	var capacity: int = int(grid_state.get("capacity", 0))
+	var overdraw: int = int(grid_state.get("overdraw", 0))
+	var threshold: int = int(grid_state.get("threshold", 1))
+	if bool(grid_state.get("shedding", false)):
+		_grid_label.text = "LOAD SHEDDING"
+		_grid_label.add_theme_color_override("font_color", VisualThemeData.GRID_OVER_COLOR)
+	elif bool(grid_state.get("called", false)):
+		var queued: bool = not bool(gs.call("will_grid_shed_next_wave"))
+		_grid_label.text = (
+			"OVERDRAWN -- QUEUED (%d)" % int(grid_state.get("overage", 0))
+			if queued
+			else "OVERDRAWN -- SHED NEXT (%d)" % int(grid_state.get("overage", 0))
+		)
+		_grid_label.add_theme_color_override("font_color", VisualThemeData.GRID_OVER_COLOR)
+	elif draw_now > capacity:
+		_grid_label.text = "GRID %d/%d (+%d/%d)" % [draw_now, capacity, overdraw, threshold]
+		_grid_label.add_theme_color_override("font_color", VisualThemeData.GRID_NEAR_COLOR)
+	else:
+		_grid_label.text = "GRID %d/%d" % [draw_now, capacity]
+		var near: bool = capacity > 0 and draw_now * 5 >= capacity * 4
+		_grid_label.add_theme_color_override(
+			"font_color", VisualThemeData.GRID_NEAR_COLOR if near else VisualThemeData.GRID_COLOR
+		)
+
+
+## DOCTRINES: one chip, one tooltip. Quiet while nothing is sworn, marked while a draft waits, and
+## the tooltip is the whole ledger -- every policy in the order it was sworn, what it does, and the
+## bill it carries -- followed by the aggregated bill the settlement will collect.
+func _refresh_doctrines_readout(gs: Node) -> void:
+	var book: DoctrineSystem = gs.get("doctrine_system") as DoctrineSystem if gs != null else null
+	if book == null or (book.owned.is_empty() and not book.pending):
+		_doctrines_label.visible = false
+		return
+	_doctrines_label.visible = true
+	_doctrines_label.text = (
+		"DOCTRINES (%d) · DRAFT" % book.owned.size() if book.pending
+		else "DOCTRINES (%d)" % book.owned.size()
+	)
+	var lines: PackedStringArray = []
+	lines.append("Doctrines — run-long policies sworn after survived reckonings.")
+	if book.pending:
+		lines.append("A DRAFT IS WAITING in the left rail — swear one card. It does not hold the wave.")
+	for d: DoctrineData in book.get_owned_data():
+		lines.append("")
+		lines.append("%s — %s" % [d.display_name, d.description])
+		lines.append("   Bill: %s" % d.get_bill_line())
+	lines.append("")
+	lines.append(book.get_bill_summary() + ".")
+	_doctrines_label.tooltip_text = "\n".join(lines)
 
 
 func refresh() -> void:
@@ -511,7 +634,9 @@ func refresh() -> void:
 	_corruption_bar.value = float(corr)
 	if _penance_button != null:
 		var tsys: TowerSystem = gs.get("tower_system") as TowerSystem
-		_penance_button.visible = (corr > 0)
+		_penance_button.visible = (
+			corr > 0 or (tsys != null and tsys.get_settlement_accrued() > 0)
+		)
 		_penance_button.disabled = (tsys == null or not tsys.can_perform_penance())
 
 	if _rites_label != null:
@@ -538,7 +663,15 @@ func refresh() -> void:
 				_attention_label.add_theme_color_override("font_color", LEDGER_COLOR)
 				_attention_label.tooltip_text = LEDGER_TOOLTIP
 			else:
-				_attention_label.text = "Settlement: +%d" % severity
+				# The CLOCK leads: "when will the Rogues come" is answered by accrued Corruption now
+				# that spending cannot defer the call. The debt severity rides along in parentheses,
+				# because it still answers the other half -- "how bad will it be".
+				var accrued: int = tsys2.get_settlement_accrued() if tsys2 != null else 0
+				var line: int = tsys2.get_rogue_entity_threshold() if tsys2 != null else 0
+				_attention_label.text = (
+					("Settlement: %d/%d (+%d)" % [accrued, line, severity]) if severity > 0
+					else ("Settlement: %d/%d" % [accrued, line])
+				)
 				_attention_label.add_theme_color_override("font_color", ATTENTION_COLOR)
 				_attention_label.tooltip_text = SETTLEMENT_TOOLTIP
 		var rite_cost: int = tsys2.get_rite_cost() if tsys2 != null else 10
@@ -546,12 +679,19 @@ func refresh() -> void:
 		_draw_rite_button.tooltip_text = (
 			"Bank a Rite by spending %d Corruption.\n"
 			+ "Holding a Corruption Reservoir makes each draw cheaper.\n"
-			+ "Each Rite drawn adds debt equal to the Corruption it paid -- it DEFERS the settlement "
-			+ "and makes it heavier (see Settlement)."
+			+ "Each Rite drawn adds debt equal to the Corruption it paid: it makes the next settlement "
+			+ "HEAVIER without deferring it -- the call follows Corruption ACCRUED, and a draw does not "
+			+ "take an accrued point back (see Settlement)."
 		) % rite_cost
 		var can_draw: bool = bool(gs.call("can_draw_rites", 1))
 		_draw_rite_button.visible = can_draw or rites_n > 0
 		_draw_rite_button.disabled = not can_draw
+
+	if _grid_label != null:
+		_refresh_grid_readout(gs, tsys_row)
+
+	if _doctrines_label != null:
+		_refresh_doctrines_readout(gs)
 
 	# The visible set of readouts (e.g. the Draw Rite button appears once a Rite is held) can
 	# change the row's width. _apply_fit is a cheap no-op when the (width, content) signature is

@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="DoctrineData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/doctrines/doctrine_data.gd" id="1_doc"]
+
+[resource]
+script = ExtResource("1_doc")
+id = "sleepless_watch"
+display_name = "SLEEPLESS WATCH"
+description = "The watch never blinks: continuous detection reaches +1 hex."
+family = 2
+detection_range_add = 1.0
+bill_settlement_debt_add = 4

@@ -133,8 +133,26 @@ const FORK_SINGLE_LANE_BUDGET_SHARE: float = 0.25
 const FORK_MULTI_LANE_BUDGET_SHARE_EACH: float = 0.20
 const FORK_READINESS_RAMP_WAVE_1: float = 0.65
 const FORK_READINESS_RAMP_WAVE_2: float = 0.85
-const FORK_EXTRA_UNITS_PER_LANE: int = 18
 const FORK_SECONDARY_FACTION_START_WAVE: int = 50
+
+# --- Corporate Directives (wave-scoped rule notices) --------------------------
+## Master switch: false keeps the director from serving any notice at all (ablation lever).
+const DIRECTIVES_ENABLED: bool = true
+## First wave a directive notice may be served at all. Past the first boss (wave 10) and below the
+## run's first settlement (~wave 25), so the notice is learned on ground the player already knows.
+const DIRECTIVES_START_WAVE: int = 20
+## Wave from which a second notice may be served on the same night.
+const DIRECTIVE_SLOT_2_WAVE: int = 35
+## Wave from which a third notice may be served.
+const DIRECTIVE_SLOT_3_WAVE: int = 50
+## Waves that must pass after a directive wave before another may be served.
+const DIRECTIVE_GLOBAL_COOLDOWN_WAVES: int = 2
+## Waves before the SAME directive id may be served again.
+const DIRECTIVE_REPEAT_COOLDOWN_WAVES: int = 10
+## First-contact softening: the first time an id is ever served, its effects are lerped from
+## neutral by this, so every directive teaches before it bites (the same doctrine the first
+## settlement and the first Ledger follow).
+const DIRECTIVE_FIRST_SEEN_SCALE: float = 0.5
 
 # --- Exported tunable properties (defaulting to named constants) -------------
 @export var waves_per_interval: int = WAVES_PER_INTERVAL
@@ -206,9 +224,9 @@ const BONUS_LEVEL_COST_REFERENCE_BUDGET: float = 200.0
 ## Multiplier on the cost of one bonus spawn level at a wave whose spendable budget is
 ## [param spendable_budget]. Exactly 1.0 until the budget outgrows the reference.
 func get_bonus_level_cost_multiplier(spendable_budget: float) -> float:
-    if bonus_level_cost_reference_budget <= 0.0:
-        return 1.0
-    return maxf(1.0, spendable_budget / bonus_level_cost_reference_budget)
+	if bonus_level_cost_reference_budget <= 0.0:
+		return 1.0
+	return maxf(1.0, spendable_budget / bonus_level_cost_reference_budget)
 
 
 ## Bonus spawn levels per unit type for [param wave_number]: [member max_bonus_levels_per_unit]
@@ -216,13 +234,28 @@ func get_bonus_level_cost_multiplier(spendable_budget: float) -> float:
 ## [member max_bonus_levels_per_unit_ceiling]. A base of 0 keeps bonus levels disabled outright
 ## (the `no_bonus_levels` ablation depends on that), and a divisor of 0 restores the flat cap.
 func get_max_bonus_levels_for_wave(wave_number: int) -> int:
-    var base: int = maxi(0, max_bonus_levels_per_unit)
-    if base <= 0:
-        return 0
-    if bonus_levels_per_wave_divisor <= 0.0:
-        return base
-    var scaled: int = base + int(float(maxi(0, wave_number)) / bonus_levels_per_wave_divisor)
-    return clampi(scaled, base, maxi(base, max_bonus_levels_per_unit_ceiling))
+	var base: int = maxi(0, max_bonus_levels_per_unit)
+	if base <= 0:
+		return 0
+	if bonus_levels_per_wave_divisor <= 0.0:
+		return base
+	var scaled: int = base + int(float(maxi(0, wave_number)) / bonus_levels_per_wave_divisor)
+	return clampi(scaled, base, maxi(base, max_bonus_levels_per_unit_ceiling))
+
+
+## Directive notice slots available on [param wave_number] (0 = no notice may be served).
+## Depth is the only slot ramp: one notice from wave 20, a second from 35, a third from 50 --
+## the pressure grows by how many RULES can stack, never by how big any one rule is.
+func get_directive_slots_for_wave(wave_number: int) -> int:
+	if not directives_enabled:
+		return 0
+	if wave_number < directives_start_wave:
+		return 0
+	if wave_number >= directive_slot_3_wave:
+		return 3
+	if wave_number >= directive_slot_2_wave:
+		return 2
+	return 1
 @export var boss_hp_scaling_per_index: float = BOSS_HP_SCALING_PER_INDEX
 @export var boss_hp_quadratic_per_index: float = BOSS_HP_QUADRATIC_PER_INDEX
 @export var boss_reference_interval: int = BOSS_REFERENCE_INTERVAL
@@ -262,8 +295,15 @@ func get_max_bonus_levels_for_wave(wave_number: int) -> int:
 @export var fork_multi_lane_budget_share_each: float = FORK_MULTI_LANE_BUDGET_SHARE_EACH
 @export var fork_readiness_ramp_wave_1: float = FORK_READINESS_RAMP_WAVE_1
 @export var fork_readiness_ramp_wave_2: float = FORK_READINESS_RAMP_WAVE_2
-@export var fork_extra_units_per_lane: int = FORK_EXTRA_UNITS_PER_LANE
 @export var fork_secondary_faction_start_wave: int = FORK_SECONDARY_FACTION_START_WAVE
+
+@export var directives_enabled: bool = DIRECTIVES_ENABLED
+@export var directives_start_wave: int = DIRECTIVES_START_WAVE
+@export var directive_slot_2_wave: int = DIRECTIVE_SLOT_2_WAVE
+@export var directive_slot_3_wave: int = DIRECTIVE_SLOT_3_WAVE
+@export var directive_global_cooldown_waves: int = DIRECTIVE_GLOBAL_COOLDOWN_WAVES
+@export var directive_repeat_cooldown_waves: int = DIRECTIVE_REPEAT_COOLDOWN_WAVES
+@export var directive_first_seen_scale: float = DIRECTIVE_FIRST_SEEN_SCALE
 
 @export_group("District affinity")
 ## Weight given to the faction that OPERATES the district the run's front is standing in, when an

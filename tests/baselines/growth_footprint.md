@@ -137,8 +137,7 @@ distinct districts per run; the catalogue is what has to supply them.
 
 ## Frame cost of the district layer (2026-12)
 
-Measured with `run_scene` + `speed: true`, before and after, on identical inputs (see `ROADMAP.md` §16
-"Stutter"). The district lookups are the one place the layer touches a per-frame path, so the numbers that
+Measured with `run_scene` + `speed: true`, before and after, on identical inputs (see [`COMPLETED.md` §16.4 "Stutter"](COMPLETED.md#164-stutter-panning-and-the-growth-moment-2026-12-measured)). The district lookups are the one place the layer touches a per-frame path, so the numbers that
 matter are: **`HexGrid.hex_distance` 5,479 calls/frame → single digits**, and **`BiomeData.hash_hex` 18,426
 calls/frame → a few hundred**. The camera pan went from 12 FPS (1% low) / 284.7 ms worst to 66 FPS / 24.7 ms,
 and the growth commit's own cost is ~1 ms of reveal halo plus a search that the shipped game pays at the

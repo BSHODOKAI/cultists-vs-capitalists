@@ -140,3 +140,60 @@ company that may not be attacking.
 **6. Test.** The existing data tests validate `ObjectiveData`. Add one asserting every
 `(kind, biome_id)` pair the resolver can produce has exactly one landmark record, so adding a biome
 cannot silently leave a site with no presentation.
+
+### Status (2026-12)
+
+Items 1-6 above are **built**, with two deviations worth knowing:
+
+- The render layer mints **one `MeshInstance3D` per site**, not one MultiMesh layer per `landmark_id`. A
+  site is a *state* (unclaimed / claimed / captured) and its prop must vanish under a tower, so the per-site
+  node is the unit both gates switch; a per-`landmark_id` batch would have to be rebuilt on every state
+  change and could not hide one instance.
+- The record is keyed by **`ObjectiveData.id`** (a string), not `kind` (the int). Every other presentation
+  layer keys on the id string — the glyphs, the landmark models, the telemetry — and an int would tie a
+  place's name to enum order, so inserting a kind would silently rename every site on the map.
+
+Names are resolved through `ObjectiveLandmarkLibrary` (`kind_id@biome_id`) and **stamped onto the instance
+at placement**, so a later data edit can never retroactively rename a place the player has already been
+told about. A district with no record keeps the generic mechanic name rather than going nameless; the
+coverage test is what makes a missing record visible. Guards: [`test_objective_landmarks`](../../../tests/test_objective_landmarks.gd)
+(model + registry) and [`test_objective_landmark_data`](../../../tests/test_objective_landmark_data.gd)
+(names, pair coverage, fallback, and the seizure banner).
+
+---
+
+## The 3D pipeline's references (2026-12) — the Basin's three
+
+The spec above puts the landmark's identity in DATA (names, intel, banner). The **model** needs one more
+step that the concept art cannot supply directly, exactly as the terrain tiles do
+([`../../biome_tiles/README.md`](../../biome_tiles/README.md)): a concept is a whole hex SCENE — plinth,
+neighbouring terrain, and the game's own claim ring painted on the ground — so each landmark gets a
+**clean single-subject reference** first, and `generate_3d_model` is fed THAT.
+
+Generated 2026 · `generate_image` (kind `sprite`, finish `smooth`, 512x512), `reference_images: [the
+concept]`. Outputs in `res://assets/generated/site_ref_basin_*.png`.
+
+**Two design calls, both forced by the footprint rule** — a site hex stays buildable, so a landmark is a
+LOW prop (`AuthoredObjectiveModels.SITE_MAX_HEIGHT = 0.80`) and must read as **one** object rather than a
+yard of clutter at prop scale:
+
+- **Emergency Failover Yard → the transformer bank only.** The concept is a whole switchyard (mast,
+  second transformer, fence, puddle). Scaled to 0.8 tall the yard would be a smear of small machinery, so
+  the reference keeps the power transformer with its cooling fins and porcelain insulators plus its two
+  control cabinets.
+- **The Subsidence Fault → the fissure and its instrument only.** The concept's rusted gantry bridge and
+  painted sigils are dropped: the gantry would blow the height cap, and the sigil marks belong to the
+  ground the district already draws. The **claim ring is removed from every reference** — the game draws
+  its own ring in the site's STATE colour, so baking one into the albedo would double it and freeze it a
+  single colour.
+
+| File | Prompt (verbatim subject clauses; the shared "remove the plinth, flat neutral light, low and wide, maximum sharpness" boilerplate is identical to the biome tile references) |
+|---|---|
+| `site_ref_basin_ley_line.png` | one low, wide section of ground split by a fissure — the wide crack in cracked chalk-white ground, the violet occult light glowing inside the crack, the single rusted iron tripod instrument on its little base beside the fissure, pale salt-cracked ground immediately around them. Remove: the plinth, the claim ring, the gantry bridge and its towers, the painted sigils, all surrounding terrain. LOW and WIDE; keep the violet as colour with no bloom bleeding into the frame. |
+| `site_ref_basin_data_center.png` | one rusted power transformer bank — the big transformer with vertical radiator cooling fins, ribbed porcelain insulators on top, rusted steel tank, bolted base plate, plus the two plain steel control cabinets on their low concrete pad beside it. Remove: the plinth, the claim ring, the lattice mast, the second transformer, the fence, the puddle, the foreground pipe, all surrounding ground. LOW and WIDE: a squat heavy machine. |
+| `site_ref_basin_reservoir.png` | one sealed coolant well head — the squat round concrete head with its bolted circular cover plate ringed with rusted bolts, the iron valve wheel on the cover, the salt-crusted collar, and the single large rusted pipe with a second valve wheel running off the right on a small support. Remove: the plinth, the claim ring, the barrels, the warning sign, the rubble walls, the seeping stain, all surrounding ground. LOW and WIDE. |
+
+**Measured fit at registration** (`AuthoredObjectiveModels` prints it, like the tiles): the reference
+arrives in arbitrary units, so the entry's `target_height` is read against `SITE_MAX_HEIGHT = 0.80` and
+the model's XZ bounding **circle** against `SITE_FIT_RADIUS = 0.80` — the smaller term wins, so the wide
+coolant well (its pipe runs a long way out) is width-capped rather than stretched to the height target.

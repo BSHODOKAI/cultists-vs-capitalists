@@ -20,7 +20,7 @@ const _HexMath = preload("res://scripts/core/hex_math.gd")
 const _TowerView = preload("res://scripts/world/tower_view.gd")
 const _TowerInstance = preload("res://scripts/towers/tower_instance.gd")
 
-const BUILD_TAG := "tower_v17"
+const BUILD_TAG := "tower_v19"
 ## Draw +X (red), +Y (blue) and +Z (green) poles on the first state of the first tower, so an anchor can
 ## be read off the render instead of guessed — a tower's local axes are not obvious from the GLB's numbers.
 const SHOW_AXES := false

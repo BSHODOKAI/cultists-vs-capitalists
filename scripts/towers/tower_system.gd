@@ -36,6 +36,7 @@ const _UnitBalance = preload("res://scripts/units/unit_balance_data.gd")
 const _UnitLibrary = preload("res://scripts/units/unit_library.gd")
 const _UnitLeveling = preload("res://scripts/units/unit_leveling.gd")
 const _LossReport = preload("res://scripts/units/loss_report.gd")
+const _GridSystem = preload("res://scripts/grid/grid_system.gd")
 
 # --- Cross-system signals (per engineering conventions) ----------------------
 signal wave_started(wave_number: int)
@@ -60,10 +61,22 @@ signal corruption_stage_changed(stage_index: int, stage_name: String, omen: bool
 ## SEALED -- the pack (count, severity, per-leak cost) is frozen here and collected at the next
 ## wave start, so the HUD's promise can never drift from what spawns.
 signal settlement_called(rogue_count: int, severity: int, leak_cost: int)
+## THE GRID (see `scripts/grid/grid_system.gd`): the Scrap path's own collector. `grid_overdrawn_called`
+## fires at the end of the wave whose overdraw reached the line (the block is sealed; LOAD SHEDDING
+## collects at the next eligible wave start); `load_shedding_started` fires on the outage wave itself;
+## `load_shedding_settled` when the account clears and every rig's Jank drops back to its built-in
+## set value. `tower_jammed` fires the moment a Rigged tower actually goes dark (scheduled or at
+## wave start), so the HUD and audio can react to a rig failing *now* rather than to the roll.
+signal tower_jammed(tower_id: int, hex: Vector2i)
+signal grid_overdrawn_called(overage: int, next_wave: int)
+signal load_shedding_started(wave_number: int)
+signal load_shedding_settled(wave_number: int)
 
 # --- Configuration & Grid state ----------------------------------------------
 var balance: TowerBalanceData
 var unit_balance: UnitBalanceData
+## THE GRID: the Scrap path's collector (draw / capacity / overdraw / LOAD SHEDDING).
+var power_grid: GridSystem = null
 var grid: HexGrid
 var path_hexes: Array[Vector2i] = []
 ## Each element is an Array[Vector2i] representing one lane from index 0 (base) to spawn.
@@ -113,6 +126,13 @@ var _settlement_called: bool = false
 var _pending_settlement_severity: int = 0
 var _pending_settlement_count: int = 0
 var _pending_settlement_leak_cost: int = 0
+## Corruption ACCRUED into the meter since the last settlement -- the cycle's own clock, and the
+## ONLY thing that calls the settlement. Gains count when they LAND (a feed against a full ceiling
+## moves the meter by nothing, so it accrues nothing), and spending never subtracts: drawing Rites
+## lowers the meter without un-feeding the clock, so a cult cannot dodge the reckoning by staying
+## parked under the ceiling. Penance is the one lever that pays the clock down; the collection
+## resets it. See [method _check_settlement_call].
+var cycle_accrued: int = 0
 ## Corruption fed into the meter by Rite-tower kills THIS wave, against
 ## `balance.settlement_feed_per_wave_cap` (0 = uncapped). Reset at each wave start.
 var _wave_kill_feed_used: int = 0
@@ -141,6 +161,52 @@ var event_enemy_hp_mult: float = 1.0
 var event_scrap_income_mult: float = 1.0
 ## When true, the active event negates Corruption + Revealed damage bonuses.
 var event_suppress_revealed: bool = false
+
+# --- Active Corporate Directive modifiers (set at wave start, cleared at wave end) -----------
+## The directive notice ids in force this wave ([] = none). Baked into the LOCKED roster by
+## WaveDirector and applied here; every effect below is NEUTRAL unless a notice was served.
+var active_directive_ids: Array[String] = []
+## Multiplier on enemy movement speed from the wave's notices (1.0 = neutral).
+var directive_enemy_speed_mult: float = 1.0
+## Multiplier on spawned enemy max HP from the wave's notices (1.0 = neutral).
+var directive_enemy_hp_mult: float = 1.0
+## Multiplier on Offerings paid per kill (0.0 = kills pay no Offerings tonight).
+var directive_kill_offering_mult: float = 1.0
+## Multiplier on Scrap paid per kill (1.0 = neutral).
+var directive_kill_scrap_mult: float = 1.0
+## Corruption fed per kill this wave, on top of any Rite feed (0 = none). Routed through the
+## same per-wave kill-feed cap as Rite kills.
+var directive_corruption_per_kill: int = 0
+## Multiplier on the strength of slows applied to enemies (0.5 = slows run at half strength).
+var directive_slow_strength_mult: float = 1.0
+## Multiplier on continuous detector-aura radii (0.5 = detection ranges halved).
+var directive_detection_range_mult: float = 1.0
+## Multiplier on KINETIC damage taken (0.75 = Kinetic settles 25% lower).
+var directive_kinetic_resist_mult: float = 1.0
+## When > 0.0, no single hit an enemy takes may settle above this (0.0 = disabled).
+var directive_hit_damage_cap: float = 0.0
+
+# --- Doctrine contributions --------------------------------------------------
+## RUN-LONG policies from the doctrine book (DoctrineSystem): GameState pushes the aggregated
+## values via [method apply_doctrine_state] whenever the book changes. Every field is neutral by
+## default, so a run that swears no doctrine reads exactly like a run before doctrines existed.
+var doctrine_grid_capacity_add: int = 0
+var doctrine_jam_duration_mult: float = 1.0
+var doctrine_kill_scrap_mult: float = 1.0
+var doctrine_kill_offering_mult: float = 1.0
+var doctrine_income_mult: float = 1.0
+var doctrine_build_cost_mult: float = 1.0
+var doctrine_sell_refund_add: float = 0.0
+var doctrine_tower_damage_mult: float = 1.0
+var doctrine_detection_range_add: float = 0.0
+var doctrine_corruption_accrual_mult: float = 1.0
+var doctrine_settlement_threshold_add: int = 0
+var doctrine_shed_jank_to_zero: bool = false
+## Doctrine BILLS: run-long debt the settlement carries (itemized in its pre-warning line), the
+## surcharge on every Rite drawn, and the extra jam chance a LOAD SHEDDING roll carries.
+var doctrine_debt: int = 0
+var doctrine_rite_cost_add: int = 0
+var doctrine_shed_jam_chance_add: float = 0.0
 
 # --- Objective contributions -------------------------------------------------
 ## The ObjectiveSystem backing the objective effects. When attached, objective
@@ -314,6 +380,7 @@ func _init(
 	unit_balance = _UnitLibrary.load_balance()
 	leveling = _UnitLeveling.new()
 	grid = p_grid if p_grid != null else _HexGrid.new(1)
+	power_grid = _GridSystem.new()
 	tower_defs = _Library.load_tower_map()
 	upgrade_defs = _Library.load_upgrade_map()
 	unit_defs = _UnitLibrary.load_unit_map()
@@ -418,6 +485,75 @@ func clear_event_modifiers() -> void:
 	stars_are_right_active = false
 
 
+## Applies the wave's Corporate Directive notices (aggregated at roster lock by WaveDirector).
+## A notice is RULE pressure: every field below is neutral unless the locked roster carried one.
+func apply_directive_modifiers(mods: Dictionary) -> void:
+	active_directive_ids.clear()
+	for id_var: Variant in (mods.get("ids", []) as Array):
+		active_directive_ids.append(String(id_var))
+	directive_enemy_speed_mult = float(mods.get("enemy_speed_mult", 1.0))
+	directive_enemy_hp_mult = float(mods.get("enemy_hp_mult", 1.0))
+	directive_kill_offering_mult = float(mods.get("kill_offering_mult", 1.0))
+	directive_kill_scrap_mult = float(mods.get("kill_scrap_mult", 1.0))
+	directive_corruption_per_kill = int(mods.get("corruption_per_kill", 0))
+	directive_slow_strength_mult = float(mods.get("slow_strength_mult", 1.0))
+	directive_detection_range_mult = float(mods.get("detection_range_mult", 1.0))
+	directive_kinetic_resist_mult = float(mods.get("kinetic_resist_mult", 1.0))
+	directive_hit_damage_cap = float(mods.get("hit_damage_cap", 0.0))
+
+
+## Resets all Corporate Directive wave modifiers to neutral.
+func clear_directive_modifiers() -> void:
+	active_directive_ids.clear()
+	directive_enemy_speed_mult = 1.0
+	directive_enemy_hp_mult = 1.0
+	directive_kill_offering_mult = 1.0
+	directive_kill_scrap_mult = 1.0
+	directive_corruption_per_kill = 0
+	directive_slow_strength_mult = 1.0
+	directive_detection_range_mult = 1.0
+	directive_kinetic_resist_mult = 1.0
+	directive_hit_damage_cap = 0.0
+
+
+## Applies the run's aggregated DOCTRINE effects and bills (see [DoctrineSystem]). Unlike the wave
+## modifiers above, these persist for the whole run and only change when a draft card is taken --
+## so every call site reads them unconditionally, the way a neutral wave reads its directive fields
+## at their neutral values.
+func apply_doctrine_state(effects: Dictionary, bill: Dictionary) -> void:
+	doctrine_grid_capacity_add = maxi(0, int(effects.get("grid_capacity_add", 0)))
+	doctrine_jam_duration_mult = maxf(0.0, float(effects.get("jam_duration_mult", 1.0)))
+	doctrine_kill_scrap_mult = maxf(0.0, float(effects.get("kill_scrap_mult", 1.0)))
+	doctrine_kill_offering_mult = maxf(0.0, float(effects.get("kill_offering_mult", 1.0)))
+	doctrine_income_mult = maxf(0.0, float(effects.get("income_mult", 1.0)))
+	doctrine_build_cost_mult = maxf(0.0, float(effects.get("build_cost_mult", 1.0)))
+	doctrine_sell_refund_add = maxf(0.0, float(effects.get("sell_refund_add", 0.0)))
+	doctrine_tower_damage_mult = maxf(0.0, float(effects.get("tower_damage_mult", 1.0)))
+	doctrine_detection_range_add = maxf(0.0, float(effects.get("detection_range_add", 0.0)))
+	doctrine_corruption_accrual_mult = maxf(0.0, float(effects.get("corruption_accrual_mult", 1.0)))
+	doctrine_settlement_threshold_add = maxi(0, int(effects.get("settlement_threshold_add", 0)))
+	doctrine_shed_jank_to_zero = bool(effects.get("shed_jank_to_zero", false))
+	doctrine_debt = maxi(0, int(bill.get("settlement_debt_add", 0)))
+	doctrine_rite_cost_add = maxi(0, int(bill.get("rite_cost_add", 0)))
+	doctrine_shed_jam_chance_add = maxf(0.0, float(bill.get("shed_jam_chance_add", 0.0)))
+	_invalidate_all_tower_caches()
+
+
+## Drops every doctrine contribution back to neutral (new run / replay rewind).
+func clear_doctrine_state() -> void:
+	apply_doctrine_state({}, {})
+
+
+## Combined enemy HP multiplier for this wave (Run Event * Corporate Directives).
+func get_wave_enemy_hp_mult() -> float:
+	return event_enemy_hp_mult * directive_enemy_hp_mult
+
+
+## Combined enemy speed multiplier for this wave (Run Event * Corporate Directives).
+func get_wave_enemy_speed_mult() -> float:
+	return event_enemy_speed_mult * directive_enemy_speed_mult
+
+
 ## Applies the current Objective aggregate to the tower system. Called once per wave
 ## by GameState. Only the Corruption ceiling is genuinely global; the Ley Line and
 ## Data Center effects are region auras queried per hex via [member objective_system],
@@ -486,7 +622,12 @@ func get_objective_capture_damage_taken_mult_at(hex: Vector2i) -> float:
 ## Corruption paid per Rite drawn. A held Corruption Reservoir is a DISCOUNT, not a gate:
 ## drawing Rites is available from Corruption alone, and the site makes each draw cheaper.
 func get_rite_cost() -> int:
-	return maxi(1, balance.rite_corruption_cost - _objective_rite_cost_discount())
+	# Doctrine bills can surcharge the price (COLD LEDGER): the Reservoir discount applies to the
+	# balance cost, and the surcharge lands after it, so a site never silently cancels a bill.
+	return maxi(
+		1,
+		balance.rite_corruption_cost - _objective_rite_cost_discount() + maxi(0, doctrine_rite_cost_add)
+	)
 
 
 ## Corruption shaved off each Rite by a held Reservoir. Prefers the attached ObjectiveSystem
@@ -497,18 +638,32 @@ func _objective_rite_cost_discount() -> int:
 	return maxi(0, objective_rite_cost_discount)
 
 
-## Extra Rogue severity earned by the debt accrued since the last reckoning.
+## Extra Rogue severity earned by the debt accrued since the last reckoning. Doctrine bills add to
+## it PERMANENTLY: a settlement writes off `rite_debt`, but a sworn policy's bill outlives it --
+## that is the run-long price of the doctrine, so it must not vanish with the cycle that follows.
 func get_rite_debt_severity() -> int:
 	return floori(
-		float(maxi(0, rite_debt)) / float(maxi(1, balance.rite_debt_per_rogue_level))
+		float(maxi(0, rite_debt + doctrine_debt)) / float(maxi(1, balance.rite_debt_per_rogue_level))
 	)
+
+
+## The run-long debt the doctrine book carries. Exposed so the settlement pre-warning line can
+## itemize it (`+N from doctrines`) instead of hiding it inside the total.
+func get_doctrine_debt() -> int:
+	return maxi(0, doctrine_debt)
 
 
 ## Corruption at which Rogues wake. A held Reservoir raises this alongside the
 ## Corruption cap, so "more rot before it wakes" is what the site actually buys --
 ## without that, a Reservoir would only let you climb past your own danger line.
 func get_rogue_entity_threshold() -> int:
-	return balance.corruption_rogue_entity_threshold + maxi(0, corruption_cap_bonus)
+	# Doctrine PATIENT DEBT buys the cycle more room before the line: a policy, not a spend, so it
+	# moves the LINE itself rather than the meter.
+	return (
+		balance.corruption_rogue_entity_threshold
+		+ maxi(0, corruption_cap_bonus)
+		+ maxi(0, doctrine_settlement_threshold_add)
+	)
 
 
 ## Corruption points below the threshold counted as "near the line".
@@ -516,23 +671,32 @@ func get_reckoning_brink_margin() -> int:
 	return maxi(1, balance.reckoning_brink_margin)
 
 
-## How far Corruption still has to climb before Rogues wake. <= 0 means the meter is AT
-## or OVER the line: starting the next wave WILL wake a RECKONING.
+## How far the cycle's ACCRUED Corruption still has to climb before Rogues wake. <= 0 means the
+## line is reached: the call is sealed and starting the next wave WILL wake a RECKONING. Measured
+## on the accrual, NOT the standing meter -- spending Corruption does not push this number up.
 func get_corruption_to_reckoning() -> int:
-	return get_rogue_entity_threshold() - corruption
+	return get_rogue_entity_threshold() - cycle_accrued
 
 
-## True when the Corruption held RIGHT NOW will wake Rogues at the next wave start.
+## True when the cycle's accrued Corruption has reached the line, so Rogues will wake at the next
+## wave start. The call is sealed the moment the line is crossed (see [method _check_settlement_call]).
 func is_at_reckoning_brink() -> bool:
-	return corruption >= get_rogue_entity_threshold()
+	return cycle_accrued >= get_rogue_entity_threshold()
 
 
-## True when the meter is inside the "near the line" band but has not yet reached it.
+## True when the cycle's clock is inside the "near the line" band but has not yet reached it.
 func is_near_reckoning_brink() -> bool:
 	return (
 		not is_at_reckoning_brink()
-		and corruption >= (get_rogue_entity_threshold() - get_reckoning_brink_margin())
+		and cycle_accrued >= (get_rogue_entity_threshold() - get_reckoning_brink_margin())
 	)
+
+
+## The cycle's clock: Corruption accrued since the last settlement. Exposed so the HUD can show
+## progress toward the call, which is the number that now answers "when will the Rogues come" --
+## the standing meter alone no longer does.
+func get_settlement_accrued() -> int:
+	return cycle_accrued
 
 
 ## True while the meter has never yet SETTLED this run (every reckoning so far was a Ledger). The
@@ -737,24 +901,29 @@ func spend_rites(count: int = 1) -> bool:
 ## null (or having no Data Center nearby) yields the unmodified duration.
 func get_effective_jam_duration(tower: TowerInstance = null) -> float:
 	var mult: float = jank_jam_duration_mult
+	var jank_mult: float = 1.0
 	if tower != null:
 		mult = get_objective_jam_mult_at(tower.hex)
-	return maxf(0.0, balance.jank_disable_duration * mult)
+		jank_mult = get_jank_jam_duration_mult(tower)
+	return maxf(0.0, balance.jank_disable_duration * mult * jank_mult)
 
 
-## Applies the active event's enemy HP/speed multipliers to a freshly spawned unit.
-## Captured-site penalties are deliberately NOT applied here: they are region auras
-## evaluated as the enemy moves, so per-unit stats stay snapshot at spawn time.
+## Applies the active event's AND the wave's Corporate Directive enemy HP/speed multipliers to a
+## freshly spawned unit. Captured-site penalties are deliberately NOT applied here: they are
+## region auras evaluated as the enemy moves, so per-unit stats stay snapshot at spawn time.
 func _apply_event_enemy_scaling(unit: CombatUnit) -> void:
 	if unit == null:
 		return
-	var hp_mult: float = event_enemy_hp_mult
-	var speed_mult: float = event_enemy_speed_mult
+	var hp_mult: float = get_wave_enemy_hp_mult()
+	var speed_mult: float = get_wave_enemy_speed_mult()
 	if not is_equal_approx(hp_mult, 1.0):
 		unit.max_hp *= hp_mult
 		unit.hp = unit.max_hp
 	if not is_equal_approx(speed_mult, 1.0):
 		unit.speed *= speed_mult
+	# DEREGULATED-style notices soften every slow this unit will take; snapshotted at spawn so
+	# the per-tick speed path stays pure and cheap.
+	unit.incoming_slow_strength_mult = clampf(directive_slow_strength_mult, 0.0, 1.0)
 
 
 # --- Placement, Cost Escalation & Selling ------------------------------------
@@ -788,8 +957,14 @@ func get_tower_build_cost(tower_id_or_def: Variant) -> int:
 	var def: TowerData = _resolve_tower_def(tower_id_or_def)
 	if def == null:
 		return 0
-	var raw: float = float(def.cost) * _per_type_cost_multiplier(def.id) * get_global_count_escalation_multiplier()
-	return roundi(raw)
+	var raw: float = (
+		float(def.cost)
+		* _per_type_cost_multiplier(def.id)
+		* get_global_count_escalation_multiplier()
+		# Doctrine BULK RATE: a sworn policy may discount the whole catalogue.
+		* doctrine_build_cost_mult
+	)
+	return maxi(0, roundi(raw))
 
 
 ## Per-type escalation multiplier for [param tower_type_id]: 1.0 until the player owns enough
@@ -954,8 +1129,10 @@ func sell_tower(tower_or_hex: Variant) -> Dictionary:
 	if inst == null or not towers.has(inst.tower_id):
 		return {"sold": false, "offerings_refund": 0, "scrap_refund": 0}
 
-	var off_refund: int = roundi(float(inst.total_offerings_spent) * balance.sell_refund_ratio)
-	var scrap_refund: int = roundi(float(inst.total_scrap_spent) * balance.sell_refund_ratio)
+	# Doctrine WIDOW'S SHARE: the refund ratio is a run-long number (default 0.70).
+	var refund_ratio: float = clampf(balance.sell_refund_ratio + doctrine_sell_refund_add, 0.0, 1.0)
+	var off_refund: int = roundi(float(inst.total_offerings_spent) * refund_ratio)
+	var scrap_refund: int = roundi(float(inst.total_scrap_spent) * refund_ratio)
 	offerings += off_refund
 	scrap += scrap_refund
 	record_currency_flow("sell_refund", off_refund, scrap_refund, inst.hex, -1, inst.tower_id)
@@ -1200,9 +1377,12 @@ func upgrade_tower(tower: TowerInstance, node_id: String, ignore_cost: bool = fa
 	if node.corruption_delta != 0:
 		add_corruption(node.corruption_delta)
 
-	# Rigged upgrades set that tower's Jank (T3 -> 10, T4 -> 25), clamped to JANK_CAP (60)
+	# Rigged upgrades set that tower's Jank (T3 -> 10, T4 -> 25), clamped to JANK_CAP (60).
+	# The set value is also the rig's BASELINE: a LOAD SHEDDING settles back to it, so the
+	# outage cools the wear your keep contract and maintenance produced, never the design.
 	if node.jank_set > 0:
 		tower.jank = clampi(node.jank_set, balance.jank_min, balance.jank_cap)
+		tower.jank_baseline = tower.jank
 
 	_invalidate_all_tower_caches()
 	_sync_congregation_blockers(tower)
@@ -1212,18 +1392,31 @@ func upgrade_tower(tower: TowerInstance, node_id: String, ignore_cost: bool = fa
 # --- Corruption & Penance ----------------------------------------------------
 
 func add_corruption(delta: int) -> int:
+	# The meter's movement IS the cycle's accrual: Corruption only feeds the clock by actually
+	# landing, so a feed against a full ceiling moves nothing and owes nothing. A Rite draw lowers
+	# [member corruption] without touching [member cycle_accrued] -- spending must not defer the
+	# call, which is the whole point of the clock being separate from the meter.
+	var before: int = corruption
 	corruption = clampi(corruption + delta, balance.corruption_min, get_corruption_cap())
+	if corruption > before:
+		# Doctrine COLD LEDGER scales what actually LANDED into the clock, with a floor of 1 so a
+		# policy can slow the clock but never round a feed down to nothing.
+		var accrued_delta: int = maxi(
+			1, roundi(float(corruption - before) * doctrine_corruption_accrual_mult)
+		)
+		cycle_accrued += accrued_delta
 	_check_settlement_call()
 	return corruption
 
 
-## Issues the settlement CALL the moment the meter reaches its ceiling. The pack (severity, count,
-## per-leak cost) is frozen here, so the announced promise is exactly what the next wave start
-## collects. Idempotent: once called the call is SEALED until a collection clears it.
+## Issues the settlement CALL the moment the cycle's ACCRUED Corruption reaches the line -- NOT the
+## standing meter, so spending Corruption cannot defer it. The pack (severity, count, per-leak
+## cost) is frozen here, so the announced promise is exactly what the next wave start collects.
+## Idempotent: once called the call is SEALED until a collection clears it.
 func _check_settlement_call() -> void:
 	if _settlement_called or game_over:
 		return
-	if corruption < get_rogue_entity_threshold():
+	if cycle_accrued < get_rogue_entity_threshold():
 		return
 	var sev: int = get_effective_reckoning_severity()
 	_pending_settlement_severity = sev
@@ -1248,14 +1441,24 @@ func _apply_kill_feed_cap(gain: int) -> int:
 	return allowed
 
 
+## Raw state setter (run start, debug, tests). The cycle's clock is raised to match: a state set
+## must not hand back the deferral the accrual model exists to remove, and it never LOWERS the
+## clock -- only Penance pays the clock down (see [method reduce_cycle_accrued]).
 func set_corruption(value: int) -> void:
 	corruption = clampi(value, balance.corruption_min, get_corruption_cap())
+	cycle_accrued = maxi(cycle_accrued, corruption)
 	_check_settlement_call()
 
 
-## Penance: pay 40 Offerings to remove 5 Corruption.
+## Penance: pay 40 Offerings to remove 5 Corruption. Under the accrual model it is THE lever that
+## buys the call TIME: it is the only action that pays the cycle's clock down (see
+## [method reduce_cycle_accrued]), so it is offered while there is either meter to clean or clock
+## left to push back.
 func can_perform_penance() -> bool:
-	return offerings >= balance.penance_offerings_cost and corruption > balance.corruption_min
+	return (
+		offerings >= balance.penance_offerings_cost
+		and (corruption > balance.corruption_min or cycle_accrued > 0)
+	)
 
 
 func perform_penance() -> bool:
@@ -1263,7 +1466,14 @@ func perform_penance() -> bool:
 		return false
 	offerings -= balance.penance_offerings_cost
 	add_corruption(-balance.penance_corruption_reduction)
+	reduce_cycle_accrued(balance.penance_corruption_reduction)
 	return true
+
+
+## Pays the cycle's clock down by [param amount]. ONLY Penance calls this: a Rite draw spends
+## Corruption WITHOUT un-feeding the clock, which is what makes the reckoning undodgeable.
+func reduce_cycle_accrued(amount: int) -> void:
+	cycle_accrued = maxi(0, cycle_accrued - maxi(0, amount))
 
 
 ## The Corruption ladder to use: the tuned stages, or the built-in default when a bare
@@ -1347,6 +1557,89 @@ func perform_maintenance(tower: TowerInstance) -> bool:
 	scrap -= balance.maintenance_scrap_cost
 	tower.jank = clampi(tower.jank - balance.maintenance_jank_reduction, balance.jank_min, balance.jank_cap)
 	return true
+
+
+## Rigged 2.0 -- HEAT: a Rigged tower's own stat scaled by its Jank, exactly the way the Rite
+## branch scales stats by Corruption (read at every call site the Rite multiplier is read at).
+## `jank` only ever moves on a Rigged tower, so plain towers and the legacy ablation both get a
+## clean 1.0. [param key] names the stat for future per-key tuning; every key scales alike today.
+func get_jank_stat_multiplier(tower: TowerInstance, _key: String = "damage") -> float:
+	if tower == null or tower.jank <= balance.jank_min:
+		return 1.0
+	var per_point: float = balance.jank_heat_per_point
+	if not (per_point > 0.0):
+		return 1.0
+	return 1.0 + float(tower.jank) * per_point
+
+
+## Jank accrual the run's rigs took this wave (0 when the knob is off).
+func get_jank_accrual_per_wave() -> int:
+	return maxi(0, balance.jank_accrual_per_wave)
+
+
+## Jam DURATION curve: a stone-cold rig cuts out briefly, a red-lined one is dark for a long
+## stretch. Both knobs at 1.0 = the legacy flat duration.
+func get_jank_jam_duration_mult(tower: TowerInstance) -> float:
+	if tower == null:
+		return 1.0
+	var lo: float = balance.jank_jam_duration_min_mult
+	var hi: float = balance.jank_jam_duration_max_mult
+	# Doctrine LONG HOURS multiplies AFTER the curve, so it shortens every point of it without
+	# silently flattening the curve itself.
+	if is_equal_approx(lo, hi):
+		return lo * doctrine_jam_duration_mult
+	var span: float = float(maxi(1, balance.jank_cap - balance.jank_min))
+	var frac: float = clampf(
+		float(clampi(tower.jank, balance.jank_min, balance.jank_cap) - balance.jank_min) / span, 0.0, 1.0
+	)
+	return lerpf(lo, hi, frac) * doctrine_jam_duration_mult
+
+
+## The KEEP contract ("policy, not procedure"): the rigs the intermission would auto-service
+## right now -- KEPT, Rigged and actually worn. Pure read; GameState prices and pays it.
+func get_keep_contract() -> Dictionary:
+	var rigs: Array[int] = []
+	for t: TowerInstance in towers.values():
+		if t.is_rigged() and t.keep_enabled and t.jank > balance.jank_min:
+			rigs.append(t.tower_id)
+	return {
+		"rigs": rigs.size(),
+		"cost": rigs.size() * maxi(0, balance.jank_keep_scrap_cost),
+		"cool_amount": maxi(0, balance.jank_keep_cool_amount),
+	}
+
+
+## Applies the KEEP contract's servicing to every eligible kept rig. Called by GameState only
+## after the Scrap has been paid through the single spend() choke point.
+func apply_keep_cooling() -> int:
+	var cooled: int = 0
+	for t: TowerInstance in towers.values():
+		if not (t.is_rigged() and t.keep_enabled and t.jank > balance.jank_min):
+			continue
+		t.jank = clampi(t.jank - maxi(0, balance.jank_keep_cool_amount), balance.jank_min, balance.jank_cap)
+		cooled += 1
+	return cooled
+
+
+## Player-facing toggle for one rig's KEEP flag (logged as a command by GameState).
+func set_tower_keep(tower: TowerInstance, enabled: bool) -> bool:
+	if tower == null or not tower.is_rigged():
+		return false
+	tower.keep_enabled = enabled
+	return true
+
+
+## Compact GRID state for the HUD / panels (they never re-derive the cycle themselves).
+func get_grid_state() -> Dictionary:
+	if power_grid == null:
+		return {}
+	var state: Dictionary = power_grid.describe_state(balance)
+	# Capacity is infrastructure PLUS policy, so the readout re-measures it with the doctrine feed:
+	# a HEAVY FEED taken this intermission must show on the chip before the next wave re-books.
+	var capacity: int = power_grid.capacity_for(towers, balance, doctrine_grid_capacity_add)
+	state["capacity"] = capacity
+	power_grid.last_capacity = capacity
+	return state
 
 
 # --- Anti-All-In & Bonus Math ------------------------------------------------
@@ -1453,6 +1746,9 @@ func get_effective_resistance_multiplier(
 	if unit == null:
 		return 1.0
 	var res: float = unit.get_resistance_multiplier(damage_tag)
+	# Corporate Directive REINFORCED: tonight the corporations settle Kinetic claims lower.
+	if damage_tag == _C.DamageTag.KINETIC and directive_kinetic_resist_mult < 1.0:
+		res *= clampf(directive_kinetic_resist_mult, 0.0, 1.0)
 	# If unit is ARMORED and resistance reduces damage (< 1.0), gaze_of_unmaking ignores 50% of that reduction
 	if ignore_armor_fraction > 0.0 and unit.has_tag(_C.UnitTag.ARMORED) and res < 1.0:
 		res = lerpf(res, 1.0, clampf(ignore_armor_fraction, 0.0, 1.0))
@@ -1514,7 +1810,9 @@ func calculate_hit_damage(
 		* variety_mult
 		* revealed_mult
 		* event_tower_damage_mult
+		* doctrine_tower_damage_mult
 		* get_rite_corruption_multiplier(tower)
+		* get_jank_stat_multiplier(tower, "damage")
 	)
 	var res_mult: float = get_effective_resistance_multiplier(
 		unit, damage_tag, ignore_resistance_fraction, ignore_armor_fraction
@@ -1524,7 +1822,11 @@ func calculate_hit_damage(
 	# ELECTRIC damage -- the slow and the shock are the same bargain.
 	if damage_tag == _C.DamageTag.ELECTRIC and unit.grounded_by_dead_air:
 		debuff_mult *= 1.0 + unit.grounded_electric_bonus
-	return outgoing * res_mult * debuff_mult
+	var final_damage: float = outgoing * res_mult * debuff_mult
+	# Corporate Directive INSURED: no single hit against the corporation settles above the cap.
+	if directive_hit_damage_cap > 0.0:
+		final_damage = minf(final_damage, directive_hit_damage_cap)
+	return final_damage
 
 
 # --- Friendly Fever Shrine Auras ---------------------------------------------
@@ -1557,7 +1859,7 @@ func get_shrine_buffs_for_tower(tower: TowerInstance) -> Dictionary:
 		# Rite: a support tower scales the stat it actually has. The shrine's aura is its whole
 		# contribution, so this is where Corruption turns into power for it.
 		var shrine_rate: float = (
-			shrine.get_aura_fire_rate_bonus() * get_rite_stat_multiplier(shrine, "aura_fire_rate")
+			shrine.get_aura_fire_rate_bonus() * get_rite_stat_multiplier(shrine, "aura_fire_rate") * get_jank_stat_multiplier(shrine, "aura_fire_rate")
 		)
 		if shrine.has_behavior("mesh_network"):
 			if shrine.cached_mesh_network_rate < 0.0:
@@ -1627,11 +1929,13 @@ func get_effective_tower_range_hexes(tower: TowerInstance) -> int:
 ##      is already at its ceiling), scales it by the debt signed this cycle, then resets Corruption
 ##      and Rite debt -- the cycle's ebb.
 ##   8. Rolls Jank jam for each Rigged tower (min(jank, 60)% chance to jam for 10 s).
+##   9. Applies the wave's Corporate Directive notices (neutral when none were served).
 func start_wave(
 	wave_number: int,
 	rng: RandomNumberGenerator,
 	wave_duration_window: float = 20.0,
-	event_modifiers: Dictionary = {}
+	event_modifiers: Dictionary = {},
+	directive_modifiers: Dictionary = {}
 ) -> Dictionary:
 	current_wave = wave_number
 	wave_elapsed_time = 0.0
@@ -1639,6 +1943,7 @@ func start_wave(
 	telegraph_events.clear()
 	wave_currency_ledger = _make_empty_currency_ledger()
 	apply_event_modifiers(event_modifiers)
+	apply_directive_modifiers(directive_modifiers)
 
 	# Reset per-wave disable flags
 	for t: TowerInstance in towers.values():
@@ -1738,13 +2043,13 @@ func start_wave(
 	# "ledger" (the Corruption-independent late-game tax). The HUD names the two differently -- they
 	# mean different things to the player -- so the alert must carry the distinction, not infer it.
 	var reckoning_kind: String = ""
-	# The pack: frozen at the call; computed live only for a meter that was already at its ceiling
-	# when the wave began (or with the reset switch off).
+	# The pack: frozen at the call; computed live only for a cycle whose CLOCK was already at the
+	# line when the wave began (or with the reset switch off).
 	var severity: int = _pending_settlement_severity if _settlement_called else get_effective_reckoning_severity()
 	# Breadcrumb: the settlement collection spawns the Rogue pack (leveling, resistances and a
 	# frozen promise) and resets the account -- the one place a wave start does heavy work.
 	RunDiagnostics.crumb("settlement_collect:w%d" % wave_number)
-	if _settlement_called or corruption >= get_rogue_entity_threshold():
+	if _settlement_called or cycle_accrued >= get_rogue_entity_threshold():
 		var rogue_count: int = (
 			_pending_settlement_count if _settlement_called
 			else compute_rogue_entity_spawn_count(severity)
@@ -1763,6 +2068,10 @@ func start_wave(
 			rogue_reckonings += 1
 			if balance.settlement_resets_corruption:
 				corruption = balance.corruption_min
+				# The cycle's CLOCK resets with the meter -- with the reset switch OFF both stay
+				# where they are (the legacy parked meter), so a parked clock keeps calling, as the
+				# legacy meter did.
+				cycle_accrued = 0
 			# THE EBB, applied to the Rogues as well: the pack that just spawned was sized by the
 			# level this cycle earned, and from here that compounding starts over. A long run
 			# therefore faces a HARD pack rather than an ever-steepening one -- the Rogues' escalating
@@ -1807,21 +2116,41 @@ func start_wave(
 		# the Ledger comes due one wave later instead.
 		_ledger_deferred = true
 
-	# 7. Jank jam roll for each Rigged tower
+	# 6c. JANK ACCRUAL (Rigged 2.0): a held rig wears in every wave. It feeds both the Heat bonus
+	#     (jank x heat = its own stat) and the GRID's draw, so running hot is a bargain with a
+	#     meter of its own rather than a one-off upgrade set value.
+	var jank_accrued: int = get_jank_accrual_per_wave()
+	if jank_accrued > 0:
+		for t: TowerInstance in towers.values():
+			if t.is_rigged():
+				t.jank = clampi(t.jank + jank_accrued, balance.jank_min, balance.jank_cap)
+
+	# 7. Jank jam roll for each Rigged tower. On a LOAD SHEDDING wave every rig runs UNRELIABLE:
+	#    the roll floors at the shed chance regardless of its own Jank -- that is the bill.
+	var shedding: bool = balance.grid_enabled and power_grid != null and power_grid.shedding_active
 	var jammed_tower_ids: Array[int] = []
 	for t: TowerInstance in towers.values():
 		if not t.is_rigged():
 			continue
 		var jam_prob: float = get_tower_jam_probability(t)
+		if shedding:
+			# Doctrine bills may raise this roll further (FUSED OUT makes outages harsher).
+			var shed_chance: float = clampf(
+				balance.grid_shed_jam_chance + doctrine_shed_jam_chance_add, 0.0, 1.0
+			)
+			jam_prob = maxf(jam_prob, shed_chance)
 		if jam_prob > 0.0 and rng.randf() < jam_prob:
 			var trigger_t: float = rng.randf_range(0.0, maxf(0.0, wave_duration_window))
 			t.pending_jam_at_wave_time = trigger_t
 			if trigger_t <= 0.0:
 				t.jam_timer = get_effective_jam_duration(t)
 				t.pending_jam_at_wave_time = -1.0
+				tower_jammed.emit(t.tower_id, t.hex)
 			jammed_tower_ids.append(t.tower_id)
 
 	wave_started.emit(wave_number)
+	if shedding:
+		load_shedding_started.emit(wave_number)
 	return {
 		"wave_number": wave_number,
 		"stars_are_right": stars_are_right_active,
@@ -1834,17 +2163,31 @@ func start_wave(
 		"ledger_reckonings": ledger_reckonings,
 		"jammed_tower_ids": jammed_tower_ids,
 		"chop_shop_reductions": chop_shop_reductions,
+		"jank_accrued": jank_accrued,
+		"load_shedding": shedding,
 	}
 
 
 func end_wave(wave_number: int = -1) -> void:
 	var w: int = current_wave if wave_number < 0 else wave_number
 	clear_event_modifiers()
+	clear_directive_modifiers()
 	for t: TowerInstance in towers.values():
 		t.misfired_this_wave = false
 		t.disabled_for_wave_no_scrap = false
 		t.jam_timer = 0.0
 		t.pending_jam_at_wave_time = -1.0
+	# THE GRID books the wave: a shedding wave SETTLES (Jank -> baseline, account clears), any
+	# other wave accrues overdraw and may SEAL the call -- announced here, at the end of the wave,
+	# so the player hears it while they can still build against it.
+	if power_grid != null:
+		var grid_res: Dictionary = power_grid.evaluate_wave_end(
+			towers, balance, w, doctrine_grid_capacity_add, doctrine_shed_jank_to_zero
+		)
+		if bool(grid_res.get("settled", false)):
+			load_shedding_settled.emit(w)
+		elif bool(grid_res.get("called_now", false)):
+			grid_overdrawn_called.emit(power_grid.get_pending_overage(), w + 1)
 	wave_ended.emit(w)
 
 
@@ -2153,7 +2496,18 @@ func update_detection_auras() -> void:
 	for t: TowerInstance in _detector_towers:
 		if not t.is_operational() or t.def == null or not t.def.detects_cloaked:
 			continue
-		var r: int = get_effective_tower_range_hexes(t)
+		# Corporate Directive BLACKOUT: continuous detection reaches half as far tonight.
+		# Reveal PULSES (Gutter Ritual Circle) are deliberately unaffected -- the notice names
+		# them as the answer, so they must remain one.
+		var r: int = maxi(
+			1,
+			floori(
+				float(get_effective_tower_range_hexes(t))
+				* clampf(directive_detection_range_mult, 0.0, 1.0)
+			)
+			# Doctrine SLEEPLESS WATCH: a sworn watch reaches further, in whole hexes.
+			+ int(round(doctrine_detection_range_add))
+		)
 		for u: CombatUnit in cloaked_units:
 			if _HexGrid.hex_distance(t.hex, get_unit_hex(u)) <= r:
 				u.cloak_detected_by_aura = true
@@ -2407,9 +2761,15 @@ func _handle_unit_death(unit: CombatUnit, killer_tower: TowerInstance, from_gutt
 	dark_patron_boxes = mini(dark_patron_boxes, 3)
 	scrap_collector_boxes = mini(scrap_collector_boxes, 3)
 
-	var off_gain: int = roundi(float(unit.offerings_reward) * (1.0 + 0.10 * float(dark_patron_boxes)))
+	var off_gain: int = roundi(
+		float(unit.offerings_reward) * (1.0 + 0.10 * float(dark_patron_boxes))
+		* directive_kill_offering_mult * doctrine_kill_offering_mult
+	)
 	var base_scrap: int = unit.get_scrap_value()
-	var scrap_gain: int = roundi(float(base_scrap) * (1.0 + 0.25 * float(scrap_collector_boxes)) * event_scrap_income_mult)
+	var scrap_gain: int = roundi(
+		float(base_scrap) * (1.0 + 0.25 * float(scrap_collector_boxes))
+		* event_scrap_income_mult * directive_kill_scrap_mult * doctrine_kill_scrap_mult
+	)
 	offerings += off_gain
 	scrap += scrap_gain
 	record_currency_flow(
@@ -2420,6 +2780,11 @@ func _handle_unit_death(unit: CombatUnit, killer_tower: TowerInstance, from_gutt
 		unit.unit_id,
 		killer_tower.tower_id if killer_tower != null else -1
 	)
+
+	# Corporate Directive CREDITOR feed (COMPOUND INTEREST, OVERTIME): the corporation privatizes
+	# the creditor -- tonight's kills pay the meter, through the same per-wave cap Rite kills use.
+	if directive_corruption_per_kill > 0:
+		add_corruption(_apply_kill_feed_cap(directive_corruption_per_kill))
 
 	# Lane Kill Bounty payout: killing enemies on a fork lane pays back 100% of any towers
 	# crushed when that fork opened.
@@ -2481,14 +2846,42 @@ func _handle_unit_death(unit: CombatUnit, killer_tower: TowerInstance, from_gutt
 						unit.total_spawned_count += 1
 						unit.active_spawned_unit_ids.append(child.unit_id)
 
-	# plague_incense: on death, remaining DoT spreads to enemies within 1 hex
+	# plague_incense: on death, remaining DoT spreads to enemies within 1 hex.
+	# BOUNDED, and it has to be: this block used to duplicate EVERY eligible stack onto EVERY
+	# neighbour, so a dense scrum multiplied stacks exponentially (each spread stack carried full
+	# duration, killed its host, and spread again). A real run paid for it -- wave 54, one 22 s
+	# tick, static memory 2 GB (run_diagnostics.log; reproduced headless: ROADMAP §14). The rules
+	# now match the direct application path above: ONE stack per distinct source tower spreads,
+	# and a neighbour never exceeds the source's own per-target cap (replace shortest-remaining
+	# when at the cap, exactly like a censer hit does).
 	if not unit.dot_stacks.is_empty():
+		var spread_by_source: Dictionary = {}
 		for dot: Dictionary in unit.dot_stacks:
-			if bool(dot.get("plague_spread", false)) and float(dot.get("remaining", 0.0)) > 0.0:
-				for nb: CombatUnit in units:
-					if nb.unit_id != unit.unit_id and nb.is_alive() and nb.is_ground():
-						if _HexGrid.hex_distance(death_hex, get_unit_hex(nb)) <= 1:
-							nb.dot_stacks.append(dot.duplicate())
+			if not bool(dot.get("plague_spread", false)) or float(dot.get("remaining", 0.0)) <= 0.0:
+				continue
+			var src_key: int = int(dot.get("tower_id", -1))
+			var prev: Dictionary = spread_by_source.get(src_key, {}) as Dictionary
+			if prev.is_empty() or float(prev.get("remaining", 0.0)) < float(dot.get("remaining", 0.0)):
+				spread_by_source[src_key] = dot
+		if not spread_by_source.is_empty():
+			for nb: CombatUnit in units:
+				if nb.unit_id == unit.unit_id or not nb.is_alive() or not nb.is_ground():
+					continue
+				if _HexGrid.hex_distance(death_hex, get_unit_hex(nb)) > 1:
+					continue
+				for dot: Dictionary in spread_by_source.values():
+					var spread_cap: int = maxi(
+						maxi(1, int(dot.get("max_stacks", 3))),
+						balance.plague_spread_cap_per_unit
+					)
+					if nb.dot_stacks.size() < spread_cap:
+						nb.dot_stacks.append(dot.duplicate())
+					else:
+						var min_idx: int = 0
+						for s_i in range(1, nb.dot_stacks.size()):
+							if float(nb.dot_stacks[s_i]["remaining"]) < float(nb.dot_stacks[min_idx]["remaining"]):
+								min_idx = s_i
+						nb.dot_stacks[min_idx] = dot.duplicate()
 
 	# chain_detonator: pulse kills explode for 40% of victim's max HP in radius 1; chains
 	if from_gutter_pulse and killer_tower != null and killer_tower.has_behavior("chain_detonator"):
@@ -2542,7 +2935,7 @@ func _sync_congregation_blockers(tower: TowerInstance) -> void:
 	var max_b: int = tower.get_summon_max_count()
 	# Rite: a congregation blocker's whole value is its HP pool, so its Corruption scaling lands
 	# here -- "paid in flesh" means more flesh the deeper the meter runs.
-	var max_hp: float = tower.get_summon_max_hp() * get_rite_stat_multiplier(tower, "summon_hp")
+	var max_hp: float = tower.get_summon_max_hp() * get_rite_stat_multiplier(tower, "summon_hp") * get_jank_stat_multiplier(tower, "summon_hp")
 	var dps: float = (tower.def.summon_dps if tower.def != null else 2.0) * tower.get_upgrade_damage_multiplier()
 	var dmg_red: float = 0.30 if tower.has_behavior("picket_line") else 0.0
 
@@ -2663,6 +3056,7 @@ func step(delta: float, rng: RandomNumberGenerator) -> void:
 		if t.pending_jam_at_wave_time >= 0.0 and wave_elapsed_time >= t.pending_jam_at_wave_time:
 			t.pending_jam_at_wave_time = -1.0
 			t.jam_timer = get_effective_jam_duration(t)
+			tower_jammed.emit(t.tower_id, t.hex)
 		if t.jam_timer > 0.0:
 			t.jam_timer = maxf(0.0, t.jam_timer - delta)
 		if t.enemy_disable_timer > 0.0:
@@ -2792,7 +3186,7 @@ func _step_tower(tower: TowerInstance, delta: float, rng: RandomNumberGenerator)
 ## adds a periodic Electric discharge, and the Rite branch scales the slow with Corruption.
 func _step_dead_air_tower(tower: TowerInstance, delta: float) -> void:
 	var r: int = get_effective_tower_range_hexes(tower)
-	var slow_str: float = tower.get_slow_aura_strength() * get_rite_stat_multiplier(tower, "slow_aura")
+	var slow_str: float = tower.get_slow_aura_strength() * get_rite_stat_multiplier(tower, "slow_aura") * get_jank_stat_multiplier(tower, "slow_aura")
 	var grounding: float = tower.get_grounding_bonus()
 
 	# Continuous slow aura & Grounded mark on Air units in range only.
@@ -3316,6 +3710,9 @@ func _step_rust_censer_tower(tower: TowerInstance, delta: float) -> void:
 		"tower_type": tower.get_type_id(),
 		"damage_tag": tower.def.damage_tag,
 		"plague_spread": tower.has_behavior("plague_incense"),
+		# Carried so the death-spread honours the SAME per-target cap this application path
+		# enforces (see _handle_unit_death's plague block). Without it the spread had no bound.
+		"max_stacks": max_stacks,
 	}
 	if target.dot_stacks.size() < max_stacks:
 		target.dot_stacks.append(entry)
@@ -3334,7 +3731,7 @@ func _step_congregation_tower(tower: TowerInstance, delta: float) -> void:
 		_sync_congregation_blockers(tower)
 
 	# Tick resummon timers (10 s after death)
-	var max_hp: float = tower.get_summon_max_hp() * get_rite_stat_multiplier(tower, "summon_hp")
+	var max_hp: float = tower.get_summon_max_hp() * get_rite_stat_multiplier(tower, "summon_hp") * get_jank_stat_multiplier(tower, "summon_hp")
 	var dps: float = (tower.def.summon_dps if tower.def != null else 2.0) * tower.get_upgrade_damage_multiplier()
 	var dmg_red: float = 0.30 if tower.has_behavior("picket_line") else 0.0
 	var station: Dictionary = _get_congregation_station_for_tower(tower)
@@ -3529,7 +3926,7 @@ func _step_tithe_box_tower(tower: TowerInstance, delta: float) -> void:
 		# Rite: Corruption-scaled income. For the tithe box the branch's power IS the yield, so
 		# this is where its Corruption scaling lands.
 		var inc_off: int = roundi(
-			float(tower.get_income_offerings()) * get_rite_stat_multiplier(tower, "income")
+			float(tower.get_income_offerings()) * get_rite_stat_multiplier(tower, "income") * get_jank_stat_multiplier(tower, "income") * doctrine_income_mult
 		)
 		offerings += inc_off
 		if inc_off > 0:

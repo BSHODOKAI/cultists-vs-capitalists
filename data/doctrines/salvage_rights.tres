@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="DoctrineData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/doctrines/doctrine_data.gd" id="1_doc"]
+
+[resource]
+script = ExtResource("1_doc")
+id = "salvage_rights"
+display_name = "SALVAGE RIGHTS"
+description = "Nothing goes to waste: kills pay +15% more Scrap."
+family = 1
+kill_scrap_mult = 1.15
+bill_settlement_debt_add = 6

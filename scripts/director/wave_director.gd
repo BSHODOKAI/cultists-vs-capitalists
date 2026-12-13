@@ -3,14 +3,20 @@
 ## Pure-logic (RefCounted) adaptive wave director for the hex-grid tower defense.
 ##
 ## Responsibilities:
-##   • Schedule & Factions: 10-wave intervals; intervals 1-4 of each 5-interval
+##   • Schedule & Factions: 5-wave intervals; intervals 1-4 of each 5-interval
 ##     cycle are FACTION intervals (seeded RNG, no consecutive repeats, interval 1
 ##     picks any of the 4 factions); interval 5 is a MIXED interval (all 16 units,
 ##     faction_weight 1.0, boss = the_holding_company).
 ##   • Budget & Rubber-Banding:
-##       B(w) = (10 + 5w + 0.12 w^2) * (1 + 0.15 * completed_cycles) * rubber_factor
-##     with rubber_factor in [0.8, 1.25], Stars Are Right 1.10x, MAX_UNITS_PER_WAVE = 60
-##     with excess budget spent as +1 level on chosen unit types at spawn.
+##       B(w) = (10 + 5w + 0.06 w^2) * (1 + 0.10 * completed_cycles) * rubber_factor
+##     with rubber_factor in [0.8, 1.25], Stars Are Right 1.10x, the late-wave ramp
+##     (late_ramp_*), MAX_UNITS_PER_WAVE = 120, and excess budget spent as a bounded
+##     number of bonus spawn levels (see get_max_bonus_levels_for_wave).
+##   • Corporate Directives (see _pick_wave_directives): from directives_start_wave
+##     onward the director may serve wave-scoped RULE notices, bounded by depth-gated
+##     slots and a global cooldown, softened on first contact, and never on a wave
+##     that already carries a danger beat (boss / settlement collection / Ledger).
+##     A notice changes the SHAPE of a wave -- it never buys it more HP or more bodies.
 ##   • Hard Constraints H1-H6:
 ##       1. Total cost <= budget.
 ##       2. No unit type > 50% of budget.
@@ -36,6 +42,11 @@ const _WaveRoster = preload("res://scripts/director/wave_roster.gd")
 const _UnitData = preload("res://scripts/units/unit_data.gd")
 const _UnitLibrary = preload("res://scripts/units/unit_library.gd")
 const _UnitLeveling = preload("res://scripts/units/unit_leveling.gd")
+const _DirectiveLibrary = preload("res://scripts/director/directive_library.gd")
+
+## Independent seed salt for the directive draw, so serving a notice can never perturb the unit
+## roster's own RNG stream: a wave's bodies stay a pure function of the unit-pick seed.
+const DIRECTIVE_SEED_SALT: int = 0x00D1C7
 
 # --- Cross-system signals (per engineering conventions) ----------------------
 @warning_ignore("unused_signal")
@@ -131,6 +142,13 @@ var faction_affinity_log: Array[Dictionary] = []
 ## Last generated WaveRoster for inspection.
 var last_roster: WaveRoster = null
 
+## Corporate Directive catalog (loaded once) and the run's service history: which ids have been
+## served, and at which wave (the per-id repeat cooldown and the first-contact softening both read
+## this). Rebuilt wave-by-wave, so a replay reproduces the same notices from run_seed alone.
+var directive_catalog: Array[DirectiveData] = []
+var directive_last_served_wave: int = -1000000
+var directive_fired_waves: Dictionary = {}
+
 
 func _init(
 	p_seed: int = 1,
@@ -148,6 +166,7 @@ func _init(
 	)
 	rubber_factor = balance.rubber_factor_default
 	_init_catalog(p_catalog)
+	directive_catalog = _DirectiveLibrary.load_directives()
 	_reset_faction_schedule()
 
 
@@ -194,7 +213,14 @@ func reset(new_seed: int = -1) -> void:
 	revealed_next_faction_id = ""
 	revealed_next_faction_logo = ""
 	last_roster = null
+	_reset_directive_state()
 	_reset_faction_schedule()
+
+
+## Clears the run's directive service history (cooldowns + first-contact softening).
+func _reset_directive_state() -> void:
+	directive_last_served_wave = -1000000
+	directive_fired_waves.clear()
 
 
 func _reset_faction_schedule() -> void:
@@ -1184,6 +1210,14 @@ func generate_wave(wave_number: int, inputs: Dictionary = {}) -> WaveRoster:
 			healer_count += c
 	total_spent += level_surcharge
 
+	# Phase 3.5: CORPORATE DIRECTIVES -- wave-scoped RULE notices. A notice never buys bodies or
+	# HP (Phases 2b/3 already spent the budget); it changes the rules of the night. Bounded by
+	# depth-gated slots plus a global cooldown, softened on first contact, and stood down on any
+	# wave that already carries a danger beat (boss / settlement collection / Ledger) -- one beat
+	# per wave, always. Frozen into the locked roster below so a replay reads the notice rather
+	# than re-drawing it.
+	var dir_res: Dictionary = _pick_wave_directives(w, b_info, inputs, counts_by_id)
+
 	# 9. Build WaveRoster object
 	var roster := _WaveRoster.new()
 	roster.wave_number = w
@@ -1215,6 +1249,11 @@ func generate_wave(wave_number: int, inputs: Dictionary = {}) -> WaveRoster:
 	roster.pick_rationales = pick_rationales
 	roster.fairness_swaps = fairness_swaps
 	roster.excess_level_upgrades = excess_upgrades
+	roster.directives = dir_res["ids"]
+	roster.directive_entries = dir_res["entries"]
+	roster.directive_mods = dir_res["mods"] as Dictionary
+	if not roster.directives.is_empty():
+		roster.logs.append("directives served: %s" % ", ".join(PackedStringArray(roster.directives)))
 
 	# Populate entries
 	for uid: String in distinct_ids:
@@ -1979,6 +2018,97 @@ func _compute_per_tag_exposure(roster: WaveRoster, coverage_profile: Dictionary)
 ## the active faction logo, boss presence, and whether the wave is Stars Are Right.
 ## Show the next faction's logo after each boss dies."
 ## "The Intel preview names the boss and its signature mechanic."
+## Picks this wave's Corporate Directive notices. Pressure here is BOUNDED by construction:
+## depth-gated slots (one notice from wave 20, two from 35, three from 50), a global cooldown
+## between notice waves, a per-id repeat cooldown, at most one notice per family, and
+## first-contact softening -- and a notice is NEVER served on a wave that already carries a
+## danger beat of its own (boss waves here; a called settlement collection or THE LEDGER via the
+## `suppress_directives` input). Returns { "ids": Array[String], "entries": Array[Dictionary],
+## "mods": Dictionary }.
+func _pick_wave_directives(
+	w: int,
+	b_info: Dictionary,
+	inputs: Dictionary,
+	counts_by_id: Dictionary
+) -> Dictionary:
+	var ids: Array[String] = []
+	var entries: Array[Dictionary] = []
+	var out: Dictionary = {"ids": ids, "entries": entries, "mods": {}}
+	if directive_catalog.is_empty() or bool(b_info["is_boss_wave"]):
+		return out
+	if bool(inputs.get("suppress_directives", false)):
+		return out
+	var slots: int = balance.get_directive_slots_for_wave(w)
+	if slots <= 0:
+		return out
+	if w - directive_last_served_wave < maxi(1, balance.directive_global_cooldown_waves):
+		return out
+
+	var pool: Array[DirectiveData] = []
+	for d: DirectiveData in directive_catalog:
+		if d.min_wave > w:
+			continue
+		if directive_fired_waves.has(d.id) and (
+			w - int(directive_fired_waves[d.id]) < maxi(1, balance.directive_repeat_cooldown_waves)
+		):
+			continue
+		if d.require_cloaked_roster and not _counts_have_tag(counts_by_id, _C.UnitTag.CLOAKED):
+			continue
+		pool.append(d)
+	if pool.is_empty():
+		return out
+
+	# Its own RNG stream: serving a notice must never perturb which BODIES the wave bought.
+	var drng := RandomNumberGenerator.new()
+	drng.seed = compute_wave_seed(run_seed, w) ^ DIRECTIVE_SEED_SALT
+
+	var mods: Dictionary = {}
+	var used_families: Dictionary = {}
+	var spent_slots: int = 0
+	while spent_slots < slots and not pool.is_empty():
+		var idx: int = drng.randi_range(0, pool.size() - 1)
+		var d: DirectiveData = pool[idx]
+		pool.remove_at(idx)
+		if used_families.has(d.family) or spent_slots + d.slot_cost > slots:
+			continue
+		var first_seen: bool = not directive_fired_waves.has(d.id)
+		var scale: float = balance.directive_first_seen_scale if first_seen else 1.0
+		if mods.is_empty():
+			mods = _DirectiveLibrary.neutral_modifiers()
+		_DirectiveLibrary.merge_modifiers(mods, d.get_wave_modifiers(scale))
+		ids.append(d.id)
+		entries.append({
+			"id": d.id,
+			"display_name": d.display_name,
+			"description": d.description,
+			"counter_text": d.counter_text,
+			"family": d.family,
+			"family_name": d.get_family_name(),
+			"first_seen": first_seen,
+		})
+		used_families[d.family] = true
+		spent_slots += d.slot_cost
+
+	if not ids.is_empty():
+		directive_last_served_wave = w
+		for did: String in ids:
+			directive_fired_waves[did] = w
+	out["mods"] = mods
+	return out
+
+
+## True when any unit in [param counts_by_id] carries [param tag]. Used by directives whose notice
+## only lands on a wave that actually fields the thing it changes (e.g. BLACKOUT needs the Cloaked).
+func _counts_have_tag(counts_by_id: Dictionary, tag: int) -> bool:
+	for uid: String in counts_by_id.keys():
+		if int(counts_by_id[uid]) <= 0:
+			continue
+		var u_def: UnitData = unit_map.get(uid, null) as UnitData
+		if u_def != null and u_def.has_tag(tag):
+			return true
+	return false
+
+
 func _build_intel_payload(roster: WaveRoster) -> Dictionary:
 	var categories: Array[String] = []
 	var has_armored_ground: bool = false
@@ -2065,6 +2195,8 @@ func _build_intel_payload(roster: WaveRoster) -> Dictionary:
 		"lane_count": roster.lane_count,
 		"fork_factions": roster.fork_factions.duplicate(),
 		"fork_budget": roster.fork_budget,
+		"directives": roster.directive_entries.duplicate(true),
+		"directive_count": roster.directives.size(),
 	}
 
 

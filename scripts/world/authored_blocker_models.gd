@@ -206,6 +206,9 @@ static func _build_material(cfg: Dictionary, tag: String) -> Material:
 		push_warning("AuthoredBlockerModels: '%s' has no albedo; using the model's own materials." % tag)
 		return null
 	var mat := StandardMaterial3D.new()
+	# See AuthoredTileModels._build_material: anisotropy is opt-in per material in Godot 4, and the
+	# project-level level alone would leave every blocker's texture soft at this camera pitch.
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mat.albedo_texture = load(albedo_path) as Texture2D
 	mat.albedo_color = Color.WHITE
 	var normal_path: String = String(cfg.get("normal", ""))

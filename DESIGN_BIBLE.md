@@ -35,8 +35,10 @@ Everything corrupt-flavored in the design is a *bargain* the player chose:
 - **Corruption** is the rot you carry. It buys you damage (*+0.25% per point*), and it draws
   a line past which your own power wakes up hostile (**Rogue Entities**). The meter **fills**,
   is **called**, is **collected**, and then **settles to nothing** — see §2.1.
-- **Rites** are Corruption *spent as a resource* — each draw is power now, and it **defers the
-  collection while deepening it**. You draw power now; you pay attention later.
+- **Rites** are Corruption *spent as a resource* — each draw is power now, and it **deepens the
+  collection without deferring it**: what calls the collection is Corruption **accrued**, and a
+  draw lowers the meter without taking an accrued point back. You draw power now; you pay
+  attention later — and spending does not push "later" out.
 - **Corporate Attention** is the other ledger. The faster you grow, the more the Wave Director
   answers you. Winning harder makes the game harder, on purpose.
 
@@ -52,14 +54,18 @@ principle of this game. A run is a series of settlements:
 1. **Fill** — the meter climbs from the cult's own power (Rite towers convert their kills into
    Corruption) and from bargains the player chose (Revealed nodes, event cards). *Power feeds
    the meter.*
-2. **Draw** — the player may convert the meter into Rites at any time. Each draw defers the
-   collection and adds debt, so a cycle the player stretches longer also lands **harder**.
-3. **Call** — when the meter reaches its ceiling the debt is *called*, and the call is **sealed**:
-   no last-second undo. This is the moment the run's slow pressure becomes an announced fact.
+2. **Draw** — the player may convert the meter into Rites at any time. Each draw adds debt, so a
+   cycle that drew more also lands **harder** — but it never lands *later*: the call follows
+   Corruption **accrued since the last settlement**, and a draw cannot take an accrued point back.
+   Spending the meter down still has a point (it lowers the rot's own risks), but it buys no time.
+   Only **Penance** pays the clock down, which is what keeps the call a real clock.
+3. **Call** — when the cycle's **accrued** Corruption reaches the line the debt is *called*, and
+   the call is **sealed**: no last-second undo, and no spend can un-call it. This is the moment
+   the run's slow pressure becomes an announced fact.
 4. **Collect** — the Rogues arrive at the next wave start, scaled by the debt signed this cycle
    (a run's first settlement is a **warning shot**). The bill is fought, not bought off.
-5. **Settle** — the account clears: **Corruption resets to 0, the debt resets to 0, and the Rogues'
-   own escalation is written down with it.** Clean air, a weaker meter, a rebuilt payoff — the
+5. **Settle** — the account clears: **Corruption and its accrued clock reset to 0, the debt resets to
+   0, and the Rogues' own escalation is written down with it.** Clean air, a weaker meter, a rebuilt payoff — the
    *ebb* that makes the next *flow* mean something. The bill is what you *signed*: surviving a
    reckoning must never be what makes the next one unsurvivable.
 
@@ -225,6 +231,63 @@ alone — jagged/handmade vs sleek/branded.
   correcting.
 - **Do** keep debuffs *soft* — a squeeze, a tax, a rusting — never a cheap instant loss.
 - **Don't** advertise the next card. The point is dread, not planning around a known schedule.
+
+### Corporate Directives (the other register)
+- **Do** keep the two channels unmistakably distinct: **events are omens** — the universe deals
+  cards, never advertised; **directives are notices** — the corporation files its move at roster
+  lock, names the tool that answers it, and waits. The company announces what it will do *because
+  it can afford to*; the horror of a notice is how normal it is.
+- **Don't** let a notice stack with another danger beat. One beat per wave: no directive on a boss
+  wave, on the wave that collects a settlement, or on the Ledger — the rule that already keeps the
+  Ledger off boss waves, generalized.
+- **Don't** let a notice be a stat. A directive changes the **shape** of one wave — rules, economy,
+  tempo — never its HP or body count. The budget race is already spent; shape is the ramp.
+- **Do** let every notice name its answer in the player's own language (`counter_text`, shown in
+  the Intel panel). An unanswerable notice is a gotcha, and this game does not do gotchas.
+
+### The Scrap Ledger — Rigged 2.0 / THE GRID
+- **Do** give every branch its own consequence. The Revealed path answers to Corruption and the
+  Settlement; the Scrap path now answers to **THE GRID** — draw, capacity, OVERDRAWN, LOAD SHEDDING.
+  A branch that is safe to pick because its price is paid elsewhere is not a branch, it is a trap
+  with the trapdoor missing.
+- **Do** bill in the branch's own currency: the Grid collects **downtime** (rigs go dark for a wave),
+  never lives. The Scrap engineer's punishment is her own machines failing, not the Sanctum burning.
+- **Do** give every ledger a lever. The Corruption clock has Penance; the Grid's is coming back under
+  the line (unsealed overdraw decays when the draw fits) plus the quiet an outage buys. A meter with no
+  lever is weather — the first deep Rigged 2.0 playtest (seed 3570443: 16 outages in 50 waves while
+  nine substations failed to catch up) is exactly what a leverless collector reads like.
+- **Do** size the answer to the problem: one substation covers ~2-3 unmanaged rigs and a modest rigged
+  build fits the base feed untouched. If the player's investment cannot ever catch the meter, the meter
+  is not a debt — it is a wall with a bill glued to it.
+- **Do** let heat be a bargain, not a bonus: a worn rig hits harder *and* draws more *and* jams
+  longer. Power and price must move together or the "choice" is a formality.
+- **Do** keep upkeep a POLICY. KEEP is set once per rig and paid at the intermission; the player
+  manages a policy, never a recurring chore. Per-click maintenance is the *exception* a player
+  reaches for, not the loop they live in.
+- **Do** keep the register straight: OVERDRAWN / LOAD SHEDDING / GRID DRAW is the corporation's
+  vocabulary for its own machinery, read off a meter the cult wired itself into. The grid is
+  mundane; the cult is the intrusion.
+- **Don't** stack it with another danger beat — the Grid defers like the Ledger does. One beat per
+  wave, always.
+- **Don't** let it wake early: with no rigged towers the Grid is dormant and invisible. A player who
+  never took the Scrap path never learns it existed, and that is correct.
+
+### Doctrines — progression is bought with debt
+- **Do** make survival buy power at a RISING price: a policy sworn after a survived reckoning, paid for
+  with debt that outlives the cycle that provoked it. The bill is the mechanic, not a penalty bolted
+  onto a reward.
+- **Do** put the bill where the choice and the collection are: printed on the card that asks for the
+  pick, listed in the chip that counts what you carry, and itemized in the settlement pre-warning
+  ("Doctrines add +N settlement debt."). A price that is not stated is a hidden bill.
+- **Don't** let a settlement write off a doctrine's debt. The cycle's write-off exists for CYCLE debt —
+  that is what keeps one spending spree from spiraling — while a sworn policy is a different kind of
+  debt: chosen, standing, and carried to the end of the run.
+- **Don't** hold a wave for a draft. A fork holds because the ground is about to change under the
+  player's feet; a doctrine waits until the player is ready to sign.
+- **Don't** let a waiting draft be lost to inattention either. No hold, but a reminder: the draft
+  re-announces itself every intermission until it is sworn. The first playtest of the doctrine loop
+  proved the failure mode — a draft sat face-up, unpicked, from wave 25 until the run's death at
+  wave 47, and the progression never happened.
 
 ### UI Copy & Presentation
 - **Do** write UI like a corporate system: ALL-CAPS alerts, terse intel, flat debriefs, a boss bar

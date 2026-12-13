@@ -250,3 +250,50 @@ func test_06_pick_index_always_addresses_the_list_it_was_given() -> void:
 			else:
 				assert(idx >= 0 and idx < count,
 					"count %d / hex %s: index %d is outside the list" % [count, str(hex), idx])
+
+
+## FEATURES are the rare channel, and the 3-colouring's evenness is exactly why they need one: every
+## entry in `district_types` is as common as every other by construction, so anything that has to be
+## occasional has to be rolled separately. Guarded here on the district that uses it — the Basin's open
+## intake shafts — for the three properties that matter: a feature is RARER than a colouring variant, it
+## is a pure function of the hex (a chunk rebuilt in a different order resolves it identically), and the
+## archetype it names is really registered.
+func test_07_features_are_rare_pure_and_registered() -> void:
+	var atm: GDScript = load("res://scripts/world/authored_tile_models.gd")
+	var b: BiomeData = load("res://data/biomes/cooling_basin.tres") as BiomeData
+	assert(b != null, "the Basin biome must load")
+	assert(b.has_features(), "the Basin puts its open intake shafts in the feature channel")
+
+	var total: int = 0
+	var features: int = 0
+	var counts: Dictionary = {}
+	for q: int in range(-30, 31):
+		for r: int in range(-30, 31):
+			var h := Vector2i(q, r)
+			total += 1
+			var f: String = b.pick_feature(4242, h)
+			assert(b.pick_feature(4242, h) == f,
+				"pick_feature must be a pure function of the hex, not of the order it is asked in")
+			if f.is_empty():
+				continue
+			features += 1
+			counts[f] = int(counts.get(f, 0)) + 1
+	var share: float = float(features) / float(total)
+	var expected: float = float(b.feature_chance_per_mille) / 1000.0
+	assert(absf(share - expected) <= expected * 0.4 + 0.01,
+		"features landed on %.1f%% of hexes against a %.1f%% roll"
+			% [share * 100.0, expected * 100.0])
+	assert(share < 0.25,
+		"a feature must be RARER than an even colouring variant (33%%); got %.1f%% — it belongs in district_types instead"
+			% (share * 100.0))
+	assert(features > 0, "the feature roll never fired over 3721 hexes; the salts or the odds are wrong")
+	for arch: String in counts:
+		assert(atm.call("is_authored_for_biome", arch, b.id),
+			"feature archetype '%s' is not registered for %s" % [arch, b.id])
+
+	# A district with no feature list answers "" — the channel is opt-in, never a fallback.
+	var city: BiomeData = load("res://data/biomes/urban_center.tres") as BiomeData
+	assert(city != null, "the city biome must load")
+	assert(not city.has_features(), "the city must not carry the Basin's features")
+	assert(city.pick_feature(4242, Vector2i(3, -2)).is_empty(),
+		"a biome with no features must roll none")

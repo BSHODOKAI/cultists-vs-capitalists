@@ -13,6 +13,8 @@ const _TowerFactory = preload("res://scripts/world/tower_factory.gd")
 const _EnemyVisualPool = preload("res://scripts/world/enemy_visual_pool.gd")
 const _SoundManager = preload("res://scripts/audio/sound_manager.gd")
 const _PlaceholderModels = preload("res://scripts/world/placeholder_models.gd")
+const _AuthoredTowerModels = preload("res://scripts/world/authored_tower_models.gd")
+const _TowerLibrary = preload("res://scripts/towers/tower_library.gd")
 
 @onready var game_world: Node3D = $GameWorld
 @onready var terrain_view: TerrainView = $GameWorld/TerrainView
@@ -28,6 +30,7 @@ const _PlaceholderModels = preload("res://scripts/world/placeholder_models.gd")
 @onready var build_palette: BuildPalette = $HUD/BuildPalette
 @onready var tower_panel: TowerPanel = $HUD/TowerPanel
 @onready var intel_panel: IntelPanel = $HUD/IntelPanel
+@onready var fork_decision_panel: ForkDecisionPanel = $HUD/ForkDecisionPanel
 @onready var wave_controls: WaveControls = $HUD/WaveControls
 @onready var boss_bar: BossBar = $HUD/BossBar
 @onready var telegraph_layer: TelegraphLayer = $HUD/TelegraphLayer
@@ -78,10 +81,61 @@ func _ready() -> void:
 		_rebuild_world_views()
 		if camera_rig != null:
 			camera_rig.focus_base()
+	_prewarm_tower_assets()
 	if effects_view != null:
 		sound_manager.bind_to_effects_view(effects_view)
 	if hud != null:
 		sound_manager.bind_ui_buttons(hud)
+
+
+## Warms every authored tower's GLB (base + each upgrade module) and every tower ghost mesh at LOAD.
+##
+## First use of an authored tower is the frame the build ghost is ARMED -- PlaceholderModels
+## .get_tower_ghost_mesh() previews an authored tower as its real T1 base -- so the GLB bake and its
+## texture uploads used to land inside the select frame (measured ~59 ms, reported as "compiled
+## shaders or pipelines"). The ghost meshes of the procedural towers are built on first select the
+## same way. Same rule as the terrain tiles: a load-style cost, paid while the world is still
+## loading, and logged only when it is worth logging.
+func _prewarm_tower_assets() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var started: int = Time.get_ticks_usec()
+	var built: int = _AuthoredTowerModels.prewarm()
+	var ms: float = float(Time.get_ticks_usec() - started) / 1000.0
+	if ms >= 25.0:
+		print("[MainSceneController] %d authored tower entries prewarmed in %.0f ms" % [built, ms])
+	var started_ghosts: int = Time.get_ticks_usec()
+	var ghosts: int = 0
+	for t: TowerData in _TowerLibrary.load_towers():
+		if t != null and _PlaceholderModels.get_tower_ghost_mesh(t.id) != null:
+			ghosts += 1
+	var ghost_ms: float = float(Time.get_ticks_usec() - started_ghosts) / 1000.0
+	if ghost_ms >= 25.0:
+		print("[MainSceneController] %d tower ghost meshes prewarmed in %.0f ms" % [ghosts, ghost_ms])
+	# The build-mode visuals (ghost pad / hover ring / ghost tower / validity rings / the rejection
+	# tooltip) draw once off-screen so their pipelines exist before the player presses the hotkey --
+	# and so do the authored towers' real mounted pieces, which the first PLACE of each tower would
+	# otherwise compile in its own frame.
+	if overlay_view != null:
+		overlay_view.prewarm_build_visuals(_authored_tower_warm_pairs())
+
+
+## {mesh, material} for every authored base and module already built by _AuthoredTowerModels.prewarm()
+## -- the exact pieces TowerView mounts, so warming them warms the first build of each tower.
+func _authored_tower_warm_pairs() -> Array:
+	var pairs: Array = []
+	for tower_key: Variant in _AuthoredTowerModels.TOWERS.keys():
+		var tower_id: String = String(tower_key)
+		var base: Dictionary = _AuthoredTowerModels.get_base(tower_id)
+		if not base.is_empty():
+			pairs.append({"mesh": base.get("mesh"), "material": base.get("material")})
+		var cfg: Dictionary = _AuthoredTowerModels.TOWERS[tower_key] as Dictionary
+		var mods: Dictionary = cfg.get("modules", {}) as Dictionary
+		for mod_key: Variant in mods.keys():
+			var mod: Dictionary = _AuthoredTowerModels.get_module(tower_id, String(mod_key))
+			if not mod.is_empty():
+				pairs.append({"mesh": mod.get("mesh"), "material": mod.get("material")})
+	return pairs
 
 
 func _connect_signals() -> void:
@@ -96,8 +150,29 @@ func _connect_signals() -> void:
 		gs.connect("fork_preview_ready", func(_c: Array, _idx: int) -> void: _rebuild_world_views())
 	if gs.has_signal("fork_candidate_selected"):
 		gs.connect("fork_candidate_selected", func(_idx: int, _cand: Dictionary) -> void: _rebuild_world_views())
+	# Holding or re-opening a route changes what the map DRAWS: while the question is open every
+	# surveyed route is shown, and once a route is held the alternatives go away with the question.
+	if gs.has_signal("fork_decision_changed"):
+		gs.connect("fork_decision_changed", func(_pending: bool, _idx: int) -> void: _rebuild_world_views())
 	if gs.has_signal("lane_bounty_claimed"):
 		gs.connect("lane_bounty_claimed", _on_lane_bounty_claimed)
+	# A landmark that spans its own hex owns that hex's FLOOR (see TerrainView.set_ground_suppressor):
+	# the ground tile is not drawn under it, so the plate the landmark draws IS the ground there — and a
+	# foundation slab, whose top face sits at Y = 0, cannot cap the cavity such a landmark opens.
+	# The predicate is asked by name-free hex only; the objective system resolves the district itself.
+	if gs.has_signal("objective_placed"):
+		var obj_system: Variant = gs.get("objective_system")
+		if terrain_view != null and obj_system != null:
+			terrain_view.set_ground_suppressor(Callable(obj_system, "hides_ground_at"))
+		gs.connect("objective_placed", func(inst: Variant) -> void:
+			if terrain_view != null and inst != null:
+				terrain_view.refresh_hex(inst.hex)
+		)
+		# Sites placed before this controller's ready (a debug force, or a reload mid-run) still need
+		# their floors vacated, so ask the objective system for what is already standing.
+		if terrain_view != null and obj_system != null:
+			for hex: Vector2i in (obj_system.call("get_objective_hexes") as Array):
+				terrain_view.refresh_hex(hex)
 	gs.connect("tower_placed_on_hex", _on_tower_placed)
 	gs.connect("tower_upgraded_on_hex", _on_tower_upgraded)
 	gs.connect("tower_sold_from_hex", _on_tower_sold)
@@ -261,7 +336,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			build_palette.confirm_build()
 			get_viewport().set_input_as_handled()
 		elif ke.keycode == KEY_SPACE:
-			gs.call("start_wave")
+			# A wave that will not start because the drop route is still open answers through
+			# GameState (request_start_wave -> fork_decision_attention_requested), which expands the
+			# decision panel and names the reason -- so Space can never look like a dead key.
+			gs.call("request_start_wave")
+			get_viewport().set_input_as_handled()
+		elif ke.keycode == KEY_R:
+			# The drop route decision, on demand: open it, or bring it back for a second look.
+			gs.call("request_fork_decision_attention", "hotkey")
 			get_viewport().set_input_as_handled()
 		elif ke.keycode == KEY_P and clock != null:
 			clock.call("toggle_pause")

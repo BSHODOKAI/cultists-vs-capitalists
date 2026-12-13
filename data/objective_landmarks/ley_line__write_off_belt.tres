@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="ObjectiveLandmarkData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/objectives/objective_landmark_data.gd" id="1_landmark"]
+
+[resource]
+script = ExtResource("1_landmark")
+kind_id = "ley_line"
+biome_id = "write_off_belt"
+landmark_id = "belt_ley_line"
+display_name = "Axle-Bone Cairn"
+description = "A cairn of stacked axles, chrome trim and headlamp glass raised where the ground hums. It is taller every time the cult comes back."
+seizure_message = "CORPORATE SEIZURE: they strip the Axle-Bone Cairn and tap the fault beneath it (-15% damage taken on corporate ground)!"

@@ -27,6 +27,7 @@ const _UnitLeveling = preload("res://scripts/units/unit_leveling.gd")
 const _BiomeLibrary = preload("res://scripts/world/biome_library.gd")
 const _DistrictMap = preload("res://scripts/world/district_map.gd")
 const _RevealField = preload("res://scripts/world/reveal_field.gd")
+const _PatchLayout = preload("res://scripts/world/patch_layout.gd")
 const _EventLibrary = preload("res://scripts/events/event_library.gd")
 const _RunEventSystem = preload("res://scripts/events/run_event_system.gd")
 const _ObjectiveLibrary = preload("res://scripts/objectives/objective_library.gd")
@@ -65,6 +66,13 @@ signal path_extended(growth_result: Dictionary)
 signal path_preview_ready(preview_result: Dictionary)
 signal fork_preview_ready(candidates: Array, selected_index: int)
 signal fork_candidate_selected(selected_index: int, candidate: Dictionary)
+## The COMPANY DROP route decision changed state. `pending` is true while a fork preview is live and
+## NO route has been picked yet -- and the next wave will not launch until one is (see start_wave).
+## `chosen_index` is the route currently held (-1 when no fork preview is active).
+signal fork_decision_changed(pending: bool, chosen_index: int)
+## The route decision needs the player's attention this instant: the wave start was refused
+## ("wave_blocked"), the Decide button was pressed ("button"), or the hotkey was used ("hotkey").
+signal fork_decision_attention_requested(reason: String)
 signal towers_crushed_by_fork(lane_id: int, crushed_towers: Array, bounty_offerings: int, bounty_scrap: int)
 ## Emitted when a MAIN-lane growth had to condemn (crush) towers that blocked it entirely
 ## (the spawn end was carpeted). `condemn_bounty_ratio` (default 70%) of their invested value
@@ -105,11 +113,34 @@ signal reckoning_started(rogue_count: int, severity: int, leak_cost: int, spawn_
 ## Collected at the next wave start; the count and per-leak cost named here are the FROZEN pack, so
 ## the HUD can announce exactly what is coming long before it arrives.
 signal settlement_called(rogue_count: int, severity: int, leak_cost: int)
+## Emitted at wave start when the locked roster carried Corporate Directive notices. The entries
+## mirror the Intel panel's list (id/display_name/description/counter_text/first_seen), so the
+## on-screen alert names exactly what the player already read during the build phase.
+signal wave_directives_served(entries: Array)
 signal loss_report_ready(report: LossReport)
 signal tower_placed_on_hex(tower: TowerInstance)
 signal tower_upgraded_on_hex(tower: TowerInstance, node_id: String)
 signal tower_sold_from_hex(tower_id: int, hex: Vector2i, refund: Dictionary)
 signal tower_maintained(tower: TowerInstance)
+## A rig's KEEP flag changed (auto-serviced at each intermission) or the auto-keep policy did.
+signal tower_keep_changed(tower: TowerInstance)
+## THE GRID (the Scrap path's collector -- see scripts/grid/grid_system.gd): the overdraw
+## reached the line and the block is OVERDRAWN (sealed); the outage itself; and the settle.
+signal load_shedding_called(overage: int, next_wave: int)
+signal load_shedding_started(wave_number: int)
+signal load_shedding_settled(wave_number: int)
+## The KEEP contract was serviced this intermission: `rigs` rigs cooled for `cost` Scrap.
+signal keep_contract_applied(rigs: int, cost: int)
+## A DOCTRINE DRAFT opened (the intermission after a survived reckoning): the options array holds
+## the card ids. The wave is NOT held -- the pick waits until the player is ready.
+signal doctrine_draft_opened(options: Array)
+## A doctrine was sworn: its id, and how many the book now carries.
+signal doctrine_taken(doctrine_id: String, owned_count: int)
+## A draft is STILL face-up (one reminder per intermission while it waits). The pick never holds the
+## wave -- but it must not be possible to lose it to inattention either.
+signal doctrine_draft_reminder(wave_number: int)
+## A Rigged tower actually went dark this moment (scheduled jam or a shed roll at wave start).
+signal tower_jammed(tower_id: int, hex: Vector2i)
 signal tower_cooldown_used(tower_id: int, tower_type: String, ability_id: String, hex: Vector2i)
 signal penance_performed(corruption: int)
 signal selected_tower_changed(tower: TowerInstance)
@@ -143,6 +174,16 @@ var run_event_system: RunEventSystem = null
 ## Event scheduled for the upcoming wave (resolved at intermission, revealed at
 ## wave start). Null when the wave has no event.
 var _pending_event: EventData = null
+
+## THE DROP ROUTE DECISION. While a fork preview is live the run stands at a fork in the road, so the
+## next wave is HELD until the player picks one (see [method is_fork_decision_pending]). This flag is
+## UI-facing only: the simulation always has a selected candidate (the generator previews index 0), so
+## a replay that never selects one still commits the same path and no run state depends on it.
+var _fork_route_confirmed: bool = false
+
+## KEEP contract policy: newly unlocked rigs join the KEEP contract automatically. Player-set
+## (a logged command, so replays reproduce it), reset with the run.
+var auto_keep_new_rigs: bool = false
 
 ## Objective sites on newly opened ground (claimable buffs / corporate threats).
 var objective_system: ObjectiveSystem = null
@@ -182,6 +223,12 @@ var auto_start_waves: bool = false
 var debug_tainted: bool = false
 ## True while `replay_command_log()` is stepping a deterministic replay.
 var is_replaying: bool = false
+## The run's doctrine book (run-long policies drafted after survived reckonings). Created and
+## reset in `start_new_run`, driven by the `take_doctrine` command.
+var doctrine_system: DoctrineSystem = null
+## True while a reckoning pack was collected on the CURRENT wave: the intermission that follows a
+## SURVIVED reckoning is the doctrine draft's one trigger.
+var _reckoning_collected_this_wave: bool = false
 ## Optional playtester handle set from MainMenu (persisted via PlaytestRecorder).
 var playtester_handle: String = ""
 
@@ -224,6 +271,14 @@ func _ready() -> void:
 	var clock: Node = _get_sim_clock_node()
 	if clock != null and not clock.is_connected("tick", Callable(self, "_on_sim_tick")):
 		clock.connect("tick", Callable(self, "_on_sim_tick"))
+	# The route decision opens and closes with the preview that creates and commits it, so it is
+	# wired to the preview signals themselves rather than to the one place that normally emits them:
+	# the debug panel's "Preview Fork" fakes a preview through the same signal, and would otherwise
+	# leave the wave ungated (or the panel pointing at a route that no longer exists).
+	if not path_preview_ready.is_connected(_on_path_preview_ready):
+		path_preview_ready.connect(_on_path_preview_ready)
+	if not path_extended.is_connected(_on_path_extended_clear_fork_decision):
+		path_extended.connect(_on_path_extended_clear_fork_decision)
 
 
 func ensure_playtest_recorder() -> PlaytestRecorder:
@@ -351,6 +406,14 @@ func start_new_run(seed_val: int = -1) -> void:
 	prev_unit_positions.clear()
 	selected_build_tower = null
 	selected_placed_tower = null
+	_fork_route_confirmed = false
+	auto_keep_new_rigs = false
+	_reckoning_collected_this_wave = false
+	if doctrine_system == null:
+		doctrine_system = DoctrineSystem.new()
+	doctrine_system.reset(run_seed)
+	if tower_system != null:
+		tower_system.clear_doctrine_state()
 	if active_biome == null or active_biome.id != active_biome_id:
 		set_biome(active_biome_id)
 	locked_roster = null
@@ -413,6 +476,9 @@ func start_new_run(seed_val: int = -1) -> void:
 	objective_catalog = _ObjectiveLibrary.load_all()
 	objective_system.objective_placed.connect(_on_objective_placed)
 	objective_system.objective_state_changed.connect(_on_objective_state_changed)
+	# Sites are named after the district they settle in (see ObjectiveLandmarkLibrary). The
+	# resolver is the district map's own pure lookup, so a replayed run names its sites identically.
+	objective_system.set_biome_resolver(_biome_id_at_hex)
 
 	tower_system = _TowerSystem.new(hex_grid, path_generator.path_hexes)
 	tower_system.leveling = unit_leveling
@@ -463,6 +529,10 @@ func _wire_system_signals() -> void:
 	tower_system.currency_flow_recorded.connect(_on_tower_system_currency_flow_recorded)
 	tower_system.corruption_stage_changed.connect(_on_corruption_stage_changed)
 	tower_system.settlement_called.connect(_on_settlement_called)
+	tower_system.tower_jammed.connect(_on_tower_system_tower_jammed)
+	tower_system.grid_overdrawn_called.connect(_on_grid_overdrawn_called)
+	tower_system.load_shedding_started.connect(_on_load_shedding_started)
+	tower_system.load_shedding_settled.connect(_on_load_shedding_settled)
 
 
 ## The meter reached its ceiling mid-wave: the settlement is CALLED and sealed until it is collected
@@ -528,6 +598,31 @@ func sync_derived_interval() -> void:
 
 # --- INTERMISSION, WAVE_ACTIVE, POST_BOSS, GAME_OVER -------------------------
 
+## Recomputes which hexes a district's FABRIC composition stands on and tells the grid, so the rules
+## follow the display instead of the display quietly covering ground the player was offered.
+##
+## Derived from the REVEALED area rather than from drawn chunks: the player can only build on ground they
+## have mapped, so that is the complete set of hexes where this can matter, and it keeps a rules fact
+## from depending on where the camera happens to be. Runs where a reveal refresh runs (wave start,
+## growth, preview) rather than per frame, and drops the patch memos first — "clear of the build band"
+## is one of the anchor tests, so a grown lane can dissolve a composition outright, and its hexes must
+## go back into the buildable pool when it does.
+func _refresh_fabric_reserves() -> void:
+	if district_map == null or hex_grid == null or reveal_field == null or path_generator == null:
+		return
+	if district_map.patches.is_empty():
+		return
+	district_map.clear_patch_cache()
+	var reserved: Array[Vector2i] = []
+	for h: Vector2i in reveal_field.revealed_hexes():
+		if not district_map.patch_candidate_at(h, hex_grid, path_generator, reveal_field):
+			continue
+		var kit: PatchKitData = district_map.patch_anchor_at(h, hex_grid, path_generator, reveal_field)
+		if kit != null:
+			reserved.append_array(_PatchLayout.footprint(h, kit))
+	hex_grid.set_composition_hexes(reserved)
+
+
 func _enter_intermission() -> void:
 	if current_state == RunState.GAME_OVER:
 		return
@@ -572,6 +667,16 @@ func _enter_intermission() -> void:
 		"path_layout_summary": path_summary,
 		"event_budget_mult": _pending_event.budget_mult if _pending_event != null else 1.0,
 		"event_id": _pending_event.id if _pending_event != null else "",
+		# One danger beat per wave: a Corporate Directive stands down when the next wave start
+		# already collects a called settlement or THE LEDGER (boss waves are suppressed inside
+		# the director, which knows the schedule itself). A LOAD SHEDDING night is a danger beat
+		# like any other, so a notice never stacks on top of the rigs going dark either.
+		"suppress_directives": tower_system != null and (
+			tower_system.is_settlement_called()
+			or tower_system.is_at_reckoning_brink()
+			or tower_system.is_late_reckoning_wave(next_wave)
+			or _grid_shed_would_collect(next_wave)
+		),
 	})
 	RunDiagnostics.end_crumb()
 	_log_event("roster_locked", {
@@ -583,10 +688,148 @@ func _enter_intermission() -> void:
 		"units": locked_roster.get_total_regular_unit_count(),
 		"is_boss": locked_roster.is_boss_wave,
 		"is_stars": locked_roster.is_stars_are_right,
+		"directives": locked_roster.directives.duplicate(),
 	})
 	if strategy_tracker != null:
 		strategy_tracker.on_intermission_started(next_wave, tower_system, locked_roster)
 	intel_updated.emit(locked_roster.intel, locked_roster)
+
+	# THE KEEP CONTRACT ("policy, not procedure"): KEPT rigs are auto-serviced here, at the top
+	# of the build phase, so the player SEES the cooled Jank while they can still act on it.
+	_apply_keep_contract()
+
+	# DOCTRINE DRAFT: the intermission after a SURVIVED reckoning is the one moment the cult
+	# swears a new run-long policy. The draft does not hold the wave -- it is a reward moment,
+	# and the cards (each with its bill line) wait until the player picks.
+	var draft_was_waiting: bool = doctrine_system != null and doctrine_system.pending
+	_open_doctrine_draft_if_earned()
+	# A draft that is STILL waiting re-announces itself once per intermission. The pick never holds
+	# the wave (nobody is rushed into a signature), but it must never be possible to LOSE the draft
+	# to inattention either: on the first shipped Phase C run a draft opened at wave 25 and was
+	# still face-up, unpicked, when the run died at wave 47 -- seven reckonings went unpaid-forward.
+	if draft_was_waiting:
+		_log_event("doctrine_draft_reminder", {"wave": get_upcoming_wave_number()})
+		doctrine_draft_reminder.emit(get_upcoming_wave_number())
+
+
+## THE GRID helpers ---------------------------------------------------------------
+
+## True when the wave with this number would collect a sealed GRID call -- i.e. the call is
+## sealed AND the wave is not already carrying another danger beat (boss / settlement / LEDGER).
+func _grid_shed_would_collect(wave_number: int) -> bool:
+	if tower_system == null or tower_system.power_grid == null:
+		return false
+	if not tower_system.balance.grid_enabled:
+		return false
+	if not tower_system.power_grid.called:
+		return false
+	return not _is_danger_beat_wave(wave_number)
+
+
+## One danger beat per wave, checked across systems: a boss wave, a wave that collects a called
+## settlement (or reaches the brink in the same night), or a due LEDGER. LOAD SHEDDING defers on
+## these rather than stacking, exactly the way the Ledger defers to a settlement.
+func _is_danger_beat_wave(wave_number: int, roster: WaveRoster = null) -> bool:
+	if roster != null and roster.is_boss_wave:
+		return true
+	if director != null and director.is_boss_wave(wave_number):
+		return true
+	if tower_system == null:
+		return false
+	if tower_system.is_settlement_called() or tower_system.is_at_reckoning_brink():
+		return true
+	return tower_system.is_late_reckoning_wave(wave_number)
+
+
+## HUD query: does the run stand an outage on the next wave? (False while it defers on a beat.)
+func will_grid_shed_next_wave() -> bool:
+	if locked_roster != null and current_state == RunState.INTERMISSION:
+		return _grid_shed_would_collect(locked_roster.wave_number)
+	return _grid_shed_would_collect(current_wave + 1)
+
+
+## Services every KEPT rig at this intermission: -cool Jank each for `cost` x rigs, paid through
+## the single spend() choke point. ALL-OR-NOTHING: if the run cannot afford the whole bill nothing
+## is serviced (and the attempt is logged), because a partial service would silently reward
+## skipping the contract on the cheap.
+func _apply_keep_contract() -> bool:
+	if tower_system == null or tower_system.power_grid == null:
+		return false
+	var contract: Dictionary = tower_system.get_keep_contract()
+	var rigs: int = int(contract.get("rigs", 0))
+	if rigs <= 0:
+		return false
+	var cost: int = int(contract.get("cost", 0))
+	# Doctrine NIGHT SHIFT discounts servicing; the multiplier is rounded HERE so the charged
+	# amount, the logged amount and the spend event are always the same number.
+	if doctrine_system != null:
+		var keep_mult: float = float(doctrine_system.get_effects().get("keep_cost_mult", 1.0))
+		cost = maxi(0, roundi(float(cost) * keep_mult))
+	if not spend(Currency.SCRAP, cost, "keep_contract:%d_rigs" % rigs):
+		_log_event("keep_contract_unaffordable", {
+			"rigs": rigs,
+			"cost": cost,
+			"scrap": tower_system.scrap,
+		})
+		return false
+	var cooled: int = tower_system.apply_keep_cooling()
+	_log_event("keep_contract_applied", {"rigs": rigs, "cost": cost, "cooled": cooled})
+	keep_contract_applied.emit(rigs, cost)
+	return true
+
+
+# --- Doctrines ---------------------------------------------------------------
+
+## Opens the doctrine draft when the intermission follows a survived reckoning. A draft that is
+## already open is left alone -- cards never re-roll under the player's hand.
+func _open_doctrine_draft_if_earned() -> void:
+	if not _reckoning_collected_this_wave or doctrine_system == null:
+		return
+	_reckoning_collected_this_wave = false
+	if doctrine_system.pending:
+		return
+	if not doctrine_system.open_draft():
+		return
+	_log_event("doctrine_draft_opened", {
+		"wave": get_upcoming_wave_number(),
+		"options": doctrine_system.current_draft.duplicate(),
+	})
+	doctrine_draft_opened.emit(doctrine_system.current_draft.duplicate())
+
+
+## Player or replay command to take the open draft's card at [param index]. Logged, so a replay
+## reads the same deck (state) and takes the same card (input).
+func request_take_doctrine(index: int) -> bool:
+	if doctrine_system == null or not doctrine_system.pending:
+		return false
+	_log_command("take_doctrine", {"index": index})
+	return _apply_take_doctrine(index)
+
+
+## The take itself, shared by the live request and the replay case: adopts the card, pushes the
+## book's aggregated effects and bills into TowerSystem, and books the moment for the HUD.
+func _apply_take_doctrine(index: int) -> bool:
+	var id: String = doctrine_system.take(index)
+	if id == "":
+		return false
+	_sync_doctrine_effects()
+	_log_event("doctrine_taken", {
+		"doctrine": id,
+		"index": index,
+		"wave": get_upcoming_wave_number(),
+		"owned": doctrine_system.owned.duplicate(),
+		"bill": doctrine_system.get_bill(),
+	})
+	doctrine_taken.emit(id, doctrine_system.owned.size())
+	return true
+
+
+## Pushes the doctrine book's aggregated numbers into the systems that read them. Cheap and
+## idempotent: call whenever the book may have changed (run start, take, wave start).
+func _sync_doctrine_effects() -> void:
+	if tower_system == null or doctrine_system == null:
+		return
+	tower_system.apply_doctrine_state(doctrine_system.get_effects(), doctrine_system.get_bill())
 
 
 ## The wave number the NEXT `start_wave()` will actually run. During INTERMISSION that is the wave
@@ -610,6 +853,8 @@ func start_wave() -> bool:
 	current_wave = locked_roster.wave_number
 	_lives_at_wave_start = lives
 	_boss_died_this_wave = false
+	_reckoning_collected_this_wave = false
+	_sync_doctrine_effects()
 	_spawn_cursor = 0
 	_all_scheduled_spawned = locked_roster.spawn_schedule.is_empty()
 
@@ -628,6 +873,12 @@ func start_wave() -> bool:
 		objective_system.begin_wave(current_wave)
 		_refresh_objective_claims()
 
+	# THE GRID: a sealed call is collected on the next wave that is NOT already a danger beat
+	# (boss / settlement / LEDGER). On a beat night the outage DEFERS, like the Ledger defers to
+	# a settlement -- a standing outage is not cancelled, just queued behind the louder moment.
+	if _grid_shed_would_collect(current_wave):
+		tower_system.power_grid.begin_collection()
+
 	# Breadcrumb: wave start is where the settlement is collected (Rogue pack spawn), Jank is
 	# rolled and the roster's spawn schedule is armed -- the heaviest single call in a wave.
 	RunDiagnostics.crumb("wave_start:tower_system:w%d" % current_wave)
@@ -635,9 +886,20 @@ func start_wave() -> bool:
 		current_wave,
 		_combat_rng,
 		locked_roster.wave_time_window,
-		_pending_event.get_duration_modifiers() if _pending_event != null else {}
+		_pending_event.get_duration_modifiers() if _pending_event != null else {},
+		locked_roster.directive_mods
 	)
 	RunDiagnostics.end_crumb()
+
+	# Corporate Directive notices are announced here -- BEFORE the Run-Event banner below -- so
+	# that on the rare night where both land, the event (which was never advertised) is the one
+	# left on screen, exactly as the Reckoning alert already defers to the event.
+	if not locked_roster.directive_entries.is_empty():
+		_log_event("directives_served", {
+			"wave": current_wave,
+			"ids": locked_roster.directives.duplicate(),
+		})
+		wave_directives_served.emit(locked_roster.directive_entries.duplicate(true))
 
 	# Emit enemy_spawned for all Rogue Entities spawned at 100 Corruption, and gather
 	# the data for the RECKONING danger alert (emitted further below).
@@ -692,6 +954,9 @@ func start_wave() -> bool:
 	# (BossBar included) announces them.
 	if reckoning_count > 0:
 		var reckoning_kind: String = String(wave_start_info.get("reckoning_kind", "corruption"))
+		# A reckoning was COLLECTED this wave: if the wave is survived, the intermission that
+		# follows opens the doctrine draft. Set here, consumed in `_enter_intermission`.
+		_reckoning_collected_this_wave = true
 		_log_event("reckoning_started", {
 			"wave": current_wave,
 			"kind": reckoning_kind,
@@ -875,9 +1140,9 @@ func _spawn_scheduled_item(item: Dictionary) -> CombatUnit:
 		unit.spawn_level = target_lvl
 		var hp_mult: float = _UnitLeveling.compute_health_multiplier(target_lvl, unit_leveling.balance)
 		var spd_mult: float = _UnitLeveling.compute_speed_multiplier(target_lvl, unit_leveling.balance)
-		unit.max_hp = unit.unit_data.base_hp * hp_mult * tower_system.event_enemy_hp_mult
+		unit.max_hp = unit.unit_data.base_hp * hp_mult * tower_system.get_wave_enemy_hp_mult()
 		unit.hp = unit.max_hp
-		unit.speed = unit.unit_data.speed * spd_mult * tower_system.event_enemy_speed_mult
+		unit.speed = unit.unit_data.speed * spd_mult * tower_system.get_wave_enemy_speed_mult()
 
 	prev_unit_positions[unit.unit_id] = unit.path_position
 	path_generator.on_enemy_spawned(is_boss)
@@ -1123,6 +1388,7 @@ func refresh_reveal() -> void:
 	var ghost: Array = path_generator.ghost_path_hexes
 	var base: Array = hex_grid.get_base_hexes()
 	reveal_field.refresh(committed, ghost, base)
+	_refresh_fabric_reserves()
 	_sync_director_district_claims()
 
 
@@ -1204,6 +1470,15 @@ func get_district_composition() -> Dictionary:
 		var id: String = district_map.district_id_at(h)
 		out[id] = int(out.get(id, 0)) + 1
 	return out
+
+
+## The district's biome id at [param hex], for presentation callers (site landmark names). Pure and
+## seed-derived, so it can never disagree with what the world draws there.
+func _biome_id_at_hex(hex: Vector2i) -> String:
+	if district_map == null:
+		return ""
+	var b: BiomeData = district_map.biome_at(hex)
+	return b.id if b != null else ""
 
 
 ## Validates placement at [param hex] for [param tower_id_or_def] and returns
@@ -1317,6 +1592,12 @@ func request_upgrade_tower(tower_or_hex: Variant, node_id: String) -> bool:
 			"tier": inst.tier,
 			"branch": inst.branch,
 		})
+		# Auto-keep policy: a rig that just came online joins the KEEP contract by itself, so a
+		# player who set the policy once never has to ride each new rig's Jank manually.
+		if ok and auto_keep_new_rigs and inst.is_rigged() and not inst.keep_enabled:
+			tower_system.set_tower_keep(inst, true)
+			_log_event("tower_keep_changed", {"tower_id": inst.tower_id, "enabled": true, "auto": true})
+			tower_keep_changed.emit(inst)
 		tower_upgraded_on_hex.emit(inst, node_id)
 	return ok
 
@@ -1355,6 +1636,9 @@ func request_penance() -> bool:
 		return false
 	_log_command("penance", {"cost": cost})
 	tower_system.add_corruption(-tower_system.balance.penance_corruption_reduction)
+	# Penance buys TIME under the accrual model: it is the one lever that pays the cycle's clock
+	# down. A Rite draw deliberately does not (see TowerSystem.cycle_accrued).
+	tower_system.reduce_cycle_accrued(tower_system.balance.penance_corruption_reduction)
 	_log_event("penance_performed", {"corruption": tower_system.corruption})
 	corruption_changed.emit(tower_system.corruption)
 	penance_performed.emit(tower_system.corruption)
@@ -1412,6 +1696,54 @@ func request_maintenance(tower_or_hex: Variant) -> bool:
 	_log_event("maintenance_performed", {"tower_id": inst.tower_id, "jank": inst.jank})
 	tower_maintained.emit(inst)
 	return true
+
+
+## Player command: toggle one Rigged tower's KEEP flag -- KEPT rigs are auto-serviced at every
+## intermission (-10 Jank for 15 Scrap each, paid through spend()), so staying cool is a POLICY
+## the player sets once rather than a chore they repeat. [param forced] >= 0 sets the flag
+## explicitly (used by replay, so the same logged command always lands the same way).
+func request_toggle_keep(tower_or_hex: Variant, forced: int = -1) -> bool:
+	var inst: TowerInstance = tower_system._resolve_placed_tower(tower_or_hex)
+	if inst == null or not inst.is_rigged():
+		return false
+	var enabled: bool = (not inst.keep_enabled) if forced < 0 else (forced != 0)
+	tower_system.set_tower_keep(inst, enabled)
+	_log_command("toggle_keep", {"hex": inst.hex, "tower_id": inst.tower_id, "enabled": enabled})
+	_log_event("tower_keep_changed", {"tower_id": inst.tower_id, "enabled": enabled})
+	tower_keep_changed.emit(inst)
+	return true
+
+
+## Player command: policy toggle -- a newly unlocked rig joins the KEEP contract automatically.
+func request_toggle_auto_keep() -> bool:
+	auto_keep_new_rigs = not auto_keep_new_rigs
+	_log_command("toggle_auto_keep", {"enabled": auto_keep_new_rigs})
+	_log_event("auto_keep_changed", {"enabled": auto_keep_new_rigs})
+	return auto_keep_new_rigs
+
+
+func _on_tower_system_tower_jammed(tower_id: int, hex: Vector2i) -> void:
+	tower_jammed.emit(tower_id, hex)
+
+
+func _on_grid_overdrawn_called(overage: int, next_wave: int) -> void:
+	_log_event("grid_overdrawn", {"wave": current_wave, "overage": overage})
+	load_shedding_called.emit(overage, next_wave)
+
+
+func _on_load_shedding_started(wave_number: int) -> void:
+	var rigs: int = 0
+	if tower_system != null:
+		for t: TowerInstance in tower_system.towers.values():
+			if t.is_rigged():
+				rigs += 1
+	_log_event("load_shedding_started", {"wave": wave_number, "rigs": rigs})
+	load_shedding_started.emit(wave_number)
+
+
+func _on_load_shedding_settled(wave_number: int) -> void:
+	_log_event("load_shedding_settled", {"wave": wave_number})
+	load_shedding_settled.emit(wave_number)
 
 
 ## Player command: pay 50% of tower base cost in Offerings to cleanse enemy conversion/channel early.
@@ -1550,25 +1882,133 @@ func _on_tower_system_ability_telegraphed(ev: Dictionary) -> void:
 	ability_telegraphed.emit(ev)
 
 
-## Player command: select which fork candidate (0..count-1) will commit after the boss wave.
-func request_select_fork_candidate(candidate_index: int) -> bool:
+## ---- THE DROP ROUTE DECISION ---------------------------------------------------------------
+##
+## The fork preview is the one moment a run's ground changes shape, and the lane the next drop cuts
+## decides where the fighting will happen and which towers it crushes. It used to be a row of buttons
+## the player could simply never notice: the generator silently previewed route A, the wave started
+## anyway, and the route was committed from a pick nobody made.
+##
+## So the decision is BURNED IN: while a fork preview is live the next wave is held (see
+## [method start_wave]) until the player picks a route. The state is UI-facing only -- the simulation
+## always holds a selected candidate, so replays and headless harnesses are untouched -- and it is
+## reported through [signal fork_decision_changed] so every HUD surface can answer it.
+
+## True while a fork preview is live and no route has been picked: the wave is held.
+func is_fork_decision_pending() -> bool:
+	return (
+		not _fork_route_confirmed
+		and path_generator != null
+		and path_generator.preview_is_fork
+		and not path_generator.fork_candidates.is_empty()
+	)
+
+
+## True once the player has picked the route the next drop will cut.
+func is_fork_route_confirmed() -> bool:
+	return _fork_route_confirmed
+
+
+## The route the run is holding, or -1 when no fork preview is active.
+func get_chosen_fork_route_index() -> int:
+	if path_generator == null or not path_generator.preview_is_fork:
+		return -1
+	if path_generator.fork_candidates.is_empty():
+		return -1
+	return clampi(path_generator.selected_fork_candidate_index, 0, path_generator.fork_candidates.size() - 1)
+
+
+## Player command: PICK the route the next drop will cut (the decision panel's action, or a click on
+## the route on the map). Picking is what releases the wave; the route still commits after the boss.
+func request_confirm_fork_route(candidate_index: int) -> bool:
+	return _choose_fork_route(candidate_index, "confirm_fork_route")
+
+
+## Player command: re-open a settled decision, so the cult can look at the other routes again. The
+## wave is held again until a route is re-picked -- an open question is not a decision.
+func request_reopen_fork_decision() -> bool:
+	if path_generator == null or not path_generator.preview_is_fork or not _fork_route_confirmed:
+		return false
+	_fork_route_confirmed = false
+	_log_command("reopen_fork_decision", {})
+	_log_event("fork_decision_reopened", {"wave": current_wave})
+	_emit_fork_decision_state()
+	return true
+
+
+## Asks every HUD surface to point the player at the open route decision (expands the panel, sounds
+## the refusal, flashes the banner). A no-op when there is nothing to decide.
+func request_fork_decision_attention(reason: String = "button") -> void:
+	if not is_fork_decision_pending():
+		return
+	fork_decision_attention_requested.emit(reason)
+
+
+## Player command: start the locked wave (Space, or the Start Wave button).
+##
+## THIS is the seam the drop-route decision holds: while a fork is surveyed and no route is held, the
+## wave waits for the pick and asking is what raises the decision. `start_wave()` itself stays
+## unconditional on purpose -- it is what replays, the balance harnesses and the debug panel drive, and
+## holding those on a decision a bot cannot answer would silently stall every headless run at the first
+## fork (measured: the ablation presets all stopped at wave 18, the first wave a fork can hold).
+func request_start_wave() -> bool:
+	if is_fork_decision_pending():
+		_log_event("wave_start_held_by_fork_decision", {
+			"wave": get_upcoming_wave_number(),
+			"candidates": path_generator.fork_candidates.size(),
+		})
+		fork_decision_attention_requested.emit("wave_blocked")
+		return false
+	return start_wave()
+
+
+func _choose_fork_route(candidate_index: int, command_name: String) -> bool:
 	if path_generator == null or not path_generator.preview_is_fork:
 		return false
 	if not path_generator.select_fork_candidate(candidate_index):
 		return false
-	_log_command("select_fork_candidate", {"index": candidate_index})
+	_log_command(command_name, {"index": candidate_index})
 	var cand: Dictionary = path_generator.fork_candidates[path_generator.selected_fork_candidate_index]
-	_log_event("fork_candidate_selected", {
+	_log_event("fork_route_chosen", {
 		"index": path_generator.selected_fork_candidate_index,
 		"label": String(cand.get("label", "")),
+		"is_new_lane": bool(cand.get("is_new_lane", false)),
 		"condemned_count": (cand.get("condemned_hexes", []) as Array).size(),
 	})
+	# The pick IS the confirmation: the route now commits after the boss unless the player re-opens
+	# the decision, and the wave no longer waits on it.
+	_fork_route_confirmed = true
 	fork_candidate_selected.emit(path_generator.selected_fork_candidate_index, cand)
 	# Switching routes re-surveys: the newly selected candidate's band is now the ground the player is
 	# being shown. Reveal only ever ADDS, so the abandoned route's band stays mapped.
 	refresh_reveal()
-	path_preview_ready.emit(cand)
+	# NOTE: this deliberately does NOT re-emit `path_preview_ready`. That signal means "a preview was
+	# GENERATED", and it is what opens (and re-opens) the route decision -- emitting it on a pick would
+	# immediately un-pick the route the player just chose. `fork_candidate_selected` above is the
+	# change notification the world and the panel refresh from.
+	_emit_fork_decision_state()
 	return true
+
+
+## Player command: pick the route for the next drop (a click on a route on the map).
+func request_select_fork_candidate(candidate_index: int) -> bool:
+	return _choose_fork_route(candidate_index, "select_fork_candidate")
+
+
+func _on_path_preview_ready(_preview_result: Dictionary) -> void:
+	# A fresh survey re-opens the question: whatever route the previous cycle settled on is gone.
+	_fork_route_confirmed = false
+	_emit_fork_decision_state()
+
+
+func _on_path_extended_clear_fork_decision(_growth_result: Dictionary) -> void:
+	# The drop landed: the decision is answered by the ground itself.
+	_fork_route_confirmed = false
+	_emit_fork_decision_state()
+
+
+func _emit_fork_decision_state() -> void:
+	fork_decision_changed.emit(is_fork_decision_pending(), get_chosen_fork_route_index())
 
 
 ## Commits path growth (extension or fork), crushes any towers on the committed fork hexes
@@ -1998,10 +2438,23 @@ func _execute_replayed_command(cmd: Dictionary) -> void:
 			request_penance()
 		"maintenance":
 			request_maintenance(_parse_hex_variant(p.get("hex", Vector2i.ZERO)))
+		"take_doctrine":
+			request_take_doctrine(int(p.get("index", -1)))
+		"toggle_keep":
+			request_toggle_keep(
+				_parse_hex_variant(p.get("hex", Vector2i.ZERO)),
+				1 if bool(p.get("enabled", true)) else 0
+			)
+		"toggle_auto_keep":
+			request_toggle_auto_keep()
 		"cleanse_tower":
 			request_cleanse_tower(_parse_hex_variant(p.get("hex", Vector2i.ZERO)))
 		"select_fork_candidate":
 			request_select_fork_candidate(int(p.get("index", 0)))
+		"confirm_fork_route":
+			request_confirm_fork_route(int(p.get("index", 0)))
+		"reopen_fork_decision":
+			request_reopen_fork_decision()
 		"draw_rites":
 			request_draw_rites(int(p.get("count", 1)))
 

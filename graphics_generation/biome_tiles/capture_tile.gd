@@ -26,8 +26,14 @@ const FOUNDATION_PAVING_TEX := "res://assets/generated/uc_plaza_paving.png"
 const RUN_PROBES := false
 const PROBE_IDS: Array = ["street_lot_crosswalk", "street_lot_plaza", "street_lot_utility"]
 
-const BUILD_TAG := "kit_v15"
+const BUILD_TAG := "kit_v27"
 const OUT_DIR := "res://graphics_generation/biome_tiles/captures/"
+
+## Which district's kit to shoot. EMPTY means "every archetype authored for the default (city) biome",
+## which is how this harness has always worked. Set it to a district id (`"cooling_basin"`) to shoot that
+## district's kit: its authored tiles, its own ground and pads, under the game's light — and, before its
+## models exist, its PROCEDURAL kit, so the "before" state is a capture too rather than a memory.
+const BIOME_ID: String = "cooling_basin"
 
 ## Camera offset along the game's fixed view axis (yaw 45 deg, pitch 35 deg).
 const VIEW_DIR := Vector3(0.5792, 0.5736, 0.5792)
@@ -40,17 +46,37 @@ const OVERVIEW_DIST := 26.0
 ## Per-tile close shot: wide enough to include the neighbours the tile actually abuts.
 const TILE_SIZE := 3.2
 const TILE_DIST := 9.0
+## The zoom a player actually uses (`CameraRig`'s orthographic size at the default focus). A kit must
+## read as the district HERE, not only in a close-up — the close shot is for material and joints.
+const PLAY_ZOOM_SIZE := 18.0
 
 
 func _ready() -> void:
 	_apply_game_lighting()
 
-	var b: BiomeData = _BiomeLibrary.get_default_biome()
+	var b: BiomeData = _BiomeLibrary.get_biome(BIOME_ID) if not BIOME_ID.is_empty() \
+		else _BiomeLibrary.get_default_biome()
+	if b == null:
+		push_error("capture_tile: no biome '%s' in the library." % BIOME_ID)
+		get_tree().quit()
+		return
 	var chunk_mat := _chunk_material()
 	var found_mat := _foundation_material()
 
-	var ids: Array = _AuthoredTileModels.TILES.keys()
+	# A kit is the archetypes authored FOR this biome. When a district has no authored tiles yet, this
+	# falls back to its own procedural kit (ground + pads from its variant lists), so the harness always
+	# shows the district as the game currently draws it.
+	var ids: Array = []
+	for id: String in _AuthoredTileModels.TILES.keys():
+		if _AuthoredTileModels.is_authored_for_biome(id, b.id):
+			ids.append(id)
+	if ids.is_empty():
+		ids.append_array(b.district_types)
+		ids.append_array(b.unbuildable_variants)
+		ids.append_array(b.street_lot_variants)
+		ids.append(_BiomeTileModels.DISTRICT_GROUND_ARCHETYPE)
 	ids.sort()
+	print("[%s] biome '%s': %d archetype(s)" % [BUILD_TAG, b.id, ids.size()])
 
 	var placements: Dictionary = {}   # archetype_id -> Vector3 world position
 	for i: int in range(ids.size()):
@@ -60,13 +86,14 @@ func _ready() -> void:
 		var at: Vector3 = _HexMath.hex_to_world(hex, 0.0)
 		placements[id] = at
 
-		var entry: Dictionary = _AuthoredTileModels.get_entry(id)
-		if entry.is_empty():
+		var entry: Dictionary = _AuthoredTileModels.get_entry(id, b.id)
+		if entry.is_empty() and _AuthoredTileModels.is_authored_for_biome(id, b.id):
 			push_error("capture_tile: '%s' failed to load -- rerun (the first run after an import)." % id)
 			continue
 
 		# Ground: the tile's OWN declared foundation, so a foundation that is missing or wrong shows
-		# up here rather than silently leaving a hole under the model.
+		# up here rather than silently leaving a hole under the model. An unauthored (procedural) tile
+		# draws its whole self through the chunk material below, so it needs no base.
 		var found_id: String = String(entry.get("foundation", ""))
 		if not found_id.is_empty():
 			var base := MeshInstance3D.new()
@@ -78,10 +105,14 @@ func _ready() -> void:
 
 		var bld := MeshInstance3D.new()
 		bld.name = "tile_%s" % id
-		bld.mesh = entry.get("mesh") as ArrayMesh
-		var m: Material = entry.get("material") as Material
-		if m != null:
-			bld.material_override = m
+		if entry.is_empty():
+			bld.mesh = _BiomeTileModels.get_tile_mesh(b, id, false)
+			bld.material_override = _material_for(id, chunk_mat, found_mat)
+		else:
+			bld.mesh = entry.get("mesh") as ArrayMesh
+			var m: Material = entry.get("material") as Material
+			if m != null:
+				bld.material_override = m
 		bld.position = at
 		add_child(bld)
 
@@ -98,6 +129,12 @@ func _ready() -> void:
 	var rows: int = int(ceil(float(ids.size()) / float(COLS)))
 	var centre := Vector3(float(COLS - 1) * 0.87 * 0.5, 0.3, float(rows - 1) * 0.75)
 	await _shoot(cam, "overview", centre, OVERVIEW_SIZE, OVERVIEW_DIST)
+
+	# The PLAY-ZOOM shot: the default orthographic size a player runs the game at. A kit that only reads
+	# in a close-up has not read. Distance is scaled with the size so the kit fills the same portion of
+	# the frame; the camera angle never changes.
+	await _shoot(cam, "playzoom", centre,
+		PLAY_ZOOM_SIZE, OVERVIEW_DIST * (PLAY_ZOOM_SIZE / OVERVIEW_SIZE))
 
 	# One close shot per tile, centred on it, neighbours in frame.
 	for id: String in placements.keys():

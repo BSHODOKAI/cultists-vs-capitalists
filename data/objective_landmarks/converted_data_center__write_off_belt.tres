@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="ObjectiveLandmarkData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/objectives/objective_landmark_data.gd" id="1_landmark"]
+
+[resource]
+script = ExtResource("1_landmark")
+kind_id = "converted_data_center"
+biome_id = "write_off_belt"
+landmark_id = "belt_data_center"
+display_name = "Salvage Relay"
+description = "A relay patched from dead handsets, dish panels and one intact cabinet, still talking to something that answers."
+seizure_message = "CORPORATE SEIZURE: the Salvage Relay runs their dispatch out of the breaker yard (+20% speed on corporate ground)!"

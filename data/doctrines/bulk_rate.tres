@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="DoctrineData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/doctrines/doctrine_data.gd" id="1_doc"]
+
+[resource]
+script = ExtResource("1_doc")
+id = "bulk_rate"
+display_name = "BULK RATE"
+description = "Bought in quantity: tower build costs -8%."
+family = 1
+build_cost_mult = 0.92
+bill_settlement_debt_add = 7

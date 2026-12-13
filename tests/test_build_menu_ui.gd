@@ -97,17 +97,29 @@ func test_01_main_build_palette_menu_inspect_before_build_and_description_displa
 	gs.emit_signal("wave_started", 11)
 	assert(not intel_panel._next_faction_banner.visible, "Next faction / Boss Slain banner must be removed once the next round starts")
 
-	# 7. Verify IntelPanel fork route buttons use deferred signals so pressing Route B selects candidate 1 without freeing the button mid-signal
+	# 7. Verify the fork route DECISION is not a menu option. The preview opens it, the intel panel
+	#    points at it, and the wave is HELD until a route is held (the old intel row of bare
+	#    "Route A / Route B" buttons let a wave start with a route nobody had picked).
 	var p_fork: Dictionary = gs.path_generator.preview_fork(30, 2)
 	gs.emit_signal("path_preview_ready", p_fork)
 	gs.emit_signal("fork_preview_ready", gs.path_generator.fork_candidates, gs.path_generator.selected_fork_candidate_index)
-	assert(intel_panel._fork_choice_box.visible, "Fork choice box must be visible when fork preview is active")
-	assert(intel_panel._fork_buttons_row.get_child_count() >= 2, "Fork buttons row must contain at least Route A and Route B buttons")
-	var route_b_btn: Button = intel_panel._fork_buttons_row.get_child(1) as Button
-	assert(route_b_btn != null, "Route B button must exist")
-	route_b_btn.pressed.emit()
+	assert(intel_panel._fork_choice_box.visible, "Fork decision line must be visible when a fork preview is active")
+	assert(
+		intel_panel._fork_decide_button.text.contains("Choose"),
+		"The intel panel must offer the way into the decision (got '%s')" % intel_panel._fork_decide_button.text
+	)
+	var decision_panel: ForkDecisionPanel = main_inst.get_node("HUD/ForkDecisionPanel") as ForkDecisionPanel
+	assert(decision_panel != null and decision_panel.visible, "The decision panel must appear with the fork preview")
+	assert(gs.is_fork_decision_pending(), "A fork preview must open the route decision")
+	assert(not gs.request_start_wave(), "The player's Start Wave must be HELD while no route is held")
+	assert(gs.request_confirm_fork_route(1), "Holding route 1 must succeed")
 	await get_tree().process_frame
-	assert(gs.path_generator.selected_fork_candidate_index == 1, "Pressing Route B button must select candidate index 1")
+	assert(gs.path_generator.selected_fork_candidate_index == 1, "Holding Route B must select candidate index 1")
+	assert(not gs.is_fork_decision_pending(), "Holding a route must settle the decision")
+	assert(
+		intel_panel._fork_choice_header.text.contains("held"),
+		"The intel line must state the held route (got '%s')" % intel_panel._fork_choice_header.text
+	)
 
 	main_inst.queue_free()
 	clock.manual_mode = false
@@ -240,7 +252,16 @@ func test_03_urban_center_biome_skyscrapers_districts_and_cleared_street_under_t
 	# Verify build-mode lowers tileset opacity, highlights buildable/unbuildable zone hexes, and differentiates buff tower aura color
 	var overlay_view: OverlayView = main_inst.get_node("GameWorld/OverlayView") as OverlayView
 	assert(not terrain_view.is_build_mode_dimmed, "Tileset starts at full opacity when not in build mode")
-	assert(overlay_view._ambient_build_zone_multimesh.multimesh != null, "Ambient build-zone border must be visible when not in build mode")
+	assert(
+		overlay_view._ambient_build_zone_multimesh.multimesh == null,
+		"No per-hex ambient rings outside build mode: the ambient cue is the GROUND's own ribbon"
+	)
+	var cued_grounds: int = 0
+	for key_var: Variant in terrain_view._continuous_ground_materials.keys():
+		var ground_mat: ShaderMaterial = terrain_view._continuous_ground_materials[key_var] as ShaderMaterial
+		if ground_mat != null and ground_mat.get_shader_parameter("cue_edge_tint") != null:
+			cued_grounds += 1
+	assert(cued_grounds > 0, "The continuous ground must carry the ambient build cue (band tint + edge line)")
 	gs.hovered_hex = buildable_hexes[1]
 	gs.has_hovered_hex = true
 	gs.set_build_tower(_TowerLibrary.get_tower("chanting_choir"))

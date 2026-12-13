@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="ObjectiveLandmarkData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/objectives/objective_landmark_data.gd" id="1_landmark"]
+
+[resource]
+script = ExtResource("1_landmark")
+kind_id = "corruption_reservoir"
+biome_id = "greenbelt"
+landmark_id = "greenbelt_reservoir"
+display_name = "The Root Cistern"
+description = "A buried cistern the roots have cracked open. The water standing in it is not water, and the level rises without rain."
+seizure_message = "CORPORATE SEIZURE: they pump the Root Cistern and their units cross it faster and tougher (+15% speed, -10% damage taken on corporate ground)!"

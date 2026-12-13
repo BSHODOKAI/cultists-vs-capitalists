@@ -13,3 +13,4 @@ preview_reveal_radius = 5
 reveal_bound_slack = 2
 core_biome_id = "urban_center"
 seam_mix_percent = 35
+continuous_ground = true

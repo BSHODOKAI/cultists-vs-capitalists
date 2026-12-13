@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="DirectiveData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/director/directive_data.gd" id="1_dir"]
+
+[resource]
+script = ExtResource("1_dir")
+id = "non_refundable"
+display_name = "NON-REFUNDABLE"
+description = "No refunds tonight: kills pay Scrap only."
+counter_text = "Answer: passive income (the till) and Offerings already banked."
+family = 2
+kill_offering_mult = 0.0

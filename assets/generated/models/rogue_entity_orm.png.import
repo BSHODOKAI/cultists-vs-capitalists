@@ -3,15 +3,16 @@
 importer="texture"
 type="CompressedTexture2D"
 uid="uid://dwaw4xb1pfwa8"
-path="res://.godot/imported/rogue_entity_orm.png-2872c10f46e99c98210b911fe7289dfe.ctex"
+path.s3tc="res://.godot/imported/rogue_entity_orm.png-2872c10f46e99c98210b911fe7289dfe.s3tc.ctex"
 metadata={
-"vram_texture": false
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
 }
 
 [deps]
 
 source_file="res://assets/generated/models/rogue_entity_orm.png"
-dest_files=["res://.godot/imported/rogue_entity_orm.png-2872c10f46e99c98210b911fe7289dfe.ctex"]
+dest_files=["res://.godot/imported/rogue_entity_orm.png-2872c10f46e99c98210b911fe7289dfe.s3tc.ctex"]
 
 [params]
 

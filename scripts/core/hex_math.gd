@@ -38,6 +38,18 @@ static func world_to_hex(world_pos: Vector3, hex_size: float = HEX_SIZE) -> Vect
 	return _HexGrid.world_to_axial(world_pos, hex_size)
 
 
+## Converts a 3D world position on the ground plane to FRACTIONAL axial coordinates: the exact inverse
+## of [method fractional_hex_to_world].
+##
+## [method world_to_hex] ROUNDS to the hex containing the point, which is the right answer for "which hex
+## is this" and the wrong one for a field that is defined BETWEEN hexes — a ground vertex sits on the
+## corner of three of them, and its districts are a blend of all three.
+static func world_to_fractional_hex(world_pos: Vector3, hex_size: float = HEX_SIZE) -> Vector2:
+	var r: float = world_pos.z / (1.5 * hex_size)
+	var q: float = world_pos.x / (sqrt(3.0) * hex_size) - r * 0.5
+	return Vector2(q, r)
+
+
 ## Axial hex distance between [param a] and [param b].
 static func distance(a: Vector2i, b: Vector2i) -> int:
 	return _HexGrid.hex_distance(a, b)

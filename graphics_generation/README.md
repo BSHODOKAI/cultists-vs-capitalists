@@ -75,6 +75,12 @@ imported scene references those. Never hand-edit them; they regenerate on import
 6. **The first run after clearing the import cache always fails.** Run it again.
 7. **Record the generation prompt** next to any image you generate. See `concepts/README.md`
    for why this is now a hard rule.
+8. **The albedo ships at 2048², downscaled from the generator's 4096 bake** (LANCZOS, in place,
+   with the `.ctex` + `.md5` cleared so the editor re-imports — `ROADMAP.md` §4, done 2026-12).
+   The 4096 bake still rides inside the GLB. The texel math: models are cube-projected at ~0.55
+   world units per texture tile and the closest zoom is ~93 px/unit, so 2048 is ~40x oversampled —
+   measured indistinguishable from 4096 on capture plates (`tower_v18`/`v19`; pixel diffs at or
+   below run noise). Downscale BEFORE registering a new asset.
 
 ## History
 

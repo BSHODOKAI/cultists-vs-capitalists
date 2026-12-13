@@ -110,10 +110,52 @@ func _connect_signals() -> void:
 	var gs: Node = get_node_or_null("/root/GameState")
 	if gs == null:
 		return
+	# A DOCTRINE DRAFT opens in the left rail the intermission after a SURVIVED reckoning: the
+	# banner names the moment once, in the bone-white of the cult's own vows (never an enemy hue).
+	if gs.has_signal("doctrine_draft_opened"):
+		gs.connect("doctrine_draft_opened", func(_options: Array) -> void:
+			show_banner(
+				"A DOCTRINE IS OFFERED\nSwear one policy in the left rail — each card carries its bill.",
+				4.5,
+				VisualThemeData.DOCTRINE_COLOR,
+				true
+			)
+		)
+	# The draft does not hold the wave, so a busy intermission can swallow the one announcement.
+	# While it waits it speaks up once per intermission -- quieter than the offer, impossible to
+	# miss forever (the first Phase C run left a draft face-up for 22 waves).
+	if gs.has_signal("doctrine_draft_reminder"):
+		gs.connect("doctrine_draft_reminder", func(_wave: int) -> void:
+			show_banner(
+				"A DOCTRINE STILL WAITS\nSwear one card in the left rail. The bill stands until you do.",
+				3.5,
+				VisualThemeData.DOCTRINE_COLOR
+			)
+		)
 	gs.connect("event_triggered", func(_event_id: String, _display_name: String, category: int, banner_text: String, banner_color: Color) -> void:
 		var tag: String = "BUFF" if category == 0 else "DEBUFF"
 		show_banner("WAVE %d EVENT  [ %s ]\n%s" % [int(gs.get("current_wave")), tag, banner_text], 5.5, banner_color, true)
 	)
+	# Corporate Directives are the ONE warning served in advance (the Intel panel carries the
+	# whole notice through the build phase) -- this banner restates it at wave start so the
+	# rules of the night are said out loud, in the enemy's register rather than the dark's.
+	if gs.has_signal("wave_directives_served"):
+		gs.connect("wave_directives_served", func(entries: Array) -> void:
+			if entries.is_empty():
+				return
+			var names: PackedStringArray = []
+			for d_var: Variant in entries:
+				names.append(String((d_var as Dictionary).get("display_name", "DIRECTIVE")))
+			show_banner(
+				"NOTICE SERVED — %d CORPORATE DIRECTIVE%s IN FORCE\n%s" % [
+					entries.size(),
+					"" if entries.size() == 1 else "S",
+					", ".join(names)
+				],
+				5.0,
+				VisualThemeData.DIRECTIVE_NOTICE_COLOR
+			)
+		)
 	gs.connect("next_faction_announced", func(fac: String, _logo: String) -> void:
 		var pgen: PathGenerator = gs.get("path_generator") as PathGenerator
 		var lanes_cnt: int = pgen.get_lane_count() if pgen != null else 1
@@ -124,17 +166,35 @@ func _connect_signals() -> void:
 	)
 	if gs.has_signal("fork_preview_ready"):
 		gs.connect("fork_preview_ready", func(cands: Array, _sel_idx: int) -> void:
-			show_banner("COMPANY DROP INBOUND! %d Drop Routes Detected — Choose Route in Intel Panel (Routes Commit After Boss)!" % cands.size(), 5.0, Color(1.0, 0.48, 0.18))
+			show_banner(
+				"COMPANY DROP — PICK A ROUTE [R]. %d on the map; the wave waits." % cands.size(),
+				4.5,
+				Color(1.0, 0.48, 0.18),
+				true
+			)
+		)
+	if gs.has_signal("fork_decision_attention_requested"):
+		gs.connect("fork_decision_attention_requested", func(_reason: String) -> void:
+			var pgen: PathGenerator = gs.get("path_generator") as PathGenerator
+			if pgen == null or not pgen.preview_is_fork:
+				return
+			show_banner("PICK A ROUTE [R] — the wave is held.", 3.0, Color(1.0, 0.58, 0.22))
 		)
 	if gs.has_signal("fork_candidate_selected"):
 		gs.connect("fork_candidate_selected", func(_sel_idx: int, cand: Dictionary) -> void:
+			# The banner names the route AND wears its colour -- the same hue as its ribbon on the map
+			# and its card in the decision panel -- so "ROUTE B HELD" points at a road the player can
+			# find without hunting for a legend.
 			var r_lbl: String = String(cand.get("label", "Route")).to_upper()
 			var c_hexes: int = (cand.get("new_hexes", []) as Array).size()
 			var c_crushed: int = (cand.get("condemned_hexes", []) as Array).size()
-			if c_crushed > 0:
-				show_banner("%s LOCKED (%d Hexes, %d Tower(s) Condemned -> 100%% Kill Bounty) — Start Wave When Ready!" % [r_lbl, c_hexes, c_crushed], 3.2, Color(1.0, 0.65, 0.25))
-			else:
-				show_banner("%s LOCKED (%d Hexes, 0 Towers Crushed) — Start Wave When Ready!" % [r_lbl, c_hexes], 3.2, Color(0.45, 0.95, 0.65))
+			var crushed_str: String = ", %d crushed" % c_crushed if c_crushed > 0 else ", nothing crushed"
+			var route_idx: int = int(cand.get("candidate_index", _sel_idx))
+			show_banner(
+				"%s HELD — %d hexes%s. Drop lands after the boss; wave ready." % [r_lbl, c_hexes, crushed_str],
+				4.0,
+				VisualThemeData.fork_route_color(route_idx)
+			)
 		)
 	if gs.has_signal("towers_crushed_by_fork"):
 		gs.connect("towers_crushed_by_fork", func(lane_id: int, crushed: Array, b_off: int, b_scr: int) -> void:
@@ -158,8 +218,15 @@ func _connect_signals() -> void:
 	gs.connect("reckoning_started", _on_reckoning_started)
 	if gs.has_signal("settlement_called"):
 		gs.connect("settlement_called", _on_settlement_called)
+	# THE GRID's two loud beats: the moment the block trips (OVERDRAWN -- sealed, announced at wave
+	# end so the whole build phase can answer it) and the wave where the rigs actually go dark.
+	if gs.has_signal("load_shedding_called"):
+		gs.connect("load_shedding_called", _on_grid_overdrawn_called)
+		gs.connect("load_shedding_started", _on_load_shedding_started)
+		gs.connect("load_shedding_settled", _on_load_shedding_settled)
 	if gs.has_signal("corruption_stage_changed"):
 		gs.connect("corruption_stage_changed", _on_corruption_stage_changed)
+	gs.connect("objective_state_changed", _on_objective_state_changed)
 
 
 func show_banner(text: String, duration: float = 3.0, col: Color = Color(1.0, 0.85, 0.30), emphasis: bool = false) -> void:
@@ -232,6 +299,30 @@ func _on_corruption_stage_changed(_stage_index: int, stage_name: String, omen: b
 	)
 
 
+## A site flipping to CAPTURED is the one objective event the player has to notice: the ground under
+## their own towers now works for the enemy, and until now only the ring's colour said so. The flip
+## lands at wave END (ObjectiveSystem.end_wave), so it never competes with a wave-start alarm.
+## Reclaiming is announced quietly -- it is the payoff of the counterplay, not an alarm.
+func _on_objective_state_changed(instance: ObjectiveInstance, old_state: int, new_state: int) -> void:
+	if instance == null:
+		return
+	if new_state == ObjectiveInstance.State.CAPTURED:
+		show_banner(
+			"!! SITE SEIZED: %s !!\n%s" % [
+				instance.get_display_name().to_upper(),
+				instance.get_seizure_message(),
+			],
+			5.0,
+			Color(1.0, 0.42, 0.22)
+		)
+	elif old_state == ObjectiveInstance.State.CAPTURED and new_state == ObjectiveInstance.State.CLAIMED:
+		show_banner(
+			"SITE RECLAIMED: %s\nA cult tower stands on this ground again." % instance.get_display_name().to_upper(),
+			3.5,
+			Color(0.55, 0.95, 0.70)
+		)
+
+
 ## THE DEBT IS CALLED: the meter reached its ceiling mid-wave and the pack is now SEALED -- it will
 ## be collected when the next wave starts. This is the moment the run's slow pressure becomes an
 ## announced fact, so the player gets a whole build phase to brace, spend, or accept it.
@@ -248,6 +339,43 @@ func _on_settlement_called(rogue_count: int, severity: int, leak_cost: int) -> v
 		lines.append("The debt is +%d - these ones are stronger." % severity)
 	show_banner("\n".join(lines), 6.5, Color(0.90, 0.16, 0.78), true)
 	_flash_danger()
+
+
+## OVERDRAWN: the Scrap path's block tripped. Nothing is dying yet -- what is coming is an OUTAGE,
+## not a pack -- so the banner stays in the utility register (amber, no danger vignette) and names
+## the one fix. It fires at wave end, giving the whole build phase to answer it.
+func _on_grid_overdrawn_called(overage: int, _next_wave: int) -> void:
+	var gs: Node = get_node_or_null("/root/GameState")
+	var queued: bool = gs != null and not bool(gs.call("will_grid_shed_next_wave"))
+	var lines: Array[String] = [
+		"!! THE GRID IS OVERDRAWN !!",
+		"%d OVER FEED -- LOAD SHEDDING IS CALLED AND SEALED." % overage,
+	]
+	if queued:
+		lines.append("It queues behind the next wave's danger beat, then hits the first clean wave.")
+	else:
+		lines.append("Every rig runs unreliable on the next wave, then settles back to its built-in Jank.")
+	lines.append("The bill is paid in downtime, never in lives: add capacity or cool the rigs.")
+	show_banner("\n".join(lines), 6.0, VisualThemeData.GRID_OVER_COLOR, true)
+
+
+## LOAD SHEDDING: the outage itself. Stated at wave start, in one line -- the player has already
+## read the warning in the build phase; this is the reckoning of it, not a fresh alarm.
+func _on_load_shedding_started(_wave_number: int) -> void:
+	show_banner(
+		"LOAD SHEDDING\nEvery rig is unreliable tonight. The account settles when the wave ends.",
+		4.5,
+		VisualThemeData.GRID_OVER_COLOR
+	)
+
+
+## The EBB, made visible: the account cleared and every rig dropped back to its built-in Jank.
+func _on_load_shedding_settled(_wave_number: int) -> void:
+	show_banner(
+		"GRID SETTLED\nRigs are back to their built-in Jank -- the account is clear.",
+		3.5,
+		VisualThemeData.GRID_COLOR
+	)
 
 
 func _on_reckoning_started(

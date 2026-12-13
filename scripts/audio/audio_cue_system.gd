@@ -514,6 +514,19 @@ func on_tower_maintained(tower_id: int) -> Dictionary:
 	return request_cue(_AudioBalance.CUE_TOWER_MAINTAINED, {"tower_id": tower_id})
 
 
+## RIGGED 2.0: a rig going dark, and THE GRID's two loud beats (the call tripping, the outage).
+func on_tower_jammed(tower_id: int, hex: Vector2i = Vector2i.ZERO) -> Dictionary:
+	return request_cue(_AudioBalance.CUE_TOWER_JAMMED, {"tower_id": tower_id, "hex": hex})
+
+
+func on_grid_overdrawn(overage: int) -> Dictionary:
+	return request_cue(_AudioBalance.CUE_GRID_OVERDRAWN, {"overage": overage})
+
+
+func on_load_shedding(wave_number: int) -> Dictionary:
+	return request_cue(_AudioBalance.CUE_LOAD_SHEDDING, {"wave": wave_number})
+
+
 func on_penance() -> Dictionary:
 	return request_cue(_AudioBalance.CUE_PENANCE, {})
 

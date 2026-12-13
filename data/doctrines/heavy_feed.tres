@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="DoctrineData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/doctrines/doctrine_data.gd" id="1_doc"]
+
+[resource]
+script = ExtResource("1_doc")
+id = "heavy_feed"
+display_name = "HEAVY FEED"
+description = "The feed runs heavy: the grid carries +40 more draw."
+family = 0
+grid_capacity_add = 40
+bill_settlement_debt_add = 6

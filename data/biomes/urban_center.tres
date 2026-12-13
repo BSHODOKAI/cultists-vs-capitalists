@@ -9,7 +9,7 @@ display_name = "Urban Center"
 description = "Dense corporate metropolis of glass skyscrapers, neon-lit commercial avenues, industrial warehouses, tenement blocks, and paved street intersections."
 street_asphalt_color = Color(0.15, 0.16, 0.2, 1)
 sidewalk_curb_color = Color(0.3, 0.33, 0.38, 1)
-build_zone_curb_color = Color(0.32, 0.44, 0.38, 1)
+build_zone_curb_color = Color(0.34, 0.36, 0.40, 1)
 road_surface_color = Color(0.11, 0.12, 0.16, 1)
 road_marking_color = Color(0.92, 0.76, 0.22, 1)
 skyscraper_glass_color = Color(0.16, 0.22, 0.3, 1)
@@ -20,3 +20,9 @@ window_glow_accent = Color(0.95, 0.32, 0.68, 1)
 unbuildable_variants = PackedStringArray("skyscraper_monolith", "skyscraper_stepped", "skyscraper_twin_spire", "skyscraper_helipad")
 district_types = PackedStringArray("commercial_district", "industrial_district", "residential_district", "plaza_district")
 street_lot_variants = PackedStringArray("street_lot_crosswalk", "street_lot_plaza", "street_lot_utility")
+seam_chance_per_mille = 600
+seam_pair_archetypes = {
+"cooling_basin": "seam_city_storm_drain",
+"write_off_belt": "seam_city_loading_bay"
+}
+ground_surface = "city_paving"

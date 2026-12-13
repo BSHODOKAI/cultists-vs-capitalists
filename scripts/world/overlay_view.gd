@@ -15,6 +15,23 @@ const _ObjectiveInstance = preload("res://scripts/objectives/objective_instance.
 const _Theme = preload("res://scripts/core/visual_theme_data.gd")
 const _PlaceholderModels = preload("res://scripts/world/placeholder_models.gd")
 const _PlaceholderIcons = preload("res://scripts/ui/placeholder_icons.gd")
+const _TowerLibrary = preload("res://scripts/towers/tower_library.gd")
+const _AuthoredObjectiveModels = preload("res://scripts/world/authored_objective_models.gd")
+
+## ---- THE DROP ROUTE DECISION, ON THE MAP ------------------------------------
+## Every surveyed route is drawn in its OWN HUE (VisualThemeData.fork_route_color) -- the same hue it
+## carries on its card in the decision panel, on its Hold button and in the banner that announces it,
+## so "Route B" is the pink road everywhere it appears. The hues are chosen to be free of the map's own
+## vocabulary (crossroads GOLD, build zone GREEN, condemned RED), because a route drawn in a colour the
+## field already uses reads as that thing. The route the drop will cut is drawn at full strength; the
+## others are the same colour at lower alpha, because they are the same KIND of thing (a road you could
+## take) and differ only in whether you took it.
+const FORK_LABEL_HELD: String = "· HELD"
+const FORK_LABEL_CURRENT: String = "· CURRENT"
+## Alternative routes are the same hue at this alpha. Measured in-game: at 0.34 the road nobody had
+## taken all but vanished over the dark districts, which put the player back to comparing one visible
+## road against nothing -- the exact "which one is Route B?" the colours exist to answer.
+const FORK_DIM_ALPHA: float = 0.62
 
 @export var theme_data: VisualThemeData
 
@@ -47,6 +64,15 @@ var _icon_meshes: Dictionary = {}
 ## Signature of the last drawn objective layout, so the layers are only rebuilt when
 ## the objective set or its states actually change (refresh runs every frame).
 var _objective_sig: String = ""
+## Signature of the last drawn LANDMARK set: the state signature plus which site hexes a tower now
+## stands on. Kept separate from [member _objective_sig] because a tower placed on a site hex changes
+## what the landmark layer draws without changing any site's STATE.
+var _objective_model_sig: String = ""
+## Live landmark nodes, one per site that has an authored model for its district (never more than
+## `ObjectiveBalanceData.max_sites`). A node, not a MultiMesh: sites are few, each carries its own
+## material, and one-per-site is what lets a single hex be hidden when a tower takes it.
+var _objective_model_nodes: Array[Node3D] = []
+var _objective_model_root: Node3D
 var _reserved_multimesh: MultiMeshInstance3D
 var _build_zone_valid_multimesh: MultiMeshInstance3D
 var _build_zone_invalid_multimesh: MultiMeshInstance3D
@@ -72,6 +98,10 @@ var _last_tower_system: TowerSystem = null
 var _last_range_center: Vector2i = Vector2i(-999999, -999999)
 var _last_range_radius: int = -1
 var _last_range_color: Color = Color(0, 0, 0, 0)
+## True once prewarm_build_visuals() has drawn the build-mode visuals off-screen (idempotent).
+var _build_visuals_prewarmed: bool = false
+## The off-screen warm rig, freed a few frames after it has drawn (see prewarm_build_visuals()).
+var _prewarm_viewport: SubViewport = null
 
 
 func _ready() -> void:
@@ -192,6 +222,95 @@ func _create_layer(layer_name: String) -> MultiMeshInstance3D:
 	mmi.material_override = _unshaded_alpha_mat
 	add_child(mmi)
 	return mmi
+
+
+## Draws the build-mode visuals ONCE, in a tiny off-screen viewport, at load.
+##
+## The first arm of the ghost compiled its pipelines inside the frame the player pressed the hotkey
+## (~59 ms measured, reported as "compiled shaders or pipelines"): the ghost pad, hover ring, ghost
+## tower and validity rings are created HIDDEN and only ever drawn once the player builds, so their
+## pipelines, meshes and textures were all first-use in that frame. This renders the exact same
+## mesh + material + instancing combinations into a 64x64 SubViewport (same device; pipelines are
+## process-wide) for a few frames and then frees the rig. Nothing it draws reaches the screen.
+##
+## Called from MainSceneController after the world is built, next to the tile/tower prewarms.
+## [param pairs] are extra {mesh, material} draws to warm alongside the overlay's own (the authored
+## towers' REAL mounted base/module pieces — the first PLACE of each tower is otherwise where their
+## pipelines and texture uploads land).
+func prewarm_build_visuals(pairs: Array = []) -> void:
+	if _build_visuals_prewarmed:
+		return
+	_build_visuals_prewarmed = true
+	if DisplayServer.get_name() == "headless":
+		return
+	var vp := SubViewport.new()
+	vp.name = "BuildVisualPrewarm"
+	vp.size = Vector2i(64, 64)
+	vp.transparent_bg = true
+	vp.own_world_3d = true
+	vp.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	var cam := Camera3D.new()
+	cam.position = Vector3(0.0, 8.0, 0.001)
+	cam.rotation = Vector3(-PI / 2.0, 0.0, 0.0)
+	vp.add_child(cam)
+
+	var holder := Node3D.new()
+	# Single-draw combos: the ghost pad, the hover ring, and every tower's ghost mesh (an authored
+	# tower's ghost is its real T1 base -- the bake that used to land inside the select frame).
+	var singles: Array[Mesh] = [_ghost_base_pad.mesh, _hover_ring.mesh]
+	var single_mats: Array[Material] = [_ghost_base_pad_mat, _hover_ring_mat]
+	for t: TowerData in _TowerLibrary.load_towers():
+		if t == null:
+			continue
+		var ghost_mesh: ArrayMesh = _PlaceholderModels.get_tower_ghost_mesh(t.id)
+		if ghost_mesh != null:
+			singles.append(ghost_mesh)
+			single_mats.append(_ghost_tower_mat)
+	for p: Variant in pairs:
+		var pd: Dictionary = p as Dictionary
+		var pair_mesh: Mesh = pd.get("mesh") as Mesh
+		var pair_mat: Material = pd.get("material") as Material
+		if pair_mesh != null and pair_mat != null:
+			singles.append(pair_mesh)
+			single_mats.append(pair_mat)
+	for i in range(singles.size()):
+		var mesh_i: Mesh = singles[i]
+		if mesh_i == null:
+			continue
+		var mi := MeshInstance3D.new()
+		mi.mesh = mesh_i
+		mi.material_override = single_mats[i]
+		# Laid out in rows of eight in world-space; the top-down camera at y=8 covers ~9 units, so
+		# every instance draws at least one pixel. (A culled instance would warm nothing.)
+		mi.position = Vector3(float(i % 8) - 3.5, 0.0, float(i) / 8.0 - 2.5)
+		holder.add_child(mi)
+	# MultiMesh combos: every overlay layer draws the same material, so warm each distinct mesh.
+	for mesh_v: Mesh in [_ring_mesh, _thin_ring_mesh, _aura_mesh, _dash_mesh]:
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_colors = true
+		mm.mesh = mesh_v
+		mm.instance_count = 1
+		var mmi := MultiMeshInstance3D.new()
+		mmi.multimesh = mm
+		mmi.material_override = _unshaded_alpha_mat
+		holder.add_child(mmi)
+	# The rejection tooltip is a Label3D with the same shape as the real one.
+	var probe := Label3D.new()
+	probe.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	probe.font_size = _reason_label.font_size
+	probe.pixel_size = _reason_label.pixel_size
+	probe.text = "blocked"
+	holder.add_child(probe)
+	vp.add_child(holder)
+	add_child(vp)
+	_prewarm_viewport = vp
+	# A few rendered frames are all it takes; the pipelines persist for the process.
+	for _i in range(3):
+		await get_tree().process_frame
+	if is_instance_valid(_prewarm_viewport):
+		_prewarm_viewport.queue_free()
+	_prewarm_viewport = null
 
 
 ## Updates hover highlight, ghost tower mesh, range ring, and rejection reason tooltip.
@@ -382,7 +501,10 @@ func refresh_path_overlays(pgen: PathGenerator) -> void:
 			if dir.length_squared() > 0.001:
 				dash_basis = Basis.looking_at(dir.normalized(), Vector3.UP)
 			mm.set_instance_transform(i, Transform3D(dash_basis, wp))
-			var sel_col: Color = Color(1.0, 0.52, 0.18, 0.92) if pgen.preview_is_fork else theme_data.ghost_path_color
+			var sel_col: Color = (
+				fork_ribbon_color(pgen.selected_fork_candidate_index, pgen.selected_fork_candidate_index)
+				if pgen.preview_is_fork else theme_data.ghost_path_color
+			)
 			mm.set_instance_color(i, sel_col)
 		_ghost_path_multimesh.multimesh = mm
 
@@ -402,6 +524,12 @@ func _refresh_fork_candidate_overlays(pgen: PathGenerator) -> void:
 			_condemned_tower_multimesh.multimesh = null
 		return
 
+	# Once a route is HELD the question is answered and the alternatives are no longer options, so they
+	# stop being drawn: the field keeps the held route (where the drop lands) and its crushed-tower
+	# rings, and nothing else. While the question is open every surveyed route is drawn in ITS OWN
+	# colour -- the colour its card and its Hold button carry in the decision panel.
+	var route_held: bool = _fork_route_is_held()
+
 	# Condemned tower hazard rings on the currently selected candidate route
 	var condemned: Array[Vector2i] = pgen.get_condemned_tower_hexes()
 	_populate_ring_multimesh(
@@ -414,11 +542,6 @@ func _refresh_fork_candidate_overlays(pgen: PathGenerator) -> void:
 	# Unselected fork candidate ribbons
 	var unsel_transforms: Array[Transform3D] = []
 	var unsel_colors: Array[Color] = []
-	var alt_palette: Array[Color] = [
-		Color(0.25, 0.88, 1.0, 0.52),
-		Color(0.95, 0.82, 0.25, 0.52),
-		Color(0.65, 0.45, 1.0, 0.52),
-	]
 
 	for c_idx in range(pgen.fork_candidates.size()):
 		var cand: Dictionary = pgen.fork_candidates[c_idx]
@@ -426,28 +549,32 @@ func _refresh_fork_candidate_overlays(pgen: PathGenerator) -> void:
 		if nh.is_empty():
 			continue
 
+		var is_sel: bool = (c_idx == pgen.selected_fork_candidate_index)
+		if route_held and not is_sel:
+			continue
+
 		# Spawn/End label for each candidate
 		while _fork_candidate_labels.size() <= c_idx:
 			var nl := Label3D.new()
 			nl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-			nl.font_size = 26
-			nl.pixel_size = 0.008
+			# Quieter than the old 26 px billboards: the routes run across the whole map, and a label
+			# that shouts is a label that covers the ground the player is trying to read.
+			nl.font_size = 20
+			nl.pixel_size = 0.0075
 			nl.no_depth_test = true
 			nl.render_priority = 6
 			add_child(nl)
 			_fork_candidate_labels.append(nl)
 
 		var lbl_node: Label3D = _fork_candidate_labels[c_idx]
+		# The route's name, in the route's own colour, is the whole label: a route is identified by its
+		# colour and its name, and the counts live on the card that also offers the actions.
 		var c_label: String = String(cand.get("label", "Route %d" % (c_idx + 1)))
-		var c_condemned: int = (cand.get("condemned_hexes", []) as Array).size()
-		var is_sel: bool = (c_idx == pgen.selected_fork_candidate_index)
-		lbl_node.text = "%s%s (%d hex, %d Crushed)" % [
-			"[SELECTED] " if is_sel else "",
-			c_label.to_upper(),
-			nh.size(),
-			c_condemned
-		]
-		lbl_node.modulate = Color(1.0, 0.62, 0.20, 1.0) if is_sel else alt_palette[c_idx % alt_palette.size()].lightened(0.35)
+		var state_str: String = ""
+		if is_sel:
+			state_str = "  %s" % (FORK_LABEL_HELD if route_held else FORK_LABEL_CURRENT)
+		lbl_node.text = "%s%s" % [c_label.to_upper(), state_str]
+		lbl_node.modulate = _fork_route_color(c_idx)
 		lbl_node.global_position = _HexMath.hex_to_world(nh[nh.size() - 1], 1.65)
 		lbl_node.visible = true
 
@@ -455,7 +582,7 @@ func _refresh_fork_candidate_overlays(pgen: PathGenerator) -> void:
 			continue
 
 		var j_idx: int = clampi(int(cand.get("join_index", 0)), 0, maxi(0, pgen.path_hexes.size() - 1))
-		var col: Color = alt_palette[c_idx % alt_palette.size()]
+		var col: Color = fork_ribbon_color(c_idx, pgen.selected_fork_candidate_index)
 		for i in range(nh.size()):
 			var gh: Vector2i = nh[i]
 			var wp: Vector3 = _HexMath.hex_to_world(gh, 0.068)
@@ -480,6 +607,36 @@ func _refresh_fork_candidate_overlays(pgen: PathGenerator) -> void:
 			u_mm.set_instance_transform(i, unsel_transforms[i])
 			u_mm.set_instance_color(i, unsel_colors[i])
 		_unselected_fork_multimesh.multimesh = u_mm
+
+
+## True when the run holds a drop route: the fork question is answered, so the map stops advertising
+## the routes nobody took. Read from the run state rather than passed in, so every refresh path (a
+## hover, a rebuild, a preview) agrees; a null GameState (headless geometry tests) means "not held".
+func _fork_route_is_held() -> bool:
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs == null:
+		return false
+	return bool(gs.call("is_fork_route_confirmed"))
+
+
+## The hue a surveyed route is drawn in, from the SHARED palette the decision panel and the alert
+## banner read too -- so the pink ribbon on the map is the pink "Route B" card and the pink "ROUTE B
+## HELD" banner. One source, no way for the three to disagree.
+func _fork_route_color(route_index: int) -> Color:
+	if theme_data != null:
+		return VisualThemeData.fork_route_color(route_index)
+	return _Theme.fork_route_color(route_index)
+
+
+## The colour a surveyed route's RIBBON is drawn in: the route's own hue at full strength when it is
+## the route the drop holds, the same hue dimmed when it is not. Never a different colour (the old
+## grey-everything-else made "Route A vs Route B" unreadable) and never a shared colour (then the two
+## roads looked like one). Used by the drawing code and by the tests, so the rule has one home.
+func fork_ribbon_color(route_index: int, selected_index: int) -> Color:
+	var hue: Color = _fork_route_color(route_index)
+	if route_index == selected_index:
+		return hue
+	return _Theme.fork_route_dim(hue, FORK_DIM_ALPHA)
 
 
 func _populate_ring_multimesh(target: MultiMeshInstance3D, hexes: Array[Vector2i], color: Color, y_offset: float, custom_mesh: ArrayMesh = null) -> void:
@@ -525,7 +682,11 @@ func _refresh_build_zone_highlights(pgen: PathGenerator, build_tower: TowerData,
 	else:
 		_build_zone_valid_multimesh.multimesh = null
 		_build_zone_invalid_multimesh.multimesh = null
-		_populate_ring_multimesh(_ambient_build_zone_multimesh, valid_hexes, theme_data.ambient_build_zone_border_color, 0.016, _thin_ring_mesh)
+		# NO per-hex ambient border. It drew "may build" one hex at a time — the grid's own read — and
+		# the ambient cue is the GROUND's ribbon now (the continuous surface's build cue, §19 item 2:
+		# a smooth corridor around the lane). The exact per-hex answer is still here the moment a
+		# palette opens, which is the cue that has to be precise.
+		_ambient_build_zone_multimesh.multimesh = null
 
 
 ## Draws Objective sites in three distinct rings: unclaimed (pale), claimed by the
@@ -539,36 +700,43 @@ func _refresh_objective_overlays() -> void:
 	if obj == null:
 		if not _objective_sig.is_empty():
 			_objective_sig = ""
+			_objective_model_sig = ""
 			_objective_unclaimed_multimesh.multimesh = null
 			_objective_claimed_multimesh.multimesh = null
 			_objective_captured_multimesh.multimesh = null
 			_objective_aura_multimesh.multimesh = null
 			_clear_objective_icon_layers()
+			_clear_objective_model_nodes()
 		return
 
+	# Two gates, because the layers change for different reasons: the site set and its states rebuild the
+	# rings, fills and glyphs, while a TOWER built on a site hex changes only the LANDMARK layer — the hex
+	# is a tower now, so the prop goes. Both keys are computed every frame (a handful of dictionary hits);
+	# the work behind them still runs only when something moved.
 	var sig: String = obj.get_state_signature()
-	if sig == _objective_sig:
+	var model_sig: String = sig + "|" + _objective_model_occupancy_key(obj)
+	if sig == _objective_sig and model_sig == _objective_model_sig:
 		return
-	_objective_sig = sig
-
-	_populate_ring_multimesh(
-		_objective_unclaimed_multimesh,
-		obj.get_state_hexes(_ObjectiveInstance.State.UNCLAIMED),
-		theme_data.objective_unclaimed_color,
-		0.062
-	)
-	_populate_ring_multimesh(
-		_objective_claimed_multimesh,
-		obj.get_state_hexes(_ObjectiveInstance.State.CLAIMED),
-		theme_data.objective_claimed_color,
-		0.070
-	)
-	_populate_ring_multimesh(
-		_objective_captured_multimesh,
-		obj.get_state_hexes(_ObjectiveInstance.State.CAPTURED),
-		theme_data.objective_captured_color,
-		0.078
-	)
+	if sig != _objective_sig:
+		_objective_sig = sig
+		_populate_ring_multimesh(
+			_objective_unclaimed_multimesh,
+			obj.get_state_hexes(_ObjectiveInstance.State.UNCLAIMED),
+			theme_data.objective_unclaimed_color,
+			0.062
+		)
+		_populate_ring_multimesh(
+			_objective_claimed_multimesh,
+			obj.get_state_hexes(_ObjectiveInstance.State.CLAIMED),
+			theme_data.objective_claimed_color,
+			0.070
+		)
+		_populate_ring_multimesh(
+			_objective_captured_multimesh,
+			obj.get_state_hexes(_ObjectiveInstance.State.CAPTURED),
+			theme_data.objective_captured_color,
+			0.078
+		)
 
 	# Region fills: show the ground the effects actually REACH. A ring says "something is
 	# here"; only the fill says which hexes a site affects -- and that is the whole point of
@@ -585,6 +753,89 @@ func _refresh_objective_overlays() -> void:
 		obj.get_aura_radius()
 	)
 	_populate_objective_icons(obj)
+
+	if model_sig != _objective_model_sig:
+		_objective_model_sig = model_sig
+		_populate_objective_models(obj)
+
+
+## Which site hexes a tower now stands on, as a compact string for the landmark layer's gate. Sites are
+## few (`ObjectiveBalanceData.max_sites`), so this is a handful of dictionary hits per frame.
+func _objective_model_occupancy_key(obj: ObjectiveSystem) -> String:
+	var grid: HexGrid = null
+	var gs: Node = get_node_or_null("/root/GameState")
+	if gs != null:
+		grid = gs.get("hex_grid") as HexGrid
+	if grid == null:
+		return ""
+	var bits: String = ""
+	for inst: ObjectiveInstance in obj.objectives:
+		bits += "1" if grid.is_tower_occupied(inst.hex) else "0"
+	return bits
+
+
+## Draws each site's LANDMARK: the district's own model of that site kind, on the site's hex.
+##
+## Resolved from the SITE HEX's district (its identity biome), never from the seam's borrowed display
+## biome: a site on a boundary must look like the ground it stands on. A district with no authored
+## landmark for that kind draws nothing here and keeps the floating glyph, which is the shipped marker
+## and still says the state.
+##
+## A hex a tower has taken draws no landmark either — the hex IS a tower, and the prop's whole premise is
+## that it is ground furniture the player replaces. The ring, the fill and the glyph are unaffected.
+func _populate_objective_models(obj: ObjectiveSystem) -> void:
+	_clear_objective_model_nodes()
+
+	var gs: Node = get_node_or_null("/root/GameState")
+	var district_map: DistrictMap = null
+	var grid: HexGrid = null
+	if gs != null:
+		district_map = gs.get("district_map") as DistrictMap
+		grid = gs.get("hex_grid") as HexGrid
+
+	for inst: ObjectiveInstance in obj.objectives:
+		var kind: String = "" if inst.data == null else inst.data.id
+		if kind.is_empty():
+			continue
+		if grid != null and grid.is_tower_occupied(inst.hex):
+			continue
+		var biome_id: String = ""
+		if district_map != null:
+			var biome: BiomeData = district_map.biome_at(inst.hex)
+			if biome != null:
+				biome_id = biome.id
+		if biome_id.is_empty():
+			continue
+		var entry: Dictionary = _AuthoredObjectiveModels.get_entry(kind, biome_id)
+		if entry.is_empty():
+			continue
+		var mesh: Mesh = entry.get("mesh") as Mesh
+		if mesh == null:
+			continue
+		var node := MeshInstance3D.new()
+		node.name = "ObjectiveModel_%s_%d_%d" % [kind, inst.hex.x, inst.hex.y]
+		node.mesh = mesh
+		var mat: Material = entry.get("material") as Material
+		if mat != null:
+			node.material_override = mat
+		node.position = _HexMath.hex_to_world(inst.hex, 0.0)
+		_ensure_objective_model_root().add_child(node)
+		_objective_model_nodes.append(node)
+
+
+func _ensure_objective_model_root() -> Node3D:
+	if _objective_model_root == null or not is_instance_valid(_objective_model_root):
+		_objective_model_root = Node3D.new()
+		_objective_model_root.name = "ObjectiveModels"
+		add_child(_objective_model_root)
+	return _objective_model_root
+
+
+func _clear_objective_model_nodes() -> void:
+	for node: Node3D in _objective_model_nodes:
+		if is_instance_valid(node):
+			node.queue_free()
+	_objective_model_nodes.clear()
 
 
 ## Draws every hex inside a site's aura as a faint flat fill, tinted by state. Groups are laid

@@ -24,6 +24,15 @@ var started_msec: int = 0
 var peak_corruption: int = 0
 var reckonings_triggered: int = 0
 var rites_drawn_count: int = 0
+## Doctrines sworn this run, and how many intermissions a waiting draft had to be reminded about.
+## The first Phase C playtest showed exactly why both are needed: a draft opened at w25 and was
+## never taken, and the collector was blind to it -- the finding had to be read out of the raw log.
+var doctrines_taken_count: int = 0
+var doctrine_draft_reminders: int = 0
+## THE GRID (Rigged 2.0): how many LOAD SHEDDING outages the run actually suffered, and the
+## biggest overage a sealed call carried -- how hard the Scrap path's own collector bit.
+var load_sheddings: int = 0
+var peak_grid_overage: int = 0
 ## Highest Rogue Entity level seen this run (at a settlement call or a pack's spawn). The level is
 ## written down per settlement, so the run's PEAK is the number that says how steep the packs got.
 var peak_rogue_level: int = 0
@@ -66,8 +75,18 @@ func bind_to_game_state(gs: Node) -> void:
 		_gs.connect("corruption_changed", _on_corruption_changed)
 	if not _gs.is_connected("settlement_called", _on_settlement_called):
 		_gs.connect("settlement_called", _on_settlement_called)
+	if _gs.has_signal("load_shedding_called") and not _gs.is_connected("load_shedding_called", _on_grid_overdrawn_called):
+		_gs.connect("load_shedding_called", _on_grid_overdrawn_called)
+	if _gs.has_signal("load_shedding_started") and not _gs.is_connected("load_shedding_started", _on_load_shedding_started):
+		_gs.connect("load_shedding_started", _on_load_shedding_started)
 	if not _gs.is_connected("rites_changed", _on_rites_changed):
 		_gs.connect("rites_changed", _on_rites_changed)
+	if _gs.has_signal("doctrine_draft_opened") and not _gs.is_connected("doctrine_draft_opened", _on_doctrine_draft_opened):
+		_gs.connect("doctrine_draft_opened", _on_doctrine_draft_opened)
+	if _gs.has_signal("doctrine_draft_reminder") and not _gs.is_connected("doctrine_draft_reminder", _on_doctrine_draft_reminder):
+		_gs.connect("doctrine_draft_reminder", _on_doctrine_draft_reminder)
+	if _gs.has_signal("doctrine_taken") and not _gs.is_connected("doctrine_taken", _on_doctrine_taken):
+		_gs.connect("doctrine_taken", _on_doctrine_taken)
 	if not _gs.is_connected("loss_report_ready", _on_loss_report_ready):
 		_gs.connect("loss_report_ready", _on_loss_report_ready)
 	if not _gs.is_connected("run_about_to_restart", _on_run_about_to_restart):
@@ -128,6 +147,10 @@ func on_new_run_initialized() -> void:
 	peak_corruption = int(_gs.get("corruption"))
 	reckonings_triggered = 0
 	rites_drawn_count = 0
+	doctrines_taken_count = 0
+	doctrine_draft_reminders = 0
+	load_sheddings = 0
+	peak_grid_overage = 0
 	_run_finalized = false
 	_boss_spawn_time_s = 0.0
 
@@ -246,6 +269,84 @@ func _on_reckoning_started(rogue_count: int, severity: int, leak_cost: int, _spa
 		"leak_cost": leak_cost,
 		"corruption": int(_gs.get("corruption")),
 	})
+
+
+## OVERDRAWN: THE GRID's block tripped and the call is sealed (collected on the next clean wave).
+func _on_grid_overdrawn_called(overage: int, next_wave: int) -> void:
+	if _gs == null:
+		return
+	peak_grid_overage = maxi(peak_grid_overage, overage)
+	var tsys: TowerSystem = _gs.get("tower_system") as TowerSystem
+	_track_event("grid_overdrawn_called", {
+		"run_id": current_run_id,
+		"wave": int(_gs.get("current_wave")),
+		"overage": overage,
+		"next_wave": next_wave,
+		"draw": int(tsys.power_grid.last_draw) if tsys != null and tsys.power_grid != null else 0,
+		"capacity": int(tsys.power_grid.last_capacity) if tsys != null and tsys.power_grid != null else 0,
+	})
+
+
+## LOAD SHEDDING: the outage itself -- how many rigs went dark.
+func _on_load_shedding_started(wave_number: int) -> void:
+	load_sheddings += 1
+	if _gs == null:
+		return
+	var rigs: int = 0
+	var tsys: TowerSystem = _gs.get("tower_system") as TowerSystem
+	if tsys != null:
+		for t: TowerInstance in tsys.towers.values():
+			if t.is_rigged():
+				rigs += 1
+	_track_event("load_shedding_started", {
+		"run_id": current_run_id,
+		"wave": wave_number,
+		"rigs": rigs,
+	})
+
+
+## DOCTRINES -- the run-long draft loop. Without these hooks the collector cannot tell whether the
+## progression is engaged at all: the first Phase C run's draft was invisible to the dashboard and
+## had to be forensically extracted from the raw run log. `doctrine_draft_reminder` is the
+## missability signal -- one per intermission while a draft waits, so "left face-up for 22 waves"
+## becomes a number in the data instead of a post-mortem story.
+func _on_doctrine_draft_opened(options: Array) -> void:
+	if _gs == null:
+		return
+	_track_event("doctrine_draft_opened", {
+		"run_id": current_run_id,
+		"wave": int(_gs.get("current_wave")),
+		"options": options.duplicate(),
+	})
+
+
+func _on_doctrine_draft_reminder(wave_number: int) -> void:
+	doctrine_draft_reminders += 1
+	if _gs == null:
+		return
+	_track_event("doctrine_draft_reminder", {
+		"run_id": current_run_id,
+		"wave": int(_gs.get("current_wave")),
+		"upcoming_wave": wave_number,
+	})
+
+
+func _on_doctrine_taken(doctrine_id: String, owned_count: int) -> void:
+	doctrines_taken_count += 1
+	if _gs == null:
+		return
+	_track_event("doctrine_taken", {
+		"run_id": current_run_id,
+		"wave": int(_gs.get("current_wave")),
+		"doctrine": doctrine_id,
+		"owned": owned_count,
+		"settlement_debt": _doctrine_debt(),
+	})
+
+
+func _doctrine_debt() -> int:
+	var tsys: TowerSystem = _gs.get("tower_system") as TowerSystem if _gs != null else null
+	return tsys.get_doctrine_debt() if tsys != null else 0
 
 
 func _on_wave_strategy_evaluated(wave_number: int, digest: Dictionary) -> void:
@@ -409,6 +510,11 @@ func finalize_active_run(outcome: String, report: LossReport = null) -> String:
 		"rogues_killed": _rogues_killed(),
 		"peak_rogue_level": peak_rogue_level,
 		"reckonings": reckonings_triggered,
+		"load_sheddings": load_sheddings,
+		"peak_grid_overage": peak_grid_overage,
+		"doctrines_taken": doctrines_taken_count,
+		"doctrine_draft_reminders": doctrine_draft_reminders,
+		"doctrine_debt": _doctrine_debt(),
 		"debug_tainted": bool(_gs.get("debug_tainted")),
 		"tower_counts_by_type": counts_by_type,
 		# Which places the run actually reached, and how much of the map each one was. `district` on each

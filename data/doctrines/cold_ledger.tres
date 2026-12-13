@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="DoctrineData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/doctrines/doctrine_data.gd" id="1_doc"]
+
+[resource]
+script = ExtResource("1_doc")
+id = "cold_ledger"
+display_name = "COLD LEDGER"
+description = "The clock runs cold: the settlement's accrued clock gains 15% less from every feed."
+family = 3
+corruption_accrual_mult = 0.85
+bill_settlement_debt_add = 4
+bill_rite_cost_add = 1

@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="ObjectiveLandmarkData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/objectives/objective_landmark_data.gd" id="1_landmark"]
+
+[resource]
+script = ExtResource("1_landmark")
+kind_id = "ley_line"
+biome_id = "urban_center"
+landmark_id = "urban_ley_line"
+display_name = "Ley Line"
+description = "A raw fault of psychic pressure under a street the utility fenced off and stopped maintaining. The cult drilled through the fence."
+seizure_message = "CORPORATE SEIZURE: the Ley Line shields them (-15% damage taken on corporate ground)!"

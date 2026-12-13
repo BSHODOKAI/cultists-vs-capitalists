@@ -1,0 +1,14 @@
+[gd_resource type="Resource" script_class="PatchKitData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/patch_kit_data.gd" id="1_patchkit"]
+
+[resource]
+script = ExtResource("1_patchkit")
+biome = "urban_center"
+block_archetype = "commercial_block"
+block_width = 1.95
+block_offsets = PackedVector3Array(0, 0, 0, 1.55, 0, 0.6, 0.4, 0, 1.5, 1.85, 0, -0.4)
+block_yaws = PackedFloat32Array(0.2, -0.5, 0.75, 0.35)
+block_archetypes = PackedStringArray("residential_block", "commercial_block", "industrial_block", "commercial_block")
+spacing_hexes = 4
+min_path_distance = 3

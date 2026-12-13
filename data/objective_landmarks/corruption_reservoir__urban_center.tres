@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="ObjectiveLandmarkData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/objectives/objective_landmark_data.gd" id="1_landmark"]
+
+[resource]
+script = ExtResource("1_landmark")
+kind_id = "corruption_reservoir"
+biome_id = "urban_center"
+landmark_id = "urban_reservoir"
+display_name = "Corruption Reservoir"
+description = "A sink of accumulated rot under a block built on filled marsh. The pumps that kept it dry have been off for years."
+seizure_message = "CORPORATE SEIZURE: the Reservoir feeds their ranks (+15% speed, -10% damage taken on corporate ground)!"

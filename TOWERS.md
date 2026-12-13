@@ -127,11 +127,28 @@ boss interval AND offset from it, so a Ledger wave never lands on a boss wave.
   Pre-warned in `TopBar` (`LEDGER NEXT WAVE (N)`) and `IntelPanel`; announced with its own amber
   banner and `LEDGER` off-screen marker (`reckoning_started(kind)` = `"ledger"`).
 
-### 2.3 Per-tower Jank (0..60%)
+### 2.3 Per-tower Jank (0..60%) — wear, HEAT, KEEP & THE GRID
 
-Each Rigged tower rolls `min(jank, 60)%` at wave start to jam at a seeded moment, disabling it 10s.
-**Maintenance** (15 Scrap) lowers a tower's Jank by 10. `converted_data_center` halves jam duration;
-`chop_shop` grants free area maintenance once per wave.
+Rigged towers now carry their branch's own small ledger (see AGENTS §5 "Rigged 2.0"):
+
+- **Wear:** `+6 Jank` at each wave start while the run holds the rig (`jank_accrual_per_wave`), cap 60.
+- **HEAT:** the rig's own stat scales with its Jank: `1 + 0.004/jank point` (+10% at 25, +24% at 60)
+  — damage, aura fire rate, summon HP, slow aura, income.
+- **Jam:** `min(jank, 60)%` at wave start, at a seeded moment; duration `0.6x` cold → `1.5x` red-lined
+  (legacy flat 10s when the curve knobs are 1.0/1.0). `converted_data_center` halves it; `chop_shop`
+  still grants free area maintenance once per wave.
+- **KEEP (policy, not procedure):** a KEPT rig is serviced every intermission — −10 Jank for 15 Scrap,
+  all-or-nothing, paid through `GameState.spend`. Per-rig toggle in `TowerPanel`, plus a "keep new rigs"
+  policy. **Maintenance** (15 Scrap → −10 Jank) remains as a spot fix.
+- **THE GRID:** every rig draws `6 + 0.25 x its Jank` feed against `150` base capacity + `50` per
+  `substation_effigy` (`grid_capacity` behavior params add on top → the substation is the infrastructure
+  that lets a rigged build grow; one covers ~2-3 unmanaged rigs). Over capacity accrues OVERDRAW; at
+  the line the block is OVERDRAWN and the next clean wave suffers LOAD SHEDDING (every rig jams
+  unreliably), then every rig settles back to its built-in set Jank. **Back under the line, unsealed
+  overdraw decays by half each wave** — cooling rigs, selling one, or adding feed is a real answer —
+  and an outage buys 3 quiet waves before the next call can seal. Watch the TopBar `GRID d/c` chip;
+  the IntelPanel names the fix. (Calibrated 2026-12-13 from the first deep playtest, which showed the
+  first-draft numbers could never be caught up with.)
 
 ### 2.4 Cross-tower synergies
 
@@ -278,7 +295,7 @@ harder. Ground-only. Its capstone choices (Revealed vs Rigged) raise the Shred c
 | Tier · Branch | Upgrade | Cost | Corruption / Jank | Effect |
 |---|---|---|---|---|
 | T2 Shared | Heavier Incense (`heavier_incense`) | 24 Scrap | — | DoT +30%; duration 4s → 6s. |
-| Revealed T3 | Plague Incense (`plague_incense`) | 40 Off | +4 Corruption | On death, the remaining DoT spreads to enemies within 1 hex. |
+| Revealed T3 | Plague Incense (`plague_incense`) | 40 Off | +4 Corruption | On death, the remaining DoT spreads to enemies within 1 hex (one stack per source tower per death; a unit never exceeds `TowerBalanceData.plague_spread_cap_per_unit`, default 3 — the shortest-remaining stack is refreshed at the cap). |
 | Revealed T4 | Rust Communion (`rust_communion`) | 72 Off | +8 Corruption | Shred cap 8; Shred counts double vs Cybernetic. |
 | Rigged T3 | Acid Sprayer (`acid_sprayer`) | 40 Scrap | Jank 10% | +1 range, +50% application rate. |
 | Rigged T4 | Solvent Tank (`solvent_tank`) | 72 Scrap | Jank 25% | Shred cap 10; +100% DoT vs Armored; consumes 4 Scrap per wave and is disabled at 0 Scrap. |

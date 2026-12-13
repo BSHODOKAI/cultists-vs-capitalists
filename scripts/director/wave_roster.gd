@@ -123,6 +123,19 @@ var fairness_swaps: Array[Dictionary] = []
 ## unit_id (String) -> bonus_levels (int).
 var excess_level_upgrades: Dictionary = {}
 
+## Corporate Directive notices served for this wave, in service order (ids). Baked into the LOCKED
+## roster so a replay reads the notices rather than re-drawing them.
+var directives: Array[String] = []
+## Display entries for the served notices: Array of {
+##   "id": String, "display_name": String, "description": String, "counter_text": String,
+##   "family": int, "family_name": String, "first_seen": bool,
+## }.
+var directive_entries: Array[Dictionary] = []
+## Aggregated wave modifiers from every served notice (see DirectiveData.get_wave_modifiers and
+## DirectiveLibrary.merge_modifiers). Empty when no notice was served; applied by TowerSystem at
+## wave start and cleared at wave end.
+var directive_mods: Dictionary = {}
+
 ## Human-readable director diagnostic log lines for this wave.
 var logs: Array[String] = []
 
@@ -237,5 +250,8 @@ func to_dict() -> Dictionary:
 		"pick_rationales": pick_rationales.duplicate(true),
 		"fairness_swaps": fairness_swaps.duplicate(true),
 		"excess_level_upgrades": excess_level_upgrades.duplicate(true),
+		"directives": directives.duplicate(),
+		"directive_entries": directive_entries.duplicate(true),
+		"directive_mods": directive_mods.duplicate(true),
 		"logs": logs.duplicate(),
 	}

@@ -168,6 +168,75 @@ const JANK_DISABLE_DURATION: float = 10.0
 const MAINTENANCE_SCRAP_COST: int = 15
 const MAINTENANCE_JANK_REDUCTION: int = 10
 
+# --- Rigged 2.0: heat, the keep contract & THE GRID --------------------------
+## Jank a Rigged tower accrues per wave while the run holds it: the rig wears in. 0 = legacy
+## (Jank then only ever moves on a `jank_set` node or a player Maintenance).
+const JANK_ACCRUAL_PER_WAVE: int = 6
+## HEAT: bonus to the rig's OWN stat per point of Jank, read through
+## `TowerSystem.get_jank_stat_multiplier()` exactly like the Rite branch reads Corruption.
+## 0.004 = +10% at 25 Jank, +24% at the 60 cap. 0.0 = no heat (legacy).
+const JANK_HEAT_PER_POINT: float = 0.004
+## The KEEP contract ("policy, not procedure"): a KEPT rig is auto-serviced at each
+## intermission -- Jank -= cool amount, paid from the run's Scrap. The Maintenance button
+## survives as a spot fix only.
+const JANK_KEEP_COOL_AMOUNT: int = 10
+const JANK_KEEP_SCRAP_COST: int = 15
+## Jam DURATION scales between these multipliers across 0..jank_cap (a stone-cold rig cuts
+## out briefly; a red-lined one is dark for a long time). 1.0/1.0 = legacy flat duration.
+const JANK_JAM_DURATION_MIN_MULT: float = 0.6
+const JANK_JAM_DURATION_MAX_MULT: float = 1.5
+
+## THE GRID -- the Scrap path's own collector, so a rigged-heavy run carries a bill of its
+## own (the Corruption Settlement watches the Revealed path; the Grid watches this one).
+## Every Rigged tower draws feed; capacity is what the cult's substations carry. Draw above
+## capacity accrues as OVERDRAW; at the threshold the block is OVERDRAWN (sealed, announced)
+## and the next wave suffers LOAD SHEDDING -- the rigs go unreliable -- after which Jank
+## settles back to each rig's built-in set value and the account clears. The bill is paid in
+## DOWNTIME, never in lives. Disable (`grid_enabled = false`) = legacy exactly.
+##
+## CALIBRATED 2026-12-13 from the first deep Rigged 2.0 playtest (seed 3570443, w51): the
+## original numbers (4 + FULL Jank per rig, 100 base, +30/substation, overdraw never decays,
+## no cooldown) called LOAD SHEDDING every 2-3 waves for the whole back half of the run and
+## capacity could never catch up (9 substations built; draw 1095 vs capacity 370), so the
+## "bill" was weather rather than a debt the player could answer. The draw now weighs the
+## CONNECTION more than the wear (cooling halves a rig's draw), one substation covers ~2-3
+## unmanaged rigs, the clock DECAYS while the draw fits (the missing lever -- cool rigs, sell
+## rigs or add feed and the meter visibly comes back down), and a settlement buys at least
+## `grid_shed_cooldown_waves` of quiet before the block can trip again.
+const GRID_ENABLED: bool = true
+## Feed capacity with no infrastructure at all: a modest rigged build (~10 rigs) fits untouched.
+const GRID_BASE_CAPACITY: int = 150
+## Draw of one Rigged tower: a flat connection cost plus a quarter of its Jank (a hot rig pulls
+## more, a kept-cool rig barely adds). Cooling a rig is therefore also a grid fix.
+const GRID_DRAW_PER_RIG: int = 6
+const GRID_DRAW_PER_JANK_POINT: float = 0.25
+## Capacity one operational `substation_effigy` contributes (its nodes' `grid_capacity`
+## behavior params add on top, data-driven, so an upgrade can route more current). Sized so a
+## substation covers roughly 2-3 unmanaged rigs: feed is an answer that can keep pace.
+const GRID_SUBSTATION_CAPACITY: int = 50
+## Accrued overdraw that seals the call.
+const GRID_OVERDRAW_THRESHOLD: int = 100
+## While the draw FITS capacity, unsealed overdraw decays by this fraction each wave (0 = the
+## legacy "never comes down"). This is the Grid's answer to Penance: the player's lever.
+const GRID_OVERDRAW_DECAY_PER_WAVE: float = 0.5
+## Minimum waves between an outage (the settle wave) and the next call being sealed, so a build
+## that cannot catch up is still billed at a bounded rate rather than every other wave. 0 = off.
+const GRID_SHED_COOLDOWN_WAVES: int = 3
+## Jam chance every Rigged tower rolls on a LOAD SHEDDING wave, regardless of its own Jank.
+const GRID_SHED_JAM_CHANCE: float = 0.8
+
+# --- DoT / plague constants ---------------------------------------------------
+## Hard bound on the TOTAL DoT stacks one unit may carry from plague spread (rust_censer's
+## Revealed branch, `plague_incense`). A corpse spreads ONE stack per distinct source tower to
+## each ground enemy within 1 hex and never past this cap (at it, the shortest-remaining stack is
+## refreshed). It was once unbounded -- every eligible stack cloned onto every neighbour -- so a
+## dense scrum multiplied stacks exponentially: one live run froze 22 s in a SINGLE w54 tick with
+## ~2 GB of stack Dictionaries (reproduced headless from its command log; guarded by
+## `tests/test_dot_stack_bounds.gd`). Raise it deliberately to embolden the plague branch; the
+## per-tick cost stays bounded by units x this cap. Direct censer application keeps honouring the
+## tower's own `dot_max_stacks`.
+const PLAGUE_SPREAD_CAP_PER_UNIT: int = 3
+
 # --- Special Wave & Synergy constants ----------------------------------------
 const BOSS_WAVE_INTERVAL: int = 5
 ## Wave of the FIRST boss; bosses recur every BOSS_WAVE_INTERVAL after it. Kept in sync with
@@ -280,9 +349,25 @@ const CC_DR_STEP_3_MULT: float = 0.25
 
 @export var jank_min: int = JANK_MIN
 @export var jank_cap: int = JANK_CAP
+@export var plague_spread_cap_per_unit: int = PLAGUE_SPREAD_CAP_PER_UNIT
 @export var jank_disable_duration: float = JANK_DISABLE_DURATION
 @export var maintenance_scrap_cost: int = MAINTENANCE_SCRAP_COST
 @export var maintenance_jank_reduction: int = MAINTENANCE_JANK_REDUCTION
+@export var jank_accrual_per_wave: int = JANK_ACCRUAL_PER_WAVE
+@export var jank_heat_per_point: float = JANK_HEAT_PER_POINT
+@export var jank_keep_cool_amount: int = JANK_KEEP_COOL_AMOUNT
+@export var jank_keep_scrap_cost: int = JANK_KEEP_SCRAP_COST
+@export var jank_jam_duration_min_mult: float = JANK_JAM_DURATION_MIN_MULT
+@export var jank_jam_duration_max_mult: float = JANK_JAM_DURATION_MAX_MULT
+@export var grid_enabled: bool = GRID_ENABLED
+@export var grid_base_capacity: int = GRID_BASE_CAPACITY
+@export var grid_draw_per_rig: int = GRID_DRAW_PER_RIG
+@export var grid_draw_per_jank_point: float = GRID_DRAW_PER_JANK_POINT
+@export var grid_substation_capacity: int = GRID_SUBSTATION_CAPACITY
+@export var grid_overdraw_threshold: int = GRID_OVERDRAW_THRESHOLD
+@export var grid_overdraw_decay_per_wave: float = GRID_OVERDRAW_DECAY_PER_WAVE
+@export var grid_shed_cooldown_waves: int = GRID_SHED_COOLDOWN_WAVES
+@export var grid_shed_jam_chance: float = GRID_SHED_JAM_CHANCE
 
 @export var boss_wave_interval: int = BOSS_WAVE_INTERVAL
 @export var first_boss_wave: int = FIRST_BOSS_WAVE

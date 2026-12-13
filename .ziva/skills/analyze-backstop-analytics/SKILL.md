@@ -67,7 +67,12 @@ wrangler d1 execute cvc_analytics --remote --json \
 | `boss_outcome` | `wave`, `boss_id`, `outcome` (`killed`\|`leaked`), `duration_s`, `abilities_used` |
 | `settlement_called` | `wave`, `count`, `severity`, `leak_cost`, `corruption`, `rogue_level` (the meter reached its ceiling: the pack is FROZEN, i.e. exactly what the next wave start collects) |
 | `reckoning_triggered` | `wave`, `kind` (`corruption`\|`ledger`), `rogue_count`, `severity`, `leak_cost`, `corruption` |
-| `run_ended` | `seed`, `playtester`, `outcome`, `reached_wave`, `fatal_unit_id`, `playtime_s`, `peak_corruption`, `rites_drawn`, `settlements`, `ledger_reckonings`, `rogues_killed`, `peak_rogue_level`, `reckonings`, `tower_counts_by_type`, `damage_last_10s`, `dominant_strategies`, `strategy_scores`, `command_digest` |
+| `grid_overdrawn_called` | `wave`, `overage`, `next_wave`, `draw`, `capacity` (Rigged 2.0 / THE GRID: the Scrap path's feed block tripped — LOAD SHEDDING is sealed and collected on the next clean wave) |
+| `load_shedding_started` | `wave`, `rigs` (the outage itself: every rig ran unreliable that wave; a settlement then resets their Jank to baseline) |
+| `doctrine_draft_opened` | `wave`, `options` (Phase C / DOCTRINES: the draft of three run-long policy cards opened after a survived reckoning) |
+| `doctrine_draft_reminder` | `wave`, `upcoming_wave` (the draft is STILL face-up: one per intermission while it waits — a count here means the pick sat unattended) |
+| `doctrine_taken` | `wave`, `doctrine`, `owned`, `settlement_debt` (a policy was sworn; its bill is now standing settlement debt) |
+| `run_ended` | `seed`, `playtester`, `outcome`, `reached_wave`, `fatal_unit_id`, `playtime_s`, `peak_corruption`, `rites_drawn`, `settlements`, `ledger_reckonings`, `rogues_killed`, `peak_rogue_level`, `reckonings`, `load_sheddings`, `peak_grid_overage`, `doctrines_taken`, `doctrine_draft_reminders`, `doctrine_debt`, `tower_counts_by_type`, `damage_last_10s`, `dominant_strategies`, `strategy_scores`, `command_digest` |
 | `session_start` / `scene_changed` / `heartbeat` / `identify` | SDK auto-events |
 
 Correlate a run by `run_id` (in `wave_completed`/`run_ended` props) or `session_id`. Filter `source = 'player'` to exclude editor/Ziva test runs.
@@ -129,6 +134,7 @@ FROM events WHERE name='run_ended' GROUP BY app_version, outcome ORDER BY app_ve
 
 ## Method notes
 
+- **Doctrine engagement is a first-class question, not a footnote**: `SELECT json_extract(props,'$.doctrines_taken') taken, json_extract(props,'$.doctrine_draft_reminders') reminders, json_extract(props,'$.doctrine_debt') debt FROM events WHERE name='run_ended'` — `taken = 0` with any `doctrine_draft_reminder` rows means drafts sat unattended (the Phase C loop was never engaged); high `reminders` per take means the draft panel is being missed.
 - `analyze.py` prints: channel health, run funnel + reached-wave stats, the per-wave leak curve, boss outcomes, run-event impact, faction pressure, tower usage, and reckoning frequency. Start there, then drill in with `--sql`.
 - wrangler's `--json` wraps results as `[{"results":[...],"meta":{...}}]` → take `[0]["results"]`.
 - **Read only.** Never `INSERT/UPDATE/DELETE/DROP/ALTER`, never `wrangler deploy`, never run `d1 execute` without a `SELECT`. This skill observes; it does not change the collector.
