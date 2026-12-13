@@ -78,8 +78,10 @@ func draw_for(towers: Dictionary, balance: TowerBalanceData) -> int:
 ## own `grid_capacity` behavior params add on top, so an upgrade node can route more current).
 ## Deliberately independent of a substation's jam/misfire state: capacity is infrastructure,
 ## and the Grid's answer is "add feed or cool the rigs", not "keep one building un-jammed".
-func capacity_for(towers: Dictionary, balance: TowerBalanceData) -> int:
-	var capacity: int = maxi(0, balance.grid_base_capacity)
+## [param capacity_bonus] is the run's doctrinal feed (HEAVY FEED): a policy raises the installed
+## feed exactly the way built infrastructure does.
+func capacity_for(towers: Dictionary, balance: TowerBalanceData, capacity_bonus: int = 0) -> int:
+	var capacity: int = maxi(0, balance.grid_base_capacity) + maxi(0, capacity_bonus)
 	for t_var: Variant in towers.values():
 		var t: TowerInstance = t_var as TowerInstance
 		if t == null or t.get_type_id() != "substation_effigy":
@@ -95,7 +97,13 @@ func capacity_for(towers: Dictionary, balance: TowerBalanceData) -> int:
 ## - otherwise, draw above capacity accrues overdraw, draw that FITS lets unsealed overdraw
 ##   decay, and reaching the line -- once the cooldown has expired -- seals the call.
 ## Returns a summary dictionary for the caller's signals and telemetry.
-func evaluate_wave_end(towers: Dictionary, balance: TowerBalanceData, wave: int) -> Dictionary:
+func evaluate_wave_end(
+	towers: Dictionary,
+	balance: TowerBalanceData,
+	wave: int,
+	capacity_bonus: int = 0,
+	settle_to_zero: bool = false
+) -> Dictionary:
 	var res: Dictionary = {
 		"draw": 0,
 		"capacity": 0,
@@ -110,19 +118,19 @@ func evaluate_wave_end(towers: Dictionary, balance: TowerBalanceData, wave: int)
 		reset()
 		return res
 	if shedding_active:
-		_settle(towers, balance, wave)
+		_settle(towers, balance, wave, settle_to_zero)
 		res["settled"] = true
 		res["draw"] = last_draw
 		res["capacity"] = last_capacity
 		return res
 	if not balance.grid_enabled:
 		last_draw = draw_for(towers, balance)
-		last_capacity = capacity_for(towers, balance)
+		last_capacity = capacity_for(towers, balance, capacity_bonus)
 		res["draw"] = last_draw
 		res["capacity"] = last_capacity
 		return res
 	var draw: int = draw_for(towers, balance)
-	var capacity: int = capacity_for(towers, balance)
+	var capacity: int = capacity_for(towers, balance, capacity_bonus)
 	last_draw = draw
 	last_capacity = capacity
 	var overage: int = maxi(0, draw - capacity)
@@ -184,12 +192,16 @@ func describe_state(balance: TowerBalanceData) -> Dictionary:
 
 ## The settlement: every rig's Jank drops to its built-in set value and the account clears.
 ## The outage cools the WEAR, never the design -- a T4's `jank_set` is where the rig lands.
-func _settle(towers: Dictionary, balance: TowerBalanceData, wave: int) -> void:
+## FUSED OUT overrides the landing to 0: a doctrinal outage is thorough.
+func _settle(
+	towers: Dictionary, balance: TowerBalanceData, wave: int, jank_to_zero: bool = false
+) -> void:
 	for t_var: Variant in towers.values():
 		var t: TowerInstance = t_var as TowerInstance
 		if t == null or not t.is_rigged():
 			continue
-		t.jank = clampi(t.jank_baseline, balance.jank_min, balance.jank_cap)
+		var target: int = 0 if jank_to_zero else t.jank_baseline
+		t.jank = clampi(target, balance.jank_min, balance.jank_cap)
 	shedding_active = false
 	called = false
 	overdraw = 0

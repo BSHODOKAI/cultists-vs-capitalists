@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="DoctrineData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/doctrines/doctrine_data.gd" id="1_doc"]
+
+[resource]
+script = ExtResource("1_doc")
+id = "fused_out"
+display_name = "FUSED OUT"
+description = "The outage is thorough: after LOAD SHEDDING, every rig returns at 0 Jank."
+family = 0
+shed_jank_to_zero = true
+bill_settlement_debt_add = 3
+bill_shed_jam_chance_add = 0.1

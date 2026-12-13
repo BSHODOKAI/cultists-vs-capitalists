@@ -131,6 +131,11 @@ signal load_shedding_started(wave_number: int)
 signal load_shedding_settled(wave_number: int)
 ## The KEEP contract was serviced this intermission: `rigs` rigs cooled for `cost` Scrap.
 signal keep_contract_applied(rigs: int, cost: int)
+## A DOCTRINE DRAFT opened (the intermission after a survived reckoning): the options array holds
+## the card ids. The wave is NOT held -- the pick waits until the player is ready.
+signal doctrine_draft_opened(options: Array)
+## A doctrine was sworn: its id, and how many the book now carries.
+signal doctrine_taken(doctrine_id: String, owned_count: int)
 ## A Rigged tower actually went dark this moment (scheduled jam or a shed roll at wave start).
 signal tower_jammed(tower_id: int, hex: Vector2i)
 signal tower_cooldown_used(tower_id: int, tower_type: String, ability_id: String, hex: Vector2i)
@@ -215,6 +220,12 @@ var auto_start_waves: bool = false
 var debug_tainted: bool = false
 ## True while `replay_command_log()` is stepping a deterministic replay.
 var is_replaying: bool = false
+## The run's doctrine book (run-long policies drafted after survived reckonings). Created and
+## reset in `start_new_run`, driven by the `take_doctrine` command.
+var doctrine_system: DoctrineSystem = null
+## True while a reckoning pack was collected on the CURRENT wave: the intermission that follows a
+## SURVIVED reckoning is the doctrine draft's one trigger.
+var _reckoning_collected_this_wave: bool = false
 ## Optional playtester handle set from MainMenu (persisted via PlaytestRecorder).
 var playtester_handle: String = ""
 
@@ -394,6 +405,12 @@ func start_new_run(seed_val: int = -1) -> void:
 	selected_placed_tower = null
 	_fork_route_confirmed = false
 	auto_keep_new_rigs = false
+	_reckoning_collected_this_wave = false
+	if doctrine_system == null:
+		doctrine_system = DoctrineSystem.new()
+	doctrine_system.reset(run_seed)
+	if tower_system != null:
+		tower_system.clear_doctrine_state()
 	if active_biome == null or active_biome.id != active_biome_id:
 		set_biome(active_biome_id)
 	locked_roster = null
@@ -678,6 +695,11 @@ func _enter_intermission() -> void:
 	# of the build phase, so the player SEES the cooled Jank while they can still act on it.
 	_apply_keep_contract()
 
+	# DOCTRINE DRAFT: the intermission after a SURVIVED reckoning is the one moment the cult
+	# swears a new run-long policy. The draft does not hold the wave -- it is a reward moment,
+	# and the cards (each with its bill line) wait until the player picks.
+	_open_doctrine_draft_if_earned()
+
 
 ## THE GRID helpers ---------------------------------------------------------------
 
@@ -727,6 +749,11 @@ func _apply_keep_contract() -> bool:
 	if rigs <= 0:
 		return false
 	var cost: int = int(contract.get("cost", 0))
+	# Doctrine NIGHT SHIFT discounts servicing; the multiplier is rounded HERE so the charged
+	# amount, the logged amount and the spend event are always the same number.
+	if doctrine_system != null:
+		var keep_mult: float = float(doctrine_system.get_effects().get("keep_cost_mult", 1.0))
+		cost = maxi(0, roundi(float(cost) * keep_mult))
 	if not spend(Currency.SCRAP, cost, "keep_contract:%d_rigs" % rigs):
 		_log_event("keep_contract_unaffordable", {
 			"rigs": rigs,
@@ -738,6 +765,60 @@ func _apply_keep_contract() -> bool:
 	_log_event("keep_contract_applied", {"rigs": rigs, "cost": cost, "cooled": cooled})
 	keep_contract_applied.emit(rigs, cost)
 	return true
+
+
+# --- Doctrines ---------------------------------------------------------------
+
+## Opens the doctrine draft when the intermission follows a survived reckoning. A draft that is
+## already open is left alone -- cards never re-roll under the player's hand.
+func _open_doctrine_draft_if_earned() -> void:
+	if not _reckoning_collected_this_wave or doctrine_system == null:
+		return
+	_reckoning_collected_this_wave = false
+	if doctrine_system.pending:
+		return
+	if not doctrine_system.open_draft():
+		return
+	_log_event("doctrine_draft_opened", {
+		"wave": get_upcoming_wave_number(),
+		"options": doctrine_system.current_draft.duplicate(),
+	})
+	doctrine_draft_opened.emit(doctrine_system.current_draft.duplicate())
+
+
+## Player or replay command to take the open draft's card at [param index]. Logged, so a replay
+## reads the same deck (state) and takes the same card (input).
+func request_take_doctrine(index: int) -> bool:
+	if doctrine_system == null or not doctrine_system.pending:
+		return false
+	_log_command("take_doctrine", {"index": index})
+	return _apply_take_doctrine(index)
+
+
+## The take itself, shared by the live request and the replay case: adopts the card, pushes the
+## book's aggregated effects and bills into TowerSystem, and books the moment for the HUD.
+func _apply_take_doctrine(index: int) -> bool:
+	var id: String = doctrine_system.take(index)
+	if id == "":
+		return false
+	_sync_doctrine_effects()
+	_log_event("doctrine_taken", {
+		"doctrine": id,
+		"index": index,
+		"wave": get_upcoming_wave_number(),
+		"owned": doctrine_system.owned.duplicate(),
+		"bill": doctrine_system.get_bill(),
+	})
+	doctrine_taken.emit(id, doctrine_system.owned.size())
+	return true
+
+
+## Pushes the doctrine book's aggregated numbers into the systems that read them. Cheap and
+## idempotent: call whenever the book may have changed (run start, take, wave start).
+func _sync_doctrine_effects() -> void:
+	if tower_system == null or doctrine_system == null:
+		return
+	tower_system.apply_doctrine_state(doctrine_system.get_effects(), doctrine_system.get_bill())
 
 
 ## The wave number the NEXT `start_wave()` will actually run. During INTERMISSION that is the wave
@@ -761,6 +842,8 @@ func start_wave() -> bool:
 	current_wave = locked_roster.wave_number
 	_lives_at_wave_start = lives
 	_boss_died_this_wave = false
+	_reckoning_collected_this_wave = false
+	_sync_doctrine_effects()
 	_spawn_cursor = 0
 	_all_scheduled_spawned = locked_roster.spawn_schedule.is_empty()
 
@@ -860,6 +943,9 @@ func start_wave() -> bool:
 	# (BossBar included) announces them.
 	if reckoning_count > 0:
 		var reckoning_kind: String = String(wave_start_info.get("reckoning_kind", "corruption"))
+		# A reckoning was COLLECTED this wave: if the wave is survived, the intermission that
+		# follows opens the doctrine draft. Set here, consumed in `_enter_intermission`.
+		_reckoning_collected_this_wave = true
 		_log_event("reckoning_started", {
 			"wave": current_wave,
 			"kind": reckoning_kind,
@@ -2341,6 +2427,8 @@ func _execute_replayed_command(cmd: Dictionary) -> void:
 			request_penance()
 		"maintenance":
 			request_maintenance(_parse_hex_variant(p.get("hex", Vector2i.ZERO)))
+		"take_doctrine":
+			request_take_doctrine(int(p.get("index", -1)))
 		"toggle_keep":
 			request_toggle_keep(
 				_parse_hex_variant(p.get("hex", Vector2i.ZERO)),
